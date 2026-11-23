@@ -94,8 +94,9 @@ def write_if_changed(p, text):
     return True
 
 
-def gen_module(prog, mods, npdm, outdir, title, chunk_instrs, say):
+def gen_module(prog, mods, npdm, outdir, title, chunk_instrs, say, cg=codegen):
     funcs = prog.funcs
+    header = getattr(cg, 'CHUNK_HEADER', '#include "cpu.h"\n')
     order = sorted(funcs)
     # split by instruction count
     chunks = []; cur = []; n = 0
@@ -106,12 +107,12 @@ def gen_module(prog, mods, npdm, outdir, title, chunk_instrs, say):
     files = []
     t0 = time.time()
     for ci, ch in enumerate(chunks):
-        text = '\n'.join(codegen.emit_function(prog, f, funcs) for f in ch)
+        text = '\n'.join(cg.emit_function(prog, f, funcs) for f in ch)
         # only prototype what this chunk references
         refs = set(re.findall(r'\bF_[0-9A-F]+\b', text))
         protos = ''.join('void %s(CPU* RESTRICT c, u64 e);\n' % r for r in sorted(refs))
         p = os.path.join(outdir, 'code_%03d.c' % ci)
-        write_if_changed(p, '#include "cpu.h"\n' + protos + text + '\n')
+        write_if_changed(p, header + protos + text + '\n')
         files.append(p)
         if ci % 20 == 0 or ci == len(chunks) - 1:
             say('  C generated: %d/%d chunks (%.0fs)' % (ci + 1, len(chunks), time.time() - t0))
@@ -124,7 +125,7 @@ def gen_module(prog, mods, npdm, outdir, title, chunk_instrs, say):
     idx = {n: i for i, n in enumerate(names)}
     L = ['#include "cpu.h"', '#include "cpu_helpers.c"']
     L += ['void %s(CPU* RESTRICT c, u64 e);' % n for n in names]
-    L.append(codegen.gen_interp(step_mode=False))
+    L.append(cg.gen_interp(step_mode=False))
     L.append('GuestFn swr_interp_entry;')
     L.append('static const GuestFn FNS[%d]={%s};' % (max(1, len(names)), ','.join(names) or '0'))
     L.append('static const u32 ENT_OFF[%d]={%s};' % (max(1, len(ents)), ','.join('%d' % (a - nxloader.CODE_BASE) for a, _ in ents) or '0'))
@@ -172,8 +173,10 @@ def compile_all(files, cc, opt, outdir, target_win, jobs, say, extra_flags=()):
     done = [0]; lock = threading.Lock()
 
     # object names are keyed on compiler + flags + cpu.h, so tcc and gcc objects never mix
-    with open(os.path.join(RT, 'cpu.h'), 'rb') as f1, open(os.path.join(RT, 'cpu_helpers.c'), 'rb') as f2:
-        key = '|'.join(base + flags) + '|' + f1.read().decode('latin1') + '|' + f2.read().decode('latin1')
+    with open(os.path.join(RT, 'cpu.h'), 'rb') as f1, open(os.path.join(RT, 'cpu_helpers.c'), 'rb') as f2, \
+            open(os.path.join(RT, 'a32.h'), 'rb') as f3:
+        key = '|'.join(base + flags) + '|' + f1.read().decode('latin1') + '|' + f2.read().decode('latin1') + '|' + \
+            f3.read().decode('latin1')
     try:
         key = key.encode('latin1')
     except UnicodeEncodeError:      # compiler path outside latin-1, e.g. a Cyrillic or CJK user name
@@ -470,7 +473,13 @@ def main():
                 try: hints.append(int(ln.strip(), 16))
                 except ValueError: pass
         say('Previous execution hints: %d' % len(hints))
-    prog = codegen.Program(mods, hints)
+    is32 = bool(mods) and getattr(mods[0], 'is32', False)
+    if is32:
+        import codegen_a32 as cg              # 32-bit game (koppile)
+        prog = cg.Program32(mods, hints)
+    else:
+        cg = codegen
+        prog = codegen.Program(mods, hints)
     if a.interp_only:
         prog.funcs = {}; prog.extra_entries = set()
     else:
@@ -478,8 +487,8 @@ def main():
         prog.analyze(say)
     build = base + '_build'
     os.makedirs(build, exist_ok=True)
-    say('Translating ARM64 to C...')
-    files = gen_module(prog, mods, npdm, build, title, a.chunk, say)
+    say('Translating %s to C...' % ('ARM32' if is32 else 'ARM64'))
+    files = gen_module(prog, mods, npdm, build, title, a.chunk, say, cg)
     datadir = base + '_data'
     copy_data(mods, npdm, romfs, a.input, datadir, say)
     if not os.path.exists(base + '.ini'):
@@ -489,6 +498,7 @@ def main():
     extra = []
     if a.native and not is_tcc(cc): extra.append('-march=native')
     if os.environ.get('SWR_CFLAGS') and not is_tcc(cc): extra += os.environ['SWR_CFLAGS'].split()   # e.g. -march for someone else's cpu
+    if is32 and not is_tcc(cc): extra.append('-ffp-contract=off')    # vmla/vmls round twice, never fuse them
     objs = compile_all(files, cc, a.O, build, target_win, a.jobs, say, extra)
     say('Linking %s ...' % os.path.basename(modout))
     link_module(objs, cc, modout, target_win, say)

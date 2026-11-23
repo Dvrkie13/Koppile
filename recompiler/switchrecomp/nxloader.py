@@ -47,16 +47,17 @@ def align(x, a=PAGE):
 
 class Module:
     """decompressed module image (text|ro|data|bss)"""
-    def __init__(self, name, image, text, ro, data, bss, build_id=b''):
+    def __init__(self, name, image, text, ro, data, bss, build_id=b'', is32=False):
         self.name = name; self.image = image
         self.text = text; self.ro = ro; self.data = data      # (offset, size)
         self.bss = bss                                        # size
         self.build_id = build_id
+        self.is32 = is32                                      # aarch32 module (koppile: pikmin 3 deluxe)
         self.size = align(max(data[0] + data[1], len(image)) + bss)
         self.base = 0
         self.syms = {}; self.funcs = set(); self.fde = []; self.imports = []
         self.relptrs = set(); self.mod0 = None
-        self.parse()
+        self.parse32() if is32 else self.parse()
 
     # ---------------------------------------------------------------- parsing
     def u32(self, o): return struct.unpack_from('<I', self.image, o)[0]
@@ -121,6 +122,75 @@ class Module:
                 if typ == 1027 and self.in_text(r_add):        # R_AARCH64_RELATIVE
                     self.relptrs.add(r_add)
         # absolute pointers already in .data (rare for NSO, shows up in NRO)
+
+    # ---------------------------------------------------------------- aarch32
+    def parse32(self):
+        """32-bit NSO: same MOD0, but Elf32 dynamic/symbols, REL relocations, and the MOD0 'eh_frame' fields
+        point at .ARM.exidx (8-byte entries: prel31 function start, unwind data)"""
+        img = self.image
+        m0 = self.u32(4)
+        if not (m0 + 0x1C <= len(img) and img[m0:m0 + 4] == b'MOD0'): return
+        dyn = m0 + self.s32(m0 + 4)
+        self.mod0 = dict(off=m0, dynamic=dyn, bss_start=m0 + self.s32(m0 + 8), bss_end=m0 + self.s32(m0 + 12),
+                         ehf_start=m0 + self.s32(m0 + 16), ehf_end=m0 + self.s32(m0 + 20))
+        self.parse_dynamic32(dyn)
+        self.parse_exidx(self.mod0['ehf_start'], self.mod0['ehf_end'])
+
+    def parse_dynamic32(self, off):
+        d = {}
+        while off + 8 <= len(self.image):
+            tag, val = struct.unpack_from('<iI', self.image, off); off += 8
+            if tag == 0: break
+            d.setdefault(tag, val)
+        self.dyn = d
+        strtab = d.get(5); symtab = d.get(6); syment = d.get(11, 16)
+        hashoff = d.get(4)
+        nsyms = self.u32(hashoff + 4) if hashoff is not None else 0
+        self.symlist = []
+        if symtab is not None and strtab is not None:
+            for i in range(nsyms):
+                o = symtab + i * syment
+                if o + 16 > len(self.image): break
+                nm, val, size, info, oth, shn = struct.unpack_from('<IIIBBH', self.image, o)
+                e = self.image.find(b'\0', strtab + nm)
+                name = self.image[strtab + nm:e].decode('latin1') if nm else ''
+                self.symlist.append((name, info, shn, val, size))
+                if shn and name and (info & 15) in (1, 2, 0) and val:
+                    self.syms[val & ~1] = name
+                    if (info & 15) == 2 and self.in_text(val): self.funcs.add(val)
+                elif shn == 0 and name:
+                    self.imports.append(name)
+        # REL relocations (DT_REL/DT_RELSZ, DT_JMPREL/DT_PLTRELSZ). R_ARM_RELATIVE keeps its addend in the word it
+        # patches: a module offset. the ones into .text are function pointers (vtables, callbacks)
+        self.text_relocs = set()          # offsets inside .text patched by a reloc (data in code: jump tables)
+        for rt, rs in ((17, 18), (0x17, 2)):
+            base = d.get(rt); size = d.get(rs, 0)
+            if base is None: continue
+            for o in range(base, base + size, 8):
+                if o + 8 > len(self.image): break
+                r_off, r_info = struct.unpack_from('<II', self.image, o)
+                typ = r_info & 0xFF
+                if self.text[0] <= r_off < self.text[0] + self.text[1]: self.text_relocs.add(r_off)
+                if typ == 23 and r_off + 4 <= len(self.image):            # R_ARM_RELATIVE
+                    t = self.u32(r_off)
+                    if self.in_text(t): self.relptrs.add(t)
+
+    def parse_exidx(self, s, e):
+        """.ARM.exidx: sorted function starts. each one runs to the next (like an FDE without a length)"""
+        if not (0 < s < e <= len(self.image)): return
+        starts = []
+        for o in range(s, e - 7, 8):
+            w = self.u32(o)
+            off = (w & 0x7FFFFFFF) - ((w & 0x40000000) << 1)        # prel31
+            a = (o + off) & 0xFFFFFFFF
+            if self.text[0] <= a < self.text[0] + self.text[1]: starts.append(a)
+        starts = sorted(set(starts))
+        self.thumb_starts = [a for a in starts if a & 1]
+        starts = [a for a in starts if not a & 3]
+        end = self.text[0] + self.text[1]
+        for i, a in enumerate(starts):
+            n = (starts[i + 1] if i + 1 < len(starts) else end) - a
+            if n > 0: self.fde.append((a, n)); self.funcs.add(a)
 
     # ---------------------------------------------------------------- eh_frame
     def read_enc(self, o, enc, base_for_pcrel=None, datarel=0):
@@ -212,7 +282,7 @@ class Module:
         return enc
 
 
-def load_nso(path, name=None):
+def load_nso(path, name=None, is32=False):
     d = open(path, 'rb').read()
     if d[:4] != b'NSO0':
         raise ValueError('%s is not NSO0' % path)
@@ -235,7 +305,7 @@ def load_nso(path, name=None):
             if h != d[0xA0 + i * 0x20:0xC0 + i * 0x20]:
                 raise ValueError('%s: hash of segment %d does not match (damaged file?)' % (path, i))
     return Module(name or os.path.basename(path), bytes(img), (segs[0][1], segs[0][2]), (segs[1][1], segs[1][2]),
-                  (segs[2][1], segs[2][2]), bss, d[0x40:0x60].rstrip(b'\0'))
+                  (segs[2][1], segs[2][2]), bss, d[0x40:0x60].rstrip(b'\0'), is32)
 
 
 def load_nro(path):
@@ -308,12 +378,13 @@ def load_program(entry):
         ex = find_exefs(entry)
         if not ex:
             raise SystemExit('Cannot find exefs/main in %s' % entry)
+        if os.path.isfile(os.path.join(ex, 'main.npdm')):
+            npdm = open(os.path.join(ex, 'main.npdm'), 'rb').read()
+        is32 = not parse_npdm(npdm)['is64']
         for n in MODULE_ORDER:
             p = os.path.join(ex, n)
             if os.path.isfile(p):
-                mods.append(load_nso(p, n))
-        if os.path.isfile(os.path.join(ex, 'main.npdm')):
-            npdm = open(os.path.join(ex, 'main.npdm'), 'rb').read()
+                mods.append(load_nso(p, n, is32))
         root = os.path.dirname(ex) if os.path.basename(ex).lower() == 'exefs' else ex
         for c in ('romfs', 'RomFS'):
             if os.path.isdir(os.path.join(root, c)): romfs = os.path.join(root, c)

@@ -1,6 +1,6 @@
 # Koppile
 
-**Koppile is an unofficial static PC recompilation of Pikmin 3 Deluxe (Nintendo Switch).** The game's ARM64 code is translated to C once, compiled for Windows, and run against our own reimplementation of the Switch system services. The name is Koppai (the home planet in Pikmin 3) + compile.
+**Koppile is an unofficial static PC recompilation of Pikmin 3 Deluxe (Nintendo Switch).** The game's 32-bit ARM code is translated to C once, compiled for Windows, and run against our own reimplementation of the Switch system services. The name is Koppai (the home planet in Pikmin 3) + compile.
 
 > **Unofficial project.** Koppile is not affiliated with, endorsed by or sponsored by Nintendo. Pikmin is a trademark of Nintendo. This repository contains **no game data**: no game code, decompiled source, assets, audio, keys or dumps. **You must bring your own legally dumped copy** of the game from a Switch you own. Do not ask for, or share, game files or keys.
 
@@ -14,7 +14,7 @@ Everything built from your dump goes into a local, git-ignored `build/` folder o
 
 ## Status
 
-**Milestone 2 of 12 (dump verified).** There is nothing playable yet. `tools/verify_dump.py` checks your base game + update 1.1.3 dump and extracts it into `build/`. The runtime is an empty Windows program that starts SDL3 and exits. Next: recompiling `main` with SwitchRECOMP.
+**Milestone 3 of 12 (recompiles).** There is nothing playable yet. `tools/verify_dump.py` checks your base game + update 1.1.3 dump and extracts it into `build/`. The game's 32-bit ARM code is translated to C by SwitchRecomp with Koppile's new ARM32 backend, and it compiles and links into a native module. Next: teaching the runtime to run a 32-bit program (Milestone 4).
 
 ## Checking your dump
 
@@ -55,7 +55,7 @@ All art in this repository is original. No Pikmin characters, game logos or ripp
 
 ## Credits
 
-- **[SwitchRECOMP](https://github.com/SwitchRECOMP-Dev/SwitchRECOMP)** by MZ Labs (AGPL-3.0): the static recompiler Koppile builds on.
+- **SwitchRecomp by MZ Labs** ([SwitchRECOMP-Dev/SwitchRECOMP](https://github.com/SwitchRECOMP-Dev/SwitchRECOMP), AGPL-3.0 with the additional terms in `recompiler/switchrecomp/NOTICE.txt`): the static recompiler and runtime Koppile builds on, vendored in `recompiler/switchrecomp/`. Koppile adds 32-bit ARM support to it. As its license requires, the game shows the SwitchRECOMP startup screen.
 - **[SDL3](https://github.com/libsdl-org/SDL)** (zlib): windowing, input and audio.
 - **[nstool](https://github.com/jakcron/nstool)** by jakcron (MIT): decrypts your dump during verification. Not included; you supply it.
 

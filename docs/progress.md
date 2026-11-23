@@ -46,5 +46,34 @@ Committed as `5ff0303`.
 - Only NSPs are supported (no XCI yet).
 - Clean-clone SDL3 fetch still not tested. No `.exe` icon yet.
 
-**Next step: Milestone 3, Recompiles**
-- Get SwitchRECOMP (SwitchRECOMP-Dev/SwitchRECOMP, AGPL-3.0); it hasn't been downloaded yet. Run it on `build/dump/exefs/main` (+ `subsdk0`), start the function/jump-table config in `recompiler/`, and get the C output compiling and linking against stub services in `runtime/`.
+## 2026-11-23: Milestone 3, Recompiles (first a stop, then done; committed)
+
+**Done**
+- SwitchRECOMP cloned to `D:\refs\SwitchRECOMP` (outside the repo), v190, commit `713c861`, 2026-11-06.
+- Ran it with `--no-build` on the 1.1.3 exefs (`build/recomp/`, with `Koppile_data/romfs` a junction to `build/dump/romfs` so nothing is copied). It found 4 functions / 5 instructions in 26 MB of code.
+
+**Finding: Pikmin 3 Deluxe is a 32-bit ARM (AArch32) program.** Proof is in `docs/research.md`. SwitchRECOMP only translates AArch64, so it can't recompile this game as it is. The handoff's "translate the game's ARM64 code" is wrong.
+
+**Also learned about SwitchRECOMP**
+- It isn't just a recompiler: it has a full runtime (Horizon kernel, IPC, HLE services, Maxwell GPU emulation to OpenGL 4.6 with optional Vulkan, audio over waveOut/SDL2) and builds with mingw GCC (or clang/TCC).
+- Its NOTICE.txt adds AGPL section 7(b) terms: anything built with it, or derived from it, must show the SwitchRECOMP startup screen (their logo + "SwitchRECOMP (c) 2026 MZ Labs") at start, keep NOTICE.txt, and credit "SwitchRecomp by MZ Labs". Its Vulkan renderer is GPL-3.0-or-later.
+- `lz4` isn't installed for Python, so its NSO loader uses a slow pure-Python fallback (works, just slower).
+
+**Owner's decision:** add ARM32 to SwitchRECOMP. That means Koppile uses SwitchRECOMP's runtime and accepts its license terms, including the startup screen.
+
+**Then done**
+- SwitchRECOMP vendored into `recompiler/switchrecomp/` (unchanged copy of `713c861`, then Koppile's changes). See `recompiler/README.md`.
+- 32-bit loader (Elf32 dynamic/REL relocs, `.ARM.exidx` function starts), A32 translator (`a32.py`), NEON subset (`a32neon.py`), A32 code generator with literal-pool and switch-table handling (`codegen_a32.py`), helpers (`runtime/a32.h`), Q/GE flags in `cpu.h`.
+- Result on the 1.1.3 exefs: 120,814 functions, 6,338,594 instructions, 1,175 switch tables, 321 unsupported instructions (0.005%, mostly uncommon NEON in `sdk`; they call `rt->undef` if reached). Analysis about 1 minute, C generation 2.4 minutes (211 files, 453 MB).
+- **Compiles and links:** llvm-mingw clang 23 (`D:\Tools\llvm-mingw-...`), `-O2 -ffp-contract=off`, 8 jobs: 3.7 minutes, `build/recomp/Koppile_code.dll` 157.6 MB, exports `swr_module`.
+- Commands: `python recompiler\switchrecomp\switchrecomp.py build\recomp\Koppile_data -o Koppile --outdir build\recomp --no-build`, then compile with `--cc <llvm-mingw clang>` (or the scratch driver used here, which calls `compile_all`/`link_module`).
+
+**Not verified yet**
+- None of the translated code has run. The translator was spot-checked on about 40 sample encodings, not tested instruction by instruction against real hardware or an emulator. SwitchRECOMP tests its ARM64 side against unicorn; an A32 equivalent would catch translation bugs before the runtime work.
+- The runtime is still 64-bit only: it can't start this module yet.
+
+**Next step: Milestone 4, Reaches main**
+- Runtime support for a 32-bit process: an `is32` flag in `SwrModule`, the 32-bit SVC calling convention (arguments in r0-r7, 64-bit values split over register pairs), a 32-bit address space (heap, stacks, TLS below 4 GB), 32-bit pointers in IPC, SP in r13 and LR in r14 at thread start. Then build the runtime and run until the first missing service.
+- Suggested first: a per-instruction A32 test against an emulator (unicorn has ARM32 mode).
+
+**Careful:** `build/recomp/Koppile_data/romfs` is a junction. Remove it with `cmd /c rmdir` before deleting `build/recomp`, or PowerShell 5.1 may delete the real romfs through it.

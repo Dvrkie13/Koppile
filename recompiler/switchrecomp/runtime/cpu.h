@@ -75,6 +75,7 @@ typedef struct CPU {
   int  depth;
   u32  pad_;
   u64  user[8];
+  u32  a32_q, a32_ge;        /* aarch32 only: sticky Q flag and the GE flags (koppile) */
 } CPU;
 
 /* ---- memory: base + addr, no page tables ---- */

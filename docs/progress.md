@@ -23,8 +23,28 @@ Read this at the start of every session; update it at the end (what changed, wha
 - Clean-clone SDL3 fetch not tested.
 - No `.exe` icon yet (needs `art/icon-256.png` turned into an `.ico`).
 
-**Game files seen (not touched, outside the repo)**
-- `E:\pikmin3` holds an already-extracted `exefs/` (`main`, `main.npdm`, `rtld`, `sdk`, `subsdk0`) and `romfs/`. It's not yet known whether that `main` is the base or the 1.1.3 one.
+Committed as `5ff0303`.
 
-**Next step: Milestone 2, Dump verified**
-- `tools/` script that checks title ID 0100F4C009322000 and that `main` is the 1.1.3 one (NSO build ID + hash), rejecting any other version including the Switch 2 update; extraction script for base + update.
+## 2026-11-23: Milestone 2, Dump verified (done, committed)
+
+**Changed**
+- `tools/verify_dump.py`: reads the NSPs itself (PFS0) and uses the owner-supplied nstool v1.9.2 only to decrypt. It checks the base metadata (title, Application, v0), the update metadata (patch ID, title version 262144), the update contents' SHA-256 against their metadata, control.nacp display version `1.1.3`, and the 1.1.3 exefs SHA-256s + `main` build ID. It writes `build/dump/exefs/` and `verified.json`. `--romfs` merges base + update romfs. Keys are never printed or copied.
+- `docs/research.md`: confirmed 1.1.3 facts (IDs, title version, exefs hashes, `main` build ID and section layout).
+- `tools/README.md`, README status/usage/credits (nstool), `KOPPILE_MAIN_BUILD_ID` in `version.h.in`.
+- Machine paths (dumps, keys, nstool) go in the git-ignored `CLAUDE.local.md`; `.gitignore` blocks it.
+
+**Results**
+- Real dump: every exefs/1.1.3 check passes. The owner's pre-extracted `E:\pikmin3\exefs` is byte-identical to the 1.1.3 exefs.
+- Wrong inputs are rejected: update given as base, base given as update, a non-NSP file.
+
+- The owner's base program NCA doesn't match its SHA-256 in the base metadata (it still has its rights ID; the NSP has no ticket). nstool's header-signature warnings turned out to be meaningless: they also appear for the pristine update NCA.
+- nstool checks the merged romfs against the update's hash tree: 3 flipped bytes in the base made the merge fail. So `--romfs` now accepts a base program NCA with a different whole-file hash and relies on the merge passing that check, plus a locked file count (3413). Details in `docs/research.md`.
+- Merge with nstool directly: 3413 files, 6.47 GB, same count and size as the owner's `E:\pikmin3\romfs`; about 30 minutes on D:.
+- Full run `verify_dump.py --romfs` on the real dump: all checks pass, 3413 files hash-checked, exit 0, `build/dump/{exefs,romfs,verified.json}` (11.5 min).
+
+**Broken / unverified**
+- Only NSPs are supported (no XCI yet).
+- Clean-clone SDL3 fetch still not tested. No `.exe` icon yet.
+
+**Next step: Milestone 3, Recompiles**
+- Get SwitchRECOMP (SwitchRECOMP-Dev/SwitchRECOMP, AGPL-3.0); it hasn't been downloaded yet. Run it on `build/dump/exefs/main` (+ `subsdk0`), start the function/jump-table config in `recompiler/`, and get the C output compiling and linking against stub services in `runtime/`.

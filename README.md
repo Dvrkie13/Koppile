@@ -14,7 +14,15 @@ Everything built from your dump goes into a local, git-ignored `build/` folder o
 
 ## Status
 
-**Milestone 1 of 12 (repo setup).** There is nothing playable yet. The runtime is an empty Windows program that starts SDL3 and exits. Next: verifying a base game + update 1.1.3 dump.
+**Milestone 2 of 12 (dump verified).** There is nothing playable yet. `tools/verify_dump.py` checks your base game + update 1.1.3 dump and extracts it into `build/`. The runtime is an empty Windows program that starts SDL3 and exits. Next: recompiling `main` with SwitchRECOMP.
+
+## Checking your dump
+
+```powershell
+python tools\verify_dump.py --base "<base game>.nsp" --update "<update 1.1.3>.nsp" --keys "<your prod.keys>" --nstool "<nstool.exe>"
+```
+
+It needs [nstool](https://github.com/jakcron/nstool) and your own `prod.keys`, and rejects any version other than 1.1.3. Details in [tools/README.md](tools/README.md).
 
 Planned features: 60 FPS, higher resolutions, mouse aim instead of motion controls, controller support, and two-player co-op on one PC. Windows first.
 
@@ -49,6 +57,7 @@ All art in this repository is original. No Pikmin characters, game logos or ripp
 
 - **[SwitchRECOMP](https://github.com/SwitchRECOMP-Dev/SwitchRECOMP)** by MZ Labs (AGPL-3.0): the static recompiler Koppile builds on.
 - **[SDL3](https://github.com/libsdl-org/SDL)** (zlib): windowing, input and audio.
+- **[nstool](https://github.com/jakcron/nstool)** by jakcron (MIT): decrypts your dump during verification. Not included; you supply it.
 
 ## License
 

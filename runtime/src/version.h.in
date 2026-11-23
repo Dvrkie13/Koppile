@@ -6,3 +6,5 @@
    locked to it; anything else is rejected (Milestone 2 adds the checks). */
 #define KOPPILE_TITLE_ID      "0100F4C009322000"
 #define KOPPILE_GAME_VERSION  "1.1.3"
+/* Build ID of the 1.1.3 main NSO (see docs/research.md, tools/verify_dump.py). */
+#define KOPPILE_MAIN_BUILD_ID "d467f5ad367bbee88c51f8c468143cf23486a44b"

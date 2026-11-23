@@ -65,6 +65,9 @@ recompiler/generated/
 saves/
 *.sav
 
+# --- Local machine notes (paths to the owner's dumps and keys) ---
+CLAUDE.local.md
+
 # --- Tools and editors ---
 .vs/
 .vscode/

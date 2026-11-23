@@ -1,0 +1,8 @@
+#pragma once
+
+#define KOPPILE_VERSION "@PROJECT_VERSION@-dev"
+
+/* The one game version Koppile targets. Every address, hash and patch is
+   locked to it; anything else is rejected (Milestone 2 adds the checks). */
+#define KOPPILE_TITLE_ID      "0100F4C009322000"
+#define KOPPILE_GAME_VERSION  "1.1.3"

@@ -1,0 +1,74 @@
+# Koppile: nothing from the game ever goes into git.
+# Users supply their own dump; everything game-derived is generated into build/.
+
+# --- Dumps and containers ---
+*.nsp
+*.nsz
+*.xci
+*.xcz
+*.nca
+*.ncz
+*.nso
+*.nro
+*.npdm
+*.tik
+*.cert
+*.cnmt
+*.nacp
+*.iso
+*.bin
+
+# --- Keys (never ship, never commit) ---
+prod.keys
+title.keys
+dev.keys
+*.keys
+
+# --- Extracted game files ---
+romfs/
+exefs/
+**/exefs/
+**/romfs/
+/main
+/rtld
+/sdk
+/subsdk*
+*.elf
+
+# Common Pikmin 3 Deluxe / Nintendo asset formats, in case one strays outside romfs/
+*.szs
+*.sarc
+*.bfres
+*.bntx
+*.bfsar
+*.bfstm
+*.bwav
+*.bars
+*.bfwav
+*.bflyt
+*.bflan
+*.bflim
+*.msbt
+*.byml
+*.yaz0
+
+# --- Generated recompiler output and builds ---
+build/
+out/
+generated/
+recompiler/output/
+recompiler/generated/
+*.recomp.c
+*.recomp.cpp
+
+# --- Saves and user data ---
+saves/
+*.sav
+
+# --- Tools and editors ---
+.vs/
+.vscode/
+.idea/
+CMakeUserPresets.json
+__pycache__/
+*.pyc

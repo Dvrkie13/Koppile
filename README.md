@@ -1,0 +1,55 @@
+# Koppile
+
+**Koppile is an unofficial static PC recompilation of Pikmin 3 Deluxe (Nintendo Switch).** The game's ARM64 code is translated to C once, compiled for Windows, and run against our own reimplementation of the Switch system services. The name is Koppai (the home planet in Pikmin 3) + compile.
+
+> **Unofficial project.** Koppile is not affiliated with, endorsed by or sponsored by Nintendo. Pikmin is a trademark of Nintendo. This repository contains **no game data**: no game code, decompiled source, assets, audio, keys or dumps. **You must bring your own legally dumped copy** of the game from a Switch you own. Do not ask for, or share, game files or keys.
+
+## What you need
+
+- **Pikmin 3 Deluxe** for Nintendo Switch (title ID `0100F4C009322000`), dumped from your own console.
+- **Update 1.1.3** for it, also from your own console. Koppile targets exactly 1.1.3: every address, hash and patch is locked to it, and any other version is rejected, including the Switch 2 update.
+- Your console's own keys, which stay on your PC. Koppile never uploads, logs or ships them.
+
+Everything built from your dump goes into a local, git-ignored `build/` folder on your PC. Don't share that folder: it contains game code.
+
+## Status
+
+**Milestone 1 of 12 (repo setup).** There is nothing playable yet. The runtime is an empty Windows program that starts SDL3 and exits. Next: verifying a base game + update 1.1.3 dump.
+
+Planned features: 60 FPS, higher resolutions, mouse aim instead of motion controls, controller support, and two-player co-op on one PC. Windows first.
+
+## Building (developers)
+
+Requirements: Windows 10/11 x64, Visual Studio 2022 or later (or its Build Tools) with the C++ workload, CMake 3.24+, Ninja, Git.
+
+```powershell
+.\tools\build.ps1
+```
+
+SDL3 is fetched from libsdl-org at a pinned release on the first configure. To build offline from an SDL3 checkout you already have, pass `-Sdl3Source <path>`. The program lands in `build\bin\Koppile.exe`.
+
+## Layout
+
+| Folder | What goes there |
+| --- | --- |
+| `recompiler/` | SwitchRECOMP config: function lists, jump tables |
+| `runtime/` | Switch services: memory, threads, filesystem, input, audio, time |
+| `gfx/` | NVN to OpenGL/Vulkan translation |
+| `patches/` | 60 FPS, mouse aim, co-op, quality of life |
+| `launcher/` | Launcher UI and build pipeline (`launcher.html` is the design reference) |
+| `tools/` | Build, extraction and verification scripts |
+| `art/` | Icon and medal (original art) |
+| `docs/` | Handoff, progress log, notes |
+
+## Art
+
+All art in this repository is original. No Pikmin characters, game logos or ripped assets are used.
+
+## Credits
+
+- **[SwitchRECOMP](https://github.com/SwitchRECOMP-Dev/SwitchRECOMP)** by MZ Labs (AGPL-3.0): the static recompiler Koppile builds on.
+- **[SDL3](https://github.com/libsdl-org/SDL)** (zlib): windowing, input and audio.
+
+## License
+
+Koppile's own code is licensed under the **GNU Affero General Public License v3.0** (see [LICENSE](LICENSE)), because it builds on SwitchRECOMP, which is AGPL-3.0. The license covers only our own code; it does not cover, and this repository does not contain, any of Nintendo's game data. Third-party code keeps its own license.

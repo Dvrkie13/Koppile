@@ -46,6 +46,18 @@ static void ctrl_poll(u64* mask, long* mdx, long* mdy){
         else if(!strcmp(cmd,"gyro") && nx!=g_ctrl_head){ float a3[3]={0}; if(sscanf(line,"%*s %f %f %f %llu",&a3[0],&a3[1],&a3[2],&ms)>=3){
             memset(&g_ctrl[g_ctrl_tail],0,sizeof g_ctrl[0]); memcpy(g_ctrl[g_ctrl_tail].w,a3,12); g_ctrl[g_ctrl_tail].ms=ms; g_ctrl_tail=nx; } }
         else if(!strcmp(cmd,"recenter")) g_ctrl_recenter=1;
+        else if(!strcmp(cmd,"swap")){ extern volatile int g_swap_force; g_swap_force=atoi(line+5); LOG("ctrl: swap interval forced to %d\n",g_swap_force); }
+        else if(!strcmp(cmd,"scan") && sscanf(line,"%*s %llx",&a)==1){ /* every writable guest word equal to a [lo hi] */
+          unsigned long long slo=0x1000, shi=0xFFFFF000ull; sscanf(line,"%*s %*llx %llx %llx",&slo,&shi);
+          int hits=0; u64 addr=slo;
+          while(addr<shi && hits<400){ MemBlock mb; mem_query(addr,&mb); if(mb.size==0) break;
+            if(mb.state!=MS_FREE && (mb.perm&PERM_W) && mb.state!=MS_IO){
+              for(u64 p= mb.addr<slo? slo : mb.addr; p+4<=mb.addr+mb.size && p<shi && hits<400; p+=4) if(gr32(p)==(u32)a){ LOG("ctrl: scan %08llx at %08llx (block %08llx state %x)\n",a,(unsigned long long)p,(unsigned long long)mb.addr,mb.state); hits++; } }
+            addr=mb.addr+mb.size; }
+          LOG("ctrl: scan %08llx: %d hits\n",a,hits); }
+        else if(!strcmp(cmd,"poke")){ unsigned long long ad=0, v=0; if(sscanf(line,"%*s %llx %llx",&ad,&v)==2){ u32 o=gr32(ad); u32 nv=(u32)v; memcpy(GP(ad),&nv,4); LOG("ctrl: poke %08llx: %08x -> %08x\n",ad,o,nv); } }
+        else if(!strcmp(cmd,"peek")){ unsigned long long ad=0, n=4; if(sscanf(line,"%*s %llx %llu",&ad,&n)>=1){ if(n>64) n=64;
+            for(u64 k=0;k<n;k++){ u32 v=gr32(ad+4*k); float f; memcpy(&f,&v,4); LOG("ctrl: peek %08llx = %08x (%g)\n",ad+4*k,v,f); } } }
         else if(!strcmp(cmd,"shot") && sscanf(line,"%*s %99s",name)==1) snprintf(g_ctrl_shot,sizeof g_ctrl_shot,"captures/%s",name);
       }
       fclose(f); DeleteFileA(path); } }

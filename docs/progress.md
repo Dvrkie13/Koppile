@@ -168,3 +168,15 @@ Committed as `5ff0303`.
 - Movies black (no OpenH264 yet: Cisco's prebuilt DLL at setup, as decided).
 
 **Next step:** try the final mouse feel with a real mouse, then Milestone 9 (60 FPS).
+
+## 2026-11-24: Milestone 9, 60 FPS (started, waiting on the owner)
+
+**Found and fixed: the game was running too fast.** It asks for present interval 2 (30 FPS) and steps its logic once per frame, but the runtime ignored the interval and let it present 40-60 times a second, so play, timers and the day clock ran up to twice as fast (everything played in Milestone 8 was sped up). The runtime now holds each frame for its interval (`svc_vi.c`); the game runs at a steady 30.0 with the right speed. Measured with the HUD's sun clock (`docs/research.md`, "Frame rate").
+
+**60 FPS so far**
+- The engine has global constants `kFrameRate` 30.0 and `kFrameTime` 1/30 (`main`+`0x148BAF0`/`F4`, ~170 uses through the GOT).
+- New: Koppile game patches. `patches/*.txt` (copied next to the exe) hold groups of `module offset old new` words, checked against 1.1.3 before anything is written, applied right after each module loads (`runtime/patch_koppile.c`). `fps_mode=60` in `Koppile.ini` turns on `patches/fps60.txt`: both constants halved and present interval 1.
+- **It isn't enough:** with it the day clock still advances once per frame (it counts frames), so at 60 the game runs fast again. Default stays `fps_mode=30`. A real 60 needs every per-frame system found and fixed; no public 60 FPS patch exists for this game.
+- Test aids: the live-control file now also takes `scan <hex> [lo hi]` (find a value in writable guest memory), `peek`, `poke` and `swap <n>`; `vi:` logs the swap interval and presents a second.
+
+**Open: the owner's choice** between finding every per-frame system for real 60 (long, uncertain), showing 60 from the game's 30 with frame generation (the HANDOFF fallback; the runtime's frame generation needs the owner's own Lossless Scaling `Lossless.dll` and today only works on the OpenGL renderer, which crashes on AMD), or keeping 30 for now and moving on to Milestone 10.

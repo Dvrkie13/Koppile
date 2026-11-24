@@ -1,0 +1,11 @@
+# Koppile: 60 FPS for Pikmin 3 Deluxe, update 1.1.3 only. On with fps_mode=60 in Koppile.ini.
+# NOT FINISHED: this group makes the game present 60 frames a second and halves the engine's frame-time
+# constants, but the day clock (and likely more) still advances once per frame, so it runs up to twice as fast.
+# Leave fps_mode=30 for play. Findings: docs/research.md, "Frame rate".
+# Our own patch, no game data: offsets into the game's main module and the 1.1.3 words they replace.
+# Each line: module offset old new. If any old word doesn't match, the group isn't applied.
+
+[fps60]
+main 0148BAF0 41F00000 42700000   ; kFrameRate 30.0 -> 60.0 (read through the GOT slot main+1747008, ~110 places)
+main 0148BAF4 3D088889 3C888889   ; kFrameTime 1/30 -> 1/60 (GOT slot main+1747004, ~60 places)
+swap 1                            ; present every vsync instead of every 2nd

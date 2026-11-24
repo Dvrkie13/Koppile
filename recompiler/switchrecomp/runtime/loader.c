@@ -51,6 +51,7 @@ static int load_one(const SwrModInfo* mi){
   mem_set_state(r0,((mi->ro_size+0xFFF)&~0xFFFu),MS_CODE,PERM_R);
   mem_set_state(d0,size-(d0-mi->base),MS_CODEDATA,PERM_RW);
   LOG("module %-8s at %010llx (%.1f MB)\n",mi->name,(unsigned long long)mi->base,(double)size/1048576.0);
+  { extern void koppile_patches_apply(const char*, u64); koppile_patches_apply(mi->name,mi->base); }   /* Koppile game patches */
   return 0; }
 
 int loader_load(void){

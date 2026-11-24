@@ -8,6 +8,7 @@ typedef struct { int used; u32 afmt; u32 nvmap_id; u32 w, h, stride, fmt, layout
 
 static Slot slots[64];
 static KEvent* g_vsync_ev; static KEvent* g_bufavail_ev;
+volatile int g_swap_force;   /* 0: the game's own swap interval; 1-4: this one instead */
 static PMutex g_vilock; static int g_connected;
 static int g_width=1280, g_height=720;
 static u64 g_present_count;
@@ -85,7 +86,21 @@ static int binder_transact(u32 id, u32 code, PR* in, PW* out){
         for(u32 i=0;i<nf;i++){ u32 id,val; memcpy(&id,qi+0x34+i*8,4); memcpy(&val,qi+0x38+i*8,4); if(id!=0xFFFFFFFFu) syncpt_wait(id,val,100000000); } }
       if(len>=0x28){ extern volatile i32 g_vi_crop[4]; extern volatile u32 g_vi_transform; i32 cr[4]; memcpy(cr,qi+0x0C,16); for(int i=0;i<4;i++) g_vi_crop[i]=cr[i]; memcpy((void*)&g_vi_transform,qi+0x20,4);
         { static u32 lt=0xFFFFFFFFu; static i32 lc[4]; if(lt!=g_vi_transform || memcmp(lc,cr,16)){ lt=g_vi_transform; memcpy(lc,cr,16); LOG("vi: crop (%d,%d)-(%d,%d) transform %x\n",cr[0],cr[1],cr[2],cr[3],lt); } } }
+      { static u64 t0; static u32 n; u64 now=plat_ns(); n++; if(!t0) t0=now;
+        if(now-t0>=10000000000ull){ LOG("vi: %.1f presents a second\n",n*1e9/(double)(now-t0)); n=0; t0=now; } }
+      u32 swapi=1;
+      if(len>=0x30){ memcpy(&swapi,qi+0x2C,4); static u32 lsi=0xFFFFFFFFu; if(swapi!=lsi){ lsi=swapi; LOG("vi: swap interval %u\n",swapi); } }
       if(slot>=0 && slot<64) present_slot(slot);
+      { /* hold each frame for its swap interval (x 1/60 s) like the console does. Pikmin 3 Deluxe asks for 2 and
+           steps its logic once per frame, so without this it ran up to twice as fast (docs/research.md).
+           g_swap_force (60 FPS patch, SWR_SWAP_FORCE) replaces the game's interval; SWR_SWAP_INTERVAL=0 turns
+           the pacing off */
+        static int on=-1; if(on<0){ const char* e=getenv("SWR_SWAP_INTERVAL"); on= !(e && *e=='0');
+          const char* f=getenv("SWR_SWAP_FORCE"); if(f) g_swap_force=atoi(f); }
+        if(g_swap_force>=1 && g_swap_force<=4) swapi=(u32)g_swap_force;
+        static u64 last; u64 now=plat_ns();
+        if(on && swapi>=1 && swapi<=4){ u64 want=last+swapi*16666667ull; if(last && now<want){ plat_sleep_ns((i64)(want-now)); now=want; } }
+        last=now; }
       pm_lock(&g_vilock); if(slot>=0 && slot<64) slots[slot].queued=0; pc_broadcast(&g_free_cv); pm_unlock(&g_vilock);
       kevent_signal(g_bufavail_ev);
       u32 qo[4]={(u32)g_width,(u32)g_height,0,0}; pw_bytes(out,qo,16); pw_u32(out,0); return 0; }

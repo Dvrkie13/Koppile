@@ -76,6 +76,14 @@ The game allocates one block and puts the `nn::audio::AudioRendererConfig` work 
 - **Measured axes, pointer mode, 1280x720:** a positive rotation rate around the sensor's **z** axis moves the cursor **right**, around **x** moves it **down**, around **y** (roll) does nothing. Near the middle one degree is about 59 pixels; the cursor stops at the screen edge, about 11 degrees across and 6 up/down from the centre. Recentring the sensor's direction to identity puts the cursor back in the middle of the screen.
 - **So mouse aim = pointer mode fed by a virtual gyro.** Koppile turns mouse movement into the z and x rates (about one pixel per count at sensitivity 1.0), integrates them into the angle and direction fields, with no limit of its own: the game picks its pointer centre itself (it changes after scenes), so a limit counted from Koppile's centre blocked one side of the screen. Moving the mouse far past an edge means moving back that far before the cursor leaves the edge. The stick-aim alternative (the right stick) is only the camera in this game.
 
+## Frame rate
+
+- **The game asks for present interval 2** (30 FPS) in every `QueueBuffer` (input offset `0x2C`). It does not wait for vsync itself: on the console the buffer queue holds it to 2 vsyncs.
+- **Its logic advances a fixed step per frame.** Measured with the sun clock on the HUD over the same real time: 73 px in 90 s at 30 presents a second, 117 px at about 47 a second (ratio 1.60 against 1.57). Before Koppile honoured the interval, the game ran up to twice as fast; the runtime now holds each frame for its interval (`SWR_SWAP_INTERVAL=0` turns that off).
+- **Engine frame constants:** `main`+`0x148BAF0` = 30.0 (`kFrameRate`) and `main`+`0x148BAF4` = 1/30 (`kFrameTime`), in .rodata, reached through the GOT slots `main`+`0x1747008` (~110 code sites) and `main`+`0x1747004` (~60 sites). No other global holds 1/30 at run time (scanned all writable memory in play: only particle-like arrays in the heap).
+- **Halving those constants and presenting every vsync is not enough:** applied before the game starts (`patches/fps60.txt`), the sun clock still moved at the per-frame rate (75 px a minute at ~45 FPS against 49 at 30). The day clock, and probably more systems, count frames. A real 60 FPS needs each per-frame system found and fixed. No public 60 FPS patch exists for this game (the Fl4sh9174 mod pack only has ultrawide and resolution patches, for 1.1.1).
+- 27 other code sites load 1/30 as a local literal (list from the scan, e.g. `main`+`0xD1C954` passes it to one update call), and 3 load 1/60.
+
 ## Save files (user save, `fsp-srv` user save data)
 
 - Flat files, no folders: `config.sav` (1281 B), `setting.sav` (6 B, Other Settings), `dummy.sav`, `mission.sav`, `password.sav`, `photo.sav`, `playreport.sav`, `srank.sav`, `vs.sav`, and per story slot N (0-2): `Nsingle<day>.sav` (5015 B, one per day), `Ngen<day>.sav` (131080 B) and `Nradar0-4.sav` (590344 B).

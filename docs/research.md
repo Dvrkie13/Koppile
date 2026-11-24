@@ -42,6 +42,33 @@ The update's program NCA holds a complete exefs (not a delta), so the 1.1.3 `mai
 - `switch` statements compile to `cmp rC,#N / bhi / adr rA,T / ldr rB,[rA,rC,lsl #2] / add pc,rA,rB`, with T (N+1 offsets relative to T) right after the `add`: 1,175 of them across the four modules. Calls into other modules go through classic ARM PLT stubs (`add ip,pc,#0,12 / add ip,ip,#n,20 / ldr pc,[ip,#m]!`, padded with `D4D4D4D4`).
 - Reached code: 120,814 functions, 6,338,594 instructions, 345,485 literal-pool and table words. With the current translator 321 instructions are unsupported (0.005%), almost all uncommon NEON in `sdk`.
 
+## 32-bit SVC register layout (from the game's own SDK stubs)
+
+The SDK's 32-bit SVC stubs sit in one table in `sdk`. Each stub takes its C prototype under the ARM procedure call standard (r0-r3, then the stack; 64-bit values in an even register pair or 8-byte aligned on the stack), moves stack arguments into r0/r4-r7, and stores outputs from r1 upward. Compared with the 64-bit layout (x0-x7) only these differ:
+
+| SVC | Inputs (32-bit) | Outputs (32-bit) |
+| --- | --- | --- |
+| 0x08 CreateThread | r1 entry, r2 arg, r3 stack top, **r0 priority, r4 core** | r1 handle |
+| 0x0B SleepThread | ns in **r0:r1** | |
+| 0x0E GetThreadCoreMask | r2 handle | r1 core, mask in **r2:r3** |
+| 0x0F SetThreadCoreMask | r0 handle, r1 core, mask in **r2:r3** | |
+| 0x18 WaitSynchronization | r1 handles, r2 count, timeout in **r0 (low) / r3 (high)** | r1 index |
+| 0x1C WaitProcessWideKeyAtomic | r0, r1, r2, timeout in **r3:r4** | |
+| 0x25 GetThreadId | r1 handle | id in **r1:r2** |
+| 0x29 GetInfo | r1 id0, r2 handle, id1 in **r0 (low) / r3 (high)** | info in **r1:r2** |
+| 0x34 WaitForAddress | r0, r1, r2, timeout in **r3:r4** | |
+| 0x43 ReplyAndReceive | r1 handles, r2 count, r3 reply target, timeout in **r0 (low) / r4 (high)** | r1 index |
+| 0x44 ReplyAndReceiveWithUserBuffer | r1 buffer, r2 size, r3 handles, **r0 count, r4 reply target, r5:r6 timeout** | r1 index |
+| 0x5F FlushProcessDataCache | r0 handle, address in **r2:r3**, size in **r1 (low) / r4 (high)** | |
+| 0x70 CreatePort | r2 max sessions, r3 is_light, **r0 name** | r1 server, r2 client |
+
+Every other SVC the game uses has the 64-bit layout, just in 32-bit registers. The game uses 58 SVCs: 0x01-0x1D, 0x1F, 0x21-0x23, 0x25-0x29, 0x2A, 0x2F, 0x32-0x36, 0x40, 0x41, 0x43-0x45, 0x48, 0x49, 0x50-0x53, 0x5F, 0x70, 0x72.
+
+## Process start
+
+- `rtld` (the game's own dynamic linker) runs first and relocates every module itself. Its first calls are `QueryMemory` over the whole address space and `GetInfo` 11 (random entropy).
+- `PLT[0]` (lazy binding) and the PLT stubs have no `.ARM.exidx` entry: they're found through the GOT's initial values (`R_ARM_JUMP_SLOT`) and the stubs' fixed shape.
+
 ## 1.1.3 exefs
 
 | File | SHA-256 |

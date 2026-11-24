@@ -125,7 +125,7 @@ def gen_module(prog, mods, npdm, outdir, title, chunk_instrs, say, cg=codegen):
     idx = {n: i for i, n in enumerate(names)}
     L = ['#include "cpu.h"', '#include "cpu_helpers.c"']
     L += ['void %s(CPU* RESTRICT c, u64 e);' % n for n in names]
-    L.append(cg.gen_interp(step_mode=False))
+    L.append(cg.gen_interp_prog(prog) if hasattr(cg, 'gen_interp_prog') else cg.gen_interp(step_mode=False))
     L.append('GuestFn swr_interp_entry;')
     L.append('static const GuestFn FNS[%d]={%s};' % (max(1, len(names)), ','.join(names) or '0'))
     L.append('static const u32 ENT_OFF[%d]={%s};' % (max(1, len(ents)), ','.join('%d' % (a - nxloader.CODE_BASE) for a, _ in ents) or '0'))
@@ -296,6 +296,10 @@ def build_runtime(cc, out, target_win, backend, say, opt='2'):
     vp = os.path.join(RT, 'vp9', 'win' if target_win else 'lin')
     vp9 = os.path.isfile(os.path.join(vp, 'libvpx.a')) and backend in ('win32', 'x11', 'headless')
     cmd = [cc] + ([] if target_win else ['-std=gnu17']) + ['-O' + opt, '-w', '-fno-strict-aliasing', '-Wl,-S', '-I', RT, '-I', os.path.join(RT, 'bcn'), '-I', os.path.join(RT, 'spvc'), '-I', os.path.join(RT, 'oh264', 'include'), '-I', os.path.join(RT, 'opus', 'include')] + srcs + ['-o', out]
+    if 'clang' in os.path.basename(cc).lower():
+        # clang 16+ makes these hard errors, gcc only warns; the runtime has a few (koppile builds with llvm-mingw)
+        cmd += ['-Wno-error=implicit-function-declaration', '-Wno-error=int-conversion',
+                '-Wno-error=incompatible-function-pointer-types', '-Wno-error=implicit-int']
     if target_win and backend == 'win32': cmd += ['-DSWR_RECORD_AUDIO']
     if not h264: cmd += ['-DSWR_NO_H264']
     if not opus: cmd += ['-DSWR_NO_OPUS']

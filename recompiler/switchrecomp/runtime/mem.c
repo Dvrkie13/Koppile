@@ -10,6 +10,15 @@ u64 g_heap_size, g_heap_max = 0x180000000ull;   /* heap cap: 6 GB */
 u64 g_alias_size=0x1000000000ull, g_stack_base=0x1300000000ull, g_kern_base=0x1400000000ull, g_kern_end=0x1800000000ull;
 int g_as36;
 void mem_layout_36bit(void){ g_as36=1; g_alias_size=0xA00000000ull; g_stack_base=0xD00000000ull; g_kern_base=0xE00000000ull; g_kern_end=0x1000000000ull; }
+u64 g_heap_base=0x100000000ull, g_heap_region=0x200000000ull, g_alias_base=0x300000000ull, g_stack_size=0x100000000ull, g_as_top=0;
+int g_is32;
+/* koppile: a 32-bit game (npdm without the 64-bit flag, pikmin 3 deluxe) can only reach the low 4 GB. code stays at
+   0x08000000 (ends near 0x0B100000 for pikmin), then alias 0x0C000000-0x10000000, heap 0x10000000-0xC0000000
+   (2.75 GB: pikmin sizes its heap to the whole memory budget, see mem_total), stacks 0xC0000000-0xE0000000,
+   TLS and kernel 0xE0000000-0xFFF00000 */
+void mem_layout_32bit(void){ g_is32=1; g_alias_base=0x0C000000ull; g_alias_size=0x04000000ull; g_heap_base=0x10000000ull;
+  g_heap_region=0xB0000000ull; g_heap_max=0xB0000000ull; g_stack_base=0xC0000000ull; g_stack_size=0x20000000ull;
+  g_kern_base=0xE0000000ull; g_kern_end=0xFFF00000ull; g_as_top=0x100000000ull; }
 
 static MemBlock* blk; static int nblk, capblk;
 static PMutex g_memlock;

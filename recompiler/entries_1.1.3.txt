@@ -1,0 +1,8 @@
+# Extra entry points for Pikmin 3 Deluxe update 1.1.3 (guest addresses as recompiled: rtld at 0x08000000).
+# Functions the analysis can't find by itself (no exidx entry, address not computed in a way it recognizes).
+# One hex address per line, then a comment. Found by running the game: the runtime writes such addresses to
+# build/recomp/Koppile.hints; copy them here so a clean clone builds the same code. Check that an address is
+# the same on every run before adding it: one that moves around is a computed jump into the middle of a routine
+# (unrolled division and the like), which the analysis has to cover, not a function.
+0800172C  rtld: PIC helper after the lazy-binding trampoline, handed to the sdk as a callback
+0AA0B950  sdk: PLT stub reached through a function pointer (now also found by the PLT pattern)

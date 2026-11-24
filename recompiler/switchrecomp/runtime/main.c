@@ -429,7 +429,10 @@ int swr_main(int argc, char** argv){
   g_title_id=g_mod->title_id;
   { /* npdm MMU flags: bits 1-3 = address space type, 1 = the old 36-bit one */
     char q[1200]; snprintf(q,sizeof q,"%sexefs/main.npdm",g_datadir); FILE* f=fopen(q,"rb");
-    if(f){ u8 h[0x10]; if(fread(h,1,0x10,f)==0x10 && !memcmp(h,"META",4) && ((h[0x0C]>>1)&7)==1){ mem_layout_36bit(); LOG("npdm: 36-bit address space (stack and TLS kept below 64 GB)\n"); } fclose(f); } }
+    if(f){ u8 h[0x10]; if(fread(h,1,0x10,f)==0x10 && !memcmp(h,"META",4) && ((h[0x0C]>>1)&7)==1){ mem_layout_36bit(); LOG("npdm: 36-bit address space (stack and TLS kept below 64 GB)\n"); }
+      /* bit 0 clear: a 32-bit (aarch32) program, everything stays below 4 GB (koppile) */
+      else if(!memcmp(h,"META",4) && !(h[0x0C]&1)){ mem_layout_32bit(); LOG("npdm: 32-bit program (address space type %d), memory kept below 4 GB\n",(h[0x0C]>>1)&7); }
+      fclose(f); } }
   mem_init(); if(g_opt_null_trap){ plat_vm_readonly(g_mem,0x10000); LOG("null_trap: writes to page 0 crash with a log\n"); }
   kernel_init(); build_dispatch();
   if(g_mod->init) g_mod->init(&g_rtapi);

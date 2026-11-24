@@ -180,11 +180,13 @@ def mul_half(g, w, cond):
     y = (w >> 6) & 1; x = (w >> 5) & 1
     if 15 in (rd, rs, rm): return None
     m, s_ = g.R(rm), g.R(rs)
-    if op == 0:
-        return wrap(cond, setR(rd, '(i32)(%s*%s)+(i32)%s' % (half(m, x), half(s_, y), g.R(ra))))
+    if op == 0:              # smlaxy: the accumulate sets the sticky q flag when it overflows
+        return wrap(cond, '{ i64 s_=(i64)(%s*%s)+(i64)(i32)%s; if(s_!=(i32)s_) c->a32_q=1; %s }' % (
+            half(m, x), half(s_, y), g.R(ra), setR(rd, 's_')))
     if op == 1:
-        p = '(u32)(((i64)(i32)%s*%s)>>16)' % (m, half(s_, y))
-        return wrap(cond, setR(rd, p if x else '%s+%s' % (p, g.R(ra))))
+        p = '(((i64)(i32)%s*%s)>>16)' % (m, half(s_, y))
+        if x: return wrap(cond, setR(rd, '(u32)%s' % p))
+        return wrap(cond, '{ i64 s_=(i64)(i32)%s+(i64)(i32)%s; if(s_!=(i32)s_) c->a32_q=1; %s }' % (p, g.R(ra), setR(rd, 's_')))
     if op == 2:
         lo, hi = ra, rd
         return wrap(cond, '{ i64 p_=(i64)(%s*%s)+(i64)((((u64)%s<<32)|%s)); %s %s }' % (

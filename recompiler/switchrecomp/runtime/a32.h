@@ -63,9 +63,39 @@ SWR_INLINE void a32_set_fpscr(CPU* c, u32 v){
   u32 old=c->fpcr; c->fpsr=v&0xF000009Fu; c->fpcr=v&0x07FF9F00u; if(c->fpcr!=old && c->rt->fpcr_changed) c->rt->fpcr_changed(c); }
 SWR_INLINE void a32_fcmp(CPU* c, f64 a, f64 b){
   u32 f= (a!=a||b!=b)? 3 : a==b? 6 : a<b? 8 : 2; c->fpsr=(c->fpsr&0x0FFFFFFFu)|(f<<28); }
+/* advanced simd float ops always use the "standard fpscr": denormal inputs and results flush to zero, nans come out
+   as the default nan, whatever fpscr says. fzi flushes an input, fzo a result */
+SWR_INLINE f32 a32_fzi(f32 x){ u32 b; memcpy(&b,&x,4); if(!(b&0x7F800000u) && (b&0x7FFFFFu)){ b&=0x80000000u; memcpy(&x,&b,4); } return x; }
+SWR_INLINE f32 a32_fzo(f32 x){ u32 b; memcpy(&b,&x,4);
+  if((b&0x7F800000u)==0x7F800000u){ if(b&0x7FFFFFu) b=0x7FC00000u; } else if(!(b&0x7F800000u)) b&=0x80000000u;
+  memcpy(&x,&b,4); return x; }
+/* vrecpe / vrsqrte .f32: the architecture's 8-bit estimates (RecipEstimate / RecipSqrtEstimate), standard fpscr */
+SWR_INLINE f32 a32_recpe(f32 x){ u32 b; memcpy(&b,&x,4); u32 s=b&0x80000000u, e=(b>>23)&255, fr=b&0x7FFFFF, r;
+  if(e==255) r= fr? 0x7FC00000u : s;
+  else if(!e) r=s|0x7F800000u;
+  else if(e>=253) r=s;
+  else { u32 a=((256|(fr>>15))*2)+1, q=(1u<<19)/a, est=(q+1)>>1; r=s|((253-e)<<23)|((est&255)<<15); }
+  f32 f; memcpy(&f,&r,4); return f; }
+SWR_INLINE f32 a32_rsqrte(f32 x){ u32 b; memcpy(&b,&x,4); u32 s=b&0x80000000u, e=(b>>23)&255, fr=b&0x7FFFFF, r;
+  if(e==255) r= fr? 0x7FC00000u : s? 0x7FC00000u : 0;
+  else if(!e) r=s|0x7F800000u;
+  else if(s) r=0x7FC00000u;
+  else { u32 a= (e&1)? (128|(fr>>16)) : (256|(fr>>15));
+    if(a<256) a=a*2+1; else { a=(a>>1)<<1; a=(a+1)*2; }
+    u32 bb=512; while((u64)a*(bb+1)*(bb+1) < (1ull<<28)) bb++;
+    u32 est=(bb+1)>>1; r=((380-e)/2)<<23|((est&255)<<15); }
+  f32 f; memcpy(&f,&r,4); return f; }
+SWR_INLINE i64 a32_clamp(i64 v, i64 lo, i64 hi){ return v<lo? lo : v>hi? hi : v; }   /* the saturating neon forms */
+/* vshl / vrshl by register (neon): shift by the signed bottom byte of the other operand, right when negative */
+SWR_INLINE u64 a32_shl_u(u64 v, i64 s, int bits){ if(s>=bits || s<=-bits) return 0; return s>=0? v<<s : v>>(-s); }
+SWR_INLINE i64 a32_shl_s(i64 v, i64 s, int bits){ if(s>=bits) return 0; if(s<=-bits) return v<0? -1 : 0; return s>=0? (i64)((u64)v<<s) : v>>(-s); }
+SWR_INLINE u64 a32_rshl_u(u64 v, i64 s, int bits){ if(s>=0) return a32_shl_u(v,s,bits); if(s<-bits) return 0;
+  return (u64)(((unsigned __int128)v+((unsigned __int128)1<<(-s-1)))>>(-s)); }
+SWR_INLINE i64 a32_rshl_s(i64 v, i64 s, int bits){ if(s>=0) return a32_shl_s(v,s,bits); if(s<-bits) return 0;
+  return (i64)(((__int128)v+((__int128)1<<(-s-1)))>>(-s)); }
 /* vmax/vmin.f32 (neon): a nan in either input gives nan, unlike fmaxf */
-SWR_INLINE f32 a32_fmax(f32 a, f32 b){ return (a!=a||b!=b)? a+b : a>b? a : b; }
-SWR_INLINE f32 a32_fmin(f32 a, f32 b){ return (a!=a||b!=b)? a+b : a<b? a : b; }
+SWR_INLINE f32 a32_fmax(f32 a, f32 b){ if(a!=a||b!=b) return a+b; if(a==0 && b==0) return signbit(a)&&signbit(b)? a : 0.0f; return a>b? a : b; }
+SWR_INLINE f32 a32_fmin(f32 a, f32 b){ if(a!=a||b!=b) return a+b; if(a==0 && b==0) return signbit(a)||signbit(b)? -0.0f : 0.0f; return a<b? a : b; }
 SWR_INLINE i32 a32_f2s(f64 v){ if(v!=v) return 0; if(v>=2147483647.0) return 2147483647; if(v<=-2147483648.0) return (i32)0x80000000u; return (i32)v; }
 SWR_INLINE u32 a32_f2u(f64 v){ if(v!=v||v<=0) return 0; if(v>=4294967295.0) return 0xFFFFFFFFu; return (u32)v; }
 SWR_INLINE i32 a32_f2s_r(f64 v){ return a32_f2s(nearbyint(v)); }

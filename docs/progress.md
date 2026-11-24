@@ -76,4 +76,43 @@ Committed as `5ff0303`.
 - Runtime support for a 32-bit process: an `is32` flag in `SwrModule`, the 32-bit SVC calling convention (arguments in r0-r7, 64-bit values split over register pairs), a 32-bit address space (heap, stacks, TLS below 4 GB), 32-bit pointers in IPC, SP in r13 and LR in r14 at thread start. Then build the runtime and run until the first missing service.
 - Suggested first: a per-instruction A32 test against an emulator (unicorn has ARM32 mode).
 
+## 2026-11-23: Milestone 4, Reaches main (in progress)
+
+**Translation test (`recompiler/tests/a32_unicorn.py`)**
+- Samples distinct encodings from the game's reached code, runs each in unicorn 2.1.4 (ARMv8 aarch32 "max" cpu, installed in `D:\pylib`) and as our C from the same random state, and compares r0-r14, pc, NZCV/Q/GE, d0-d31, FPSCR flags and memory. Only the instruction's page is executable, so a branch's target faults on fetch with the post-branch state.
+- Bugs it found and fixed: NEON float ops must flush denormals and use the default NaN (standard FPSCR), including the vmla/vmls product and compares with zero; VRECPE/VRSQRTE must use the architecture's 8-bit estimates; SMLAxy/SMLAWy set the Q flag; VMAX/VMIN of +0/-0.
+- Results: 47,483 / 47,483 (40 per class) and 94,019 / 94,020 (100 per class, the one failure fixed afterwards, not re-run yet).
+- Its compiler temp files go to `build/a32test/tmp` (C: filled up once from clang's default temp folder).
+
+**Runtime (32-bit process support)**
+- Layout below 4 GB when `main.npdm` lacks the 64-bit flag (`mem_layout_32bit`): alias 0x10000000, heap 0x40000000 (2 GB), stacks 0xC0000000, TLS/kernel 0xE0000000.
+- SVC adapter `swr_svc32`: turns the 32-bit register layout into the 64-bit one, runs the existing handler, puts results back (table in `docs/research.md`).
+- Threads start with SP in r13. The 64-bit-only function replacements and the Elf64 symbol lookup are off for 32-bit games; crash reports show r11/r13/r14 and the stack.
+- The runtime builds with llvm-mingw clang (`-Wno-error=implicit-function-declaration` etc. added to the runtime build for clang).
+
+**Runs so far (headless runtime, `build/recomp/Koppile.exe`, `python recompiler/tests/run_until_stuck.py`)**
+- rtld runs and relocates all modules; the SDK starts and reads its memory regions through GetInfo.
+- The game asked for a 3.16 GB heap (total memory minus used). Fixed: the 32-bit heap region is 2.75 GB at 0x10000000 and the total memory a 32-bit game sees is capped to fit.
+- **Milestone 4 reached:** the game runs its startup through sm, lm, applet (IApplicationProxy, window/self controllers), pctl, hid, nvdrv (GPU channel set up) and vi (two 1280x720 framebuffers), with several threads.
+- **Milestone 5 reached:** it reads its own files from RomFS (`/CMCmn/system/primitive_drawer_nvn_shader.bin`, `heapsize.txt`, the `/tmp/nvn_font_*` font and shader files).
+- Each stop so far was an analysis gap, fixed in general rather than per address: GOT initial values (PLT[0]), the PLT stub pattern, pc-computed callbacks, switch tables with instructions in between, a sweep of the exidx range for functions with unresolved computed jumps (every instruction becomes an entry there), `bx ip` into an unrolled loop (`__aeabi_uidiv`), and relocations against symbols (vtables of exported classes).
+- Lesson: the runtime's `.hints` file also records computed jumps into the middle of a routine. Used as function starts they cut the routine apart, so the 32-bit build ignores it and only uses the curated `recompiler/entries_1.1.3.txt`.
+
+**Fallback (owner chose it over closing gaps one by one)**
+- Every function also gets a fallback copy `F_..._s`: the same translated code with every instruction an entry (one switch). The runtime's `swr_interp` finds the function holding an address through a sorted run table (`RUN_LO/RUN_HI/RUN_FN` in module.c) and enters that copy. So a jump into the middle of a function runs instead of stopping, and the fast copy keeps its speed. It reuses the instruction-tested translator, so there's no second decoder to keep in sync.
+- Code nothing reaches (gaps between functions) is explored as functions too (about 4,300 "gap functions"), so the fallback has a copy of it.
+- Cost: about twice the C (1.23 GB in 218 files) and compile time (about 15 min with 8 jobs).
+- NEON added from the reached-code survey: VLD2/3/4 and VST2/3/4, narrowing shifts (VSHRN/VRSHRN/VQSHRN/VQRSHRN/VQSHRUN/VQRSHRUN), VQADD/VQSUB, integer VPADD, VSHL/VRSHL by register, VTBL/VTBX. Test: 95,883 / 95,885, the 2 failures being one UNPREDICTABLE encoding (LDRD with its base as a destination and write-back), almost certainly data.
+
+**Where the game gets now:** past startup into resource loading: the agl/NVN resources, shader archives, `font.szs`, `effect_common.szs`, `boot_image.szs`, `loading_icon.szs`, command tables, `USEng/system/message.szs`, the layout archives, rumble patterns and `GROUP_STATIC.bfgrp` (75 MB of audio). Nine threads run.
+
+**Current stop:** the game aborts (`svcBreak` via `nn::diag::detail::Abort`) inside `nn::audio::InitializeAudioRendererConfig`, right after opening the audio renderer (`audren:u` 0, `IAudioRenderer` 7). That function carves its structures out of a work buffer and aborts when an allocation from it returns NULL (about 17 such checks). Either the buffer was sized from a value our `audren` returned (`GetWorkBufferSize` was called 3 times) or a translation bug breaks the allocator's arithmetic.
+
+**Next step:** log which allocation fails and the sizes involved (the game's request vs what `audren:u` GetWorkBufferSize returns for a 32-bit SDK), then fix the service answer or the translation.
+
+**Not verified / open**
+- The 94,020-case test pass hasn't been re-run since the last NEON fix (compare with zero).
+- The windowed (win32) runtime hasn't been tried yet, only headless.
+- Nothing from Milestone 4 is committed yet.
+
 **Careful:** `build/recomp/Koppile_data/romfs` is a junction. Remove it with `cmd /c rmdir` before deleting `build/recomp`, or PowerShell 5.1 may delete the real romfs through it.

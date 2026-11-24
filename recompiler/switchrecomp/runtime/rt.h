@@ -97,16 +97,20 @@ void fatal(const char* fmt, ...);
 /* ======================================================= address space */
 #define AS_SIZE        0x2000000000ull
 #define AS_BASE        0x08000000ull
-#define HEAP_BASE      0x100000000ull
-#define HEAP_SIZE      0x200000000ull
-#define ALIAS_BASE     0x300000000ull
+/* koppile: these move below 4 GB for 32-bit games (mem_layout_32bit) */
+extern u64 g_heap_base, g_heap_region, g_alias_base, g_stack_size, g_as_top;
+extern int g_is32;
+void mem_layout_32bit(void);
+#define HEAP_BASE      g_heap_base
+#define HEAP_SIZE      g_heap_region
+#define ALIAS_BASE     g_alias_base
 /* the regions above the alias region move down for games whose npdm asks for the 36 bit address space (launch
    titles: 1-2-switch, arms). their SDK drops address bits 36 and up so I keep the stack and TLS below 64 GB for
    them */
 extern u64 g_alias_size, g_stack_base, g_kern_base, g_kern_end;
 #define ALIAS_SIZE     g_alias_size
 #define STACK_BASE     g_stack_base
-#define STACK_SIZE     0x100000000ull
+#define STACK_SIZE     g_stack_size
 #define KERN_BASE      g_kern_base        /* TLS, kernel stacks, our own shmem */
 #define KERN_END       g_kern_end
 extern int g_as36;

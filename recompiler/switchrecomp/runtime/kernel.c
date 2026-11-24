@@ -111,6 +111,7 @@ KThread* kthread_create(u64 entry, u64 arg, u64 stack_top, int prio, int core){
   CPU* c=&t->cpu; memset(c,0,sizeof *c);
   c->mem=g_mem; c->disp=g_disp; c->code_lo=g_code_lo; c->code_hi=g_code_hi; c->rt=&g_rtapi; c->thread=t;
   c->tpidrro=t->tls; c->x[0]=arg; c->x[31]=stack_top; c->pc=entry;
+  if(g_is32){ c->x[13]=stack_top; c->x[31]=0; }   /* aarch32: sp is r13, x31 unused (koppile) */
   return t;
 }
 
@@ -425,7 +426,11 @@ static void tmem_destroy(KObj* o){ KTmem* t=(KTmem*)o; mem_set_state(t->addr,t->
    defaults to 5.2 GB, with 3.2 its allocator returns NULL during load */
 int g_opt_mem_gb;
 
+static u64 used_memory(void);
 static u64 mem_total(void){
+  /* a 32-bit game asks for a heap of total minus used: keep that inside the heap region below 4 GB (koppile:
+     pikmin 3 deluxe asked for 3.16 GB) */
+  if(g_is32){ u64 cap=used_memory()+HEAP_SIZE; return cap<0xCD500000ull? cap : 0xCD500000ull; }
   if(g_opt_mem_gb>=8) return 0x1CD500000ull;
   if(g_opt_mem_gb>=6) return 0x14D500000ull;
   if(g_opt_mem_gb>=4 || g_opt_mem_gb<0) return 0xCD500000ull;
@@ -484,7 +489,7 @@ static u32 svc_get_info_(u32 id0, u32 h, u64 id1, u64* out){
     case 10: *out=0; return 0;
     case 11: { u64 r=plat_ns()*0x9E3779B97F4A7C15ull^(id1*0xC2B2AE3D27D4EB4Full); *out=r; return 0; }
     case 12: *out=AS_BASE; return 0;
-    case 13: *out=(g_as36? 0x1000000000ull : AS_SIZE)-AS_BASE; return 0;
+    case 13: *out=(g_as_top? g_as_top : g_as36? 0x1000000000ull : AS_SIZE)-AS_BASE; return 0;
     case 14: *out=STACK_BASE; return 0;
     case 15: *out=STACK_SIZE; return 0;
     case 16: *out=g_sysres_size; return 0;                       /* SystemResourceSize (npdm) */
@@ -515,6 +520,7 @@ static int gsym_cmp(const void* a, const void* b){ u64 x=((const GSym*)a)->addr,
 
 static void gsym_load(void){
   static int done; if(done) return; done=1;
+  if(g_is32) return;   /* Elf64 symbol tables only; a 32-bit module's would be read as garbage pointers (koppile) */
   for(u32 m=0;m<g_mod->nmods && m<16;m++){ u64 base=g_mod->mods[m].base; if(!base) continue;
     MemBlock b; mem_query(base,&b); if(b.state==MS_FREE) continue;
     u64 mod0=base+gr32(base+4); if(gr32(mod0)!=0x30444F4D) continue;
@@ -538,6 +544,12 @@ static const char* gsym(u64 a){
   return o; }
 
 static void guest_backtrace(CPU* c){
+  if(g_is32){   /* aarch32: lr r14, sp r13, fp r11; the stack holds 4-byte words (koppile) */
+    WARN("  pc=%llx lr=%llx sp=%llx fp=%llx\n",(unsigned long long)c->pc,(unsigned long long)(u32)c->x[14],(unsigned long long)(u32)c->x[13],(unsigned long long)(u32)c->x[11]);
+    u64 sp=(u32)c->x[13]; MemBlock b; mem_query(sp,&b);
+    if(b.state!=MS_FREE && b.state!=MS_INACCESSIBLE) for(int r=0;r<6;r++){ char line[400]; int n=snprintf(line,sizeof line,"  stack+%02x:",r*64);
+      for(int i=r*16;i<r*16+16 && sp+i*4+4<=b.addr+b.size;i++) n+=snprintf(line+n,sizeof line-n," %08x",gr32(sp+i*4)); WARN("%s\n",line); }
+    return; }
   WARN("  pc=%llx lr=%llx sp=%llx fp=%llx\n",(unsigned long long)c->pc,(unsigned long long)c->x[30],(unsigned long long)c->x[31],(unsigned long long)c->x[29]);
   { /* this also runs from the crash handler: a fault here would kill the report */
     u64 x16=c->x[16]; MemBlock xb; mem_query(x16,&xb);
@@ -588,6 +600,8 @@ static int heap_fn_wanted(const char* nm){
 
 void hle_install(void){
   if(getenv("SWR_NO_HLE")) return;
+  /* these replacements return through x30 and read 64-bit symbol tables: not for 32-bit games yet (koppile) */
+  if(g_is32){ LOG("hle: off for a 32-bit game\n"); return; }
   extern GuestFn* g_disp; extern u64 g_code_lo, g_code_hi;
   gsym_load(); int n=0;
   for(int i=0;i<g_ngsyms;i++){ const char* nm=(const char*)GP(g_gstr[g_gsyms[i].mod]+g_gsyms[i].name_off); u64 a=g_gsyms[i].addr;
@@ -641,6 +655,7 @@ void kernel_dump_regs(CPU* c){
       if((ins>>26)==0x25){ u64 tgt=a+(u64)((i64)((i32)(ins<<6)>>6)*4); nc++; WARN("  calls %llx (from %llx):\n",(unsigned long long)tgt,(unsigned long long)a); kernel_dump_code(tgt+0x180); } } }
   /* what the regs point at (objects, vtables) */
   for(int r=0;r<29;r++){ u64 a=c->x[r]; if(a<0x10000 || a>=AS_SIZE-64 || (a&7)) continue; MemBlock b; mem_query(a,&b); if(b.state==MS_FREE || b.state==MS_INACCESSIBLE) continue;
+    if(a+32>b.addr+b.size) continue;   /* the 32 bytes must stay in the block: r11 next to a stack top crashed the report (koppile) */
     WARN("  mem x%d %llx: %llx %llx %llx %llx\n",r,(unsigned long long)a,(unsigned long long)gr64(a),(unsigned long long)gr64(a+8),(unsigned long long)gr64(a+16),(unsigned long long)gr64(a+24));
     u64 v=gr64(a); if(v>=0x10000 && v<AS_SIZE-64 && !(v&7)){ MemBlock vb; mem_query(v,&vb); if(vb.state!=MS_FREE && vb.state!=MS_INACCESSIBLE){
       { char sl[1200]; int n=0; for(int e=0;e<8;e++){ const char* s=gsym(gr64(v+e*8)); if(s[0]) n+=snprintf(sl+n,sizeof sl-n," [%d]%s",e,s); if(n>1000) break; } if(n) WARN("    vtable:%s\n",sl); }
@@ -673,10 +688,46 @@ extern KShmem* kshmem_new(u64 size, const char* name);
 
 static void swr_svc_(CPU* c, u32 imm);
 
+/* aarch32 SVC calls (koppile). the SDK's 32-bit stubs pass the same arguments as the 64-bit ones, except that 64-bit
+   values come split over two registers and stack arguments are moved into r0 / r4-r7. so: build the 64-bit
+   argument registers, run the normal handler, put the results where the 32-bit stubs read them. the layouts are the
+   ones the game's own SDK stubs use (docs/research.md); registers a SVC doesn't return stay untouched */
+#define LO(v) ((u64)(u32)(v))
+#define P64(lo,hi) (LO(lo)|(LO(hi)<<32))
+static void swr_svc32(CPU* c, u32 imm){
+  u64 r[8]; for(int i=0;i<8;i++) r[i]=LO(c->x[i]);
+  u64 X[8]; memcpy(X,r,sizeof X);
+  u32 moved=0;            /* bit i: X[i] isn't r[i], so don't copy X[i] back into r[i] */
+  switch(imm){
+    case 0x08: X[4]=r[0]; X[5]=r[4]; moved=0x31; break;                       /* CreateThread: prio in r0, core in r4 */
+    case 0x0B: X[0]=P64(r[0],r[1]); moved=0x03; break;                        /* SleepThread(ns) */
+    case 0x0F: X[2]=P64(r[2],r[3]); moved=0x0C; break;                        /* SetThreadCoreMask */
+    case 0x18: X[3]=P64(r[0],r[3]); moved=0x09; break;                        /* WaitSynchronization timeout */
+    case 0x1C: case 0x34: X[3]=P64(r[3],r[4]); moved=0x18; break;             /* WaitProcessWideKeyAtomic / WaitForAddress */
+    case 0x29: X[3]=P64(r[0],r[3]); moved=0x09; break;                        /* GetInfo id1 */
+    case 0x43: X[4]=P64(r[0],r[4]); moved=0x11; break;                        /* ReplyAndReceive timeout */
+    case 0x44: X[4]=r[0]; X[5]=r[4]; X[6]=P64(r[5],r[6]); moved=0x71; break;  /* ReplyAndReceiveWithUserBuffer */
+    case 0x5F: X[1]=P64(r[2],r[3]); X[2]=P64(r[1],r[4]); moved=0x1E; break;   /* FlushProcessDataCache */
+    case 0x70: X[4]=r[0]; moved=0x11; break;                                  /* CreatePort: name in r0 */
+  }
+  for(int i=0;i<8;i++) c->x[i]=X[i];
+  swr_svc_(c,imm);
+  u64 O[8]; for(int i=0;i<8;i++) O[i]=c->x[i];
+  for(int i=0;i<8;i++) c->x[i]=r[i];
+  c->x[0]=LO(O[0]);
+  for(int i=1;i<8;i++) if(!(moved&(1u<<i))) c->x[i]=LO(O[i]);
+  switch(imm){                                                                /* 64-bit results come back in pairs */
+    case 0x0E: c->x[2]=LO(O[2]); c->x[3]=LO(O[2]>>32); break;                 /* GetThreadCoreMask: mask in r2:r3 */
+    case 0x1E: c->x[0]=LO(O[0]); c->x[1]=LO(O[0]>>32); break;                 /* GetSystemTick */
+    case 0x24: case 0x25: case 0x29: case 0x30: case 0x31: case 0x37: case 0x6F:
+      c->x[1]=LO(O[1]); c->x[2]=LO(O[1]>>32); break;                          /* GetProcessId, GetThreadId, GetInfo, limits */
+  }
+}
+
 void swr_svc(CPU* c, u32 imm){
   u64 a0=c->x[0],a1=c->x[1],a2=c->x[2];
   u64 a3=c->x[3];
-  swr_svc_(c,imm);
+  if(g_is32) swr_svc32(c,imm); else swr_svc_(c,imm);
   { KThread* t=kthread_cur(); if(t){ u32 k=t->svc_hist_n;
       if(k && t->svc_hist[(k-1)%24].imm==imm && t->svc_hist[(k-1)%24].lr==c->x[30]) t->svc_hist[(k-1)%24].n++;
       else { typeof(&t->svc_hist[0]) h=&t->svc_hist[k%24]; h->imm=imm; h->lr=c->x[30]; h->a[0]=a0; h->a[1]=a1; h->a[2]=a2; h->a[3]=a3; h->n=1; t->svc_hist_n=k+1;

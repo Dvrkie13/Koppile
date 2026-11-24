@@ -135,6 +135,14 @@ class Module:
                          ehf_start=m0 + self.s32(m0 + 16), ehf_end=m0 + self.s32(m0 + 20))
         self.parse_dynamic32(dyn)
         self.parse_exidx(self.mod0['ehf_start'], self.mod0['ehf_end'])
+        # PLT stubs (add ip,pc,#..,12 / add ip,ip,#..,20 / ldr pc,[ip,#..]!) have no exidx entry; code takes their
+        # address for imported functions, so every one is an entry
+        o, n = self.text
+        words = struct.unpack_from('<%dI' % (n // 4), img, o)
+        for i in range(len(words) - 2):
+            if (words[i] & 0xFFFFFF00) == 0xE28FC600 and (words[i + 1] & 0xFFFFFF00) == 0xE28CCA00 and \
+                    (words[i + 2] & 0xFFFFF000) == 0xE5BCF000:
+                self.funcs.add(o + 4 * i)
 
     def parse_dynamic32(self, off):
         d = {}
@@ -171,9 +179,17 @@ class Module:
                 r_off, r_info = struct.unpack_from('<II', self.image, o)
                 typ = r_info & 0xFF
                 if self.text[0] <= r_off < self.text[0] + self.text[1]: self.text_relocs.add(r_off)
-                if typ == 23 and r_off + 4 <= len(self.image):            # R_ARM_RELATIVE
+                # R_ARM_RELATIVE, and R_ARM_JUMP_SLOT / R_ARM_ABS32: before binding a GOT slot holds PLT[0], the lazy
+                # binding entry that is only ever reached through those slots
+                if typ in (23, 22, 2) and r_off + 4 <= len(self.image):
                     t = self.u32(r_off)
                     if self.in_text(t): self.relptrs.add(t)
+                # against a symbol defined here (vtables of exported classes, R_ARM_ABS32 / GLOB_DAT / JUMP_SLOT):
+                # the target is the symbol's value (+ the addend kept in the word for ABS32)
+                si = r_info >> 8
+                if typ in (2, 21, 22) and si and si < len(self.symlist) and self.symlist[si][2]:
+                    t = (self.symlist[si][3] & ~1) + (self.u32(r_off) if typ == 2 and r_off + 4 <= len(self.image) else 0)
+                    if self.in_text(t & 0xFFFFFFFF): self.relptrs.add(t & 0xFFFFFFFF)
 
     def parse_exidx(self, s, e):
         """.ARM.exidx: sorted function starts. each one runs to the next (like an FDE without a length)"""

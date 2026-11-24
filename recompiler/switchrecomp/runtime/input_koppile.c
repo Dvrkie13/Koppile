@@ -246,12 +246,11 @@ void kin_poll(int focused, long dx, long dy, double dt, u64* buttons, i32* lx, i
     if(g_aim==AIM_GYRO){
       /* measured in Pikmin 3 Deluxe's pointer mode (docs/research.md): turning around the six-axis z axis
          moves the cursor right for a positive rate, around x moves it down, around y (roll) does nothing;
-         near the middle one degree is about 59 pixels at 1280x720, and the screen edges are about 11 degrees
-         across and 6 up/down. 1.0 sensitivity: about one pixel per mouse count. the turn is held just past the
-         edges (12 and 7 degrees) so moving back always brings the cursor back at once */
-      double rev=g_sens/(360.0*59.0), limx=12.0/360.0, limy=7.0/360.0;
+         near the middle one degree is about 59 pixels at 1280x720. 1.0 sensitivity: about one pixel per mouse
+         count. no clamp here: the game takes its own pointer centre (it moves after scenes), so a limit counted
+         from ours ended up blocking one side; the game keeps the cursor on screen itself */
+      double rev=g_sens/(360.0*59.0);
       double ny=yaw+dx*rev, np=pitch-my*rev;
-      if(ny>limx) ny=limx; if(ny<-limx) ny=-limx; if(np>limy) np=limy; if(np<-limy) np=-limy;
       gyro[2]=(float)((ny-yaw)/dt); gyro[0]=(float)((np-pitch)/dt);
       g_yaw=ny; g_pitch=np;
     } else if(g_aim==AIM_STICK && !(prx||pry)){

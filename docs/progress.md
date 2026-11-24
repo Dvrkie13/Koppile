@@ -145,3 +145,26 @@ Committed as `5ff0303`.
 - Nothing from Milestone 4 is committed yet.
 
 **Careful:** `build/recomp/Koppile_data/romfs` is a junction. Remove it with `cmd /c rmdir` before deleting `build/recomp`, or PowerShell 5.1 may delete the real romfs through it.
+
+## 2026-11-24: Milestone 8, in game: input, mouse aim, free play
+
+**Changed**
+- **Input module** `recompiler/switchrecomp/runtime/input_koppile.c` (built into the win32 runtime): SDL3 gamepads mapped to the Pro Controller layout (by position, or `layout = label`), keyboard and mouse from `bindings.ini` (written with defaults next to the exe on first run: WASD move, left click A/throw, right click B/whistle, Q X, F Y, Z L, C R, Shift ZL, Space ZR, Esc Plus, Tab Minus, arrows or 1-4 D-pad, I J K L camera, R AimCenter, the mouse wheel bindable). Without SDL3 it falls back to XInput. Esc no longer quits (Alt+F4 or the window's X does).
+- **SDL3** 3.4.20 static, built with llvm-mingw by `tools/build_sdl3.py` into the git-ignored `build/deps/`; the runtime build links it when it's there.
+- **Mouse aim (research in `docs/research.md`):** the game aims with the gyro only when *pause menu > Other Settings > Gyro* has Gyro Function **On**; with Cursor Control **Pointer** the cursor follows the Pro Controller's six-axis direction. `aim = gyro` (default) turns mouse movement into that sensor's rotation rate (right = +z, down = +x, about 1 pixel per count), and hid now reports a real delta time, rate, angle and direction matrix. The right stick is only the camera in this game, so stick aim isn't an aiming option. The player has to turn those two game settings on once; they're kept in the save.
+- **Test aids:** scripts hold buttons/sticks for a set time, segments start when a RomFS file loads (`SWR_ANCHORS`), the script clock skips blocked presents, `SWR_SHOT_AT` timed screenshots, `SWR_INPUT_LOG`, `SWR_AIM_TEST`, and `SWR_CTRL=<file>` to drive a running game (press, mouse, gyro, recenter, shot). Command-line values are no longer cut at 256 bytes.
+
+**What works (played live through `SWR_CTRL`, Vulkan, muted)**
+- Title -> Story -> new save -> opening (movie black, skippable) -> Charlie in the first area: walk, close tutorial cards, whistle the yellow Pikmin (B), throw (A), break the mushroom walls, lock on (ZR), reset camera (ZL), hints (D-pad up), pause menu and Other Settings.
+- Mouse aim in pointer mode: the mouse put the cursor on the mushrooms and on the Onion's fruit, the squad was thrown there.
+- Charlie's prologue to its end, then Alph's first day: red Pikmin, the Onion landing, plucking sprouts, carrying bridge pieces.
+- **Saves:** the settings save (`setting.sav`, the gyro/pointer choice) was written during play and loaded after a restart. The story save isn't tested yet: it's written at the end of the first day and play stopped before that (Alph at the bridge).
+
+**Open**
+- Story save -> restart -> load: still to do. Reaching the end of day 1 needs more play (or a gamepad session by the owner).
+- Loads stall the present for several seconds (`slow present ... bookkeeping 6624 ms` in Vulkan's stats step); the game recovers. Worth a look before Milestone 9.
+- *Other Settings* on the title screen's Options does nothing (it works from the in-game pause menu).
+- The mouse aim build in `build/recomp` has the final mapping but was only played with the earlier one (same axes, different speed and a clamp that was then removed); retest the feel with a real mouse.
+- Movies black (no OpenH264 yet: Cisco's prebuilt DLL at setup, as decided).
+
+**Next step:** play Alph's first day to its end (a controller makes this quick), confirm the story save appears in `Koppile_data/save/user`, restart and continue from it. Then Milestone 9 (60 FPS).

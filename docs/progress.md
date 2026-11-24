@@ -106,9 +106,38 @@ Committed as `5ff0303`.
 
 **Where the game gets now:** past startup into resource loading: the agl/NVN resources, shader archives, `font.szs`, `effect_common.szs`, `boot_image.szs`, `loading_icon.szs`, command tables, `USEng/system/message.szs`, the layout archives, rumble patterns and `GROUP_STATIC.bfgrp` (75 MB of audio). Nine threads run.
 
-**Current stop:** the game aborts (`svcBreak` via `nn::diag::detail::Abort`) inside `nn::audio::InitializeAudioRendererConfig`, right after opening the audio renderer (`audren:u` 0, `IAudioRenderer` 7). That function carves its structures out of a work buffer and aborts when an allocation from it returns NULL (about 17 such checks). Either the buffer was sized from a value our `audren` returned (`GetWorkBufferSize` was called 3 times) or a translation bug breaks the allocator's arithmetic.
+**Audio abort: fixed.** `InitializeAudioRendererConfig` aborted because the game puts its AudioRendererConfig buffer right behind the renderer work buffer, sized by `audren:u` GetWorkBufferSize. Our runtime returned 0x5C200 (not a page multiple), so the config buffer started at ...200, and an allocation aligned to 0x1000 inside it ran 0x370 bytes past the end. The real service returns a page multiple: `svc_core.c` now rounds up to 0x1000. (Found by instrumenting the generated C of that one function: every call's arguments and results, and which abort branch was taken.)
 
-**Next step:** log which allocation fails and the sizes involved (the game's request vs what `audren:u` GetWorkBufferSize returns for a 32-bit SDK), then fix the service answer or the translation.
+**Headless (`runtime_win64_headless`): the game runs.** After the fix it got through its boot: audio renderer up, sound effects playing (DSP-ADPCM voices), 7,731 frames presented and 15,463 GPU submits, and it was still loading (the `vs_set` versus files) at the 5-minute mark. Headless has no renderer, so the frames can't be seen.
+
+**Windowed (`runtime_win64_win32`, OpenGL): crashes in AMD's OpenGL driver.** On the owner's Radeon RX 9060 XT (driver 26.10.1), about 2.6 s in, after 5-10 frames: an access violation at `atio6axx.dll+714047`, reading address 0x1001b, on a driver-owned thread (no runtime callers on its stack). The game then waits forever on its GPU fence. Deterministic. Ruled out:
+- shader compilation (`SWR_SYNC_SHADERS`, `shader_thread=0`), driver lock (`driver_exclusive=1`)
+- the GL queue thread (`SWR_NO_GLQ`), client-side vertex arrays (validated: every enabled attribute has a buffer), an indexed draw without an index buffer (guarded, never hit)
+- `SWR_NO_UBO_RING`, `_MULTIBIND`, `_SEP`, `_SSBO_CACHE`, `_COMPUTE`, `_TEXVIEW`, `_CLIPCONTROL`, `_DRAW_WRITEBACK`, `_IMG_LEVEL`, `_TEX_MEMO`
+- With `SWR_GL_FINISH=1` the last call before the crash was `glDrawElementsInstancedBaseVertexBaseInstance`.
+
+**Runtime additions this session (debug aids, all off by default):** `SWR_MUTE=1` (no sound device), the crash report names the module a host crash is in, `SWR_GL_FINISH=1` (glFinish after every queued GL call; the crash report names the last one), `SWR_GL_VALIDATE=1` with `SWR_NO_GLQ=1` (checks enabled vertex attributes have buffers), `SWR_RT_MAP=<file>` (linker map for the runtime build), a wider stack dump in 32-bit crash reports. Guards: an attribute whose stream has no buffer is left off, and an indexed draw without an index buffer is skipped (both logged).
+
+## 2026-11-24: Vulkan renderer, title screen and menus (Milestones 6 and 7)
+
+**Owner's decision:** use SwitchRecomp's Vulkan renderer (GPL-3.0, partly ported from yuzu/Eden: a runtime built with it is a GPL-3.0 work, noted in the README).
+- Built `libsnxvk.a` on Windows with llvm-mingw (`runtime/snxvk/build_lib_win.py`): glslang 16.6.0 from the installed Vulkan SDK 1.4.363; volk `vulkan-sdk-1.4.363.0`, VulkanMemoryAllocator `v3.4.0` and Vulkan-Headers `v1.4.365` cloned into the git-ignored `runtime/snxvk/deps/`. llvm-mingw can't `ld -r`, so symbols are renamed per object. DLSS left out. Steps in `recompiler/README.md`.
+- `renderer=vulkan_native` in `Koppile.ini`. The window must not be minimized when Vulkan starts (no swapchain otherwise, and it falls back to OpenGL).
+- **No crash on the Radeon RX 9060 XT.** The first screens render correctly.
+
+**Fixed on the way (in order)**
+- Spin loops: the game's threads poll a byte (`ldrb/cmp/beq` to itself) until another thread sets it. In C the compiler could keep the byte in a register, and the game froze at its first dialog. Short backward branches (16 instructions or fewer) now emit a compiler memory barrier (`CBAR()`, no instruction) before jumping back.
+- Save data of other titles: `fsp-srv` 51/52/53 ignored the program ID, so the read-only open of the demo's save (`01001CB0106F8000`) opened our own folder and the game kept asking to import "demo save data". Another title's save now answers 2-1002 (not found).
+- Switch tables bounded by `cmp #N / bhs` have N cases, not N+1: a subsdk0 table was read one entry too far, the next instruction was taken as data, and the game stopped as the opening movie started. The reader also stops at an "offset" beyond 1 MB.
+
+**What runs now (windowed, Vulkan, muted, scripted input `--script=ms:hex,...`):** "Save data created." -> the 3D title screen (logo, garden scene, "Press L+R") -> L+R -> "How many players? One / Two" -> A -> Story "Select data" with three NEW slots -> A -> the opening movie loads (`/CMCmn/movie/openingMovie.mp4`, 174 MB).
+
+- **After the switch-table fix:** the opening movie runs black (no H.264 decoder in this build) and the game continues; it loads the first area (`map/mapC.szs` 69 MB, `course_arc/mapC_single.szs` 77 MB, the geyser, cutscenes `c00`/`c01`) and the story begins: Charlie's "Calling..." KopPad call to the S.S. Drake. That's the start of Milestone 8 (in game); playing it (controller, mouse aim) is next.
+
+**Open**
+- Movies are black: this runtime has no H.264 decoder. SwitchRecomp links OpenH264 (BSD-2) statically when `runtime/oh264/win/libdecoder.a` and `libcommon.a` exist; building or downloading them is the owner's call.
+- The game's title music and sound effects play through the audio renderer (muted in test runs with `SWR_MUTE=1`).
+- The OpenGL renderer still crashes in AMD's driver; Vulkan is the path on AMD.
 
 **Not verified / open**
 - The 94,020-case test pass hasn't been re-run since the last NEON fix (compare with zero).

@@ -50,7 +50,10 @@ static int audio_stopping(void){ return __atomic_load_n(&host_stop,__ATOMIC_ACQU
 #define HOST_N 16
 static HWAVEOUT device; static WAVEHDR hdr[HOST_N]; static i16 host_pcm[HOST_N][SWR_AUDIO_FRAMES*2]; static unsigned host_next;
 static void device_close(void){ if(!device) return; waveOutReset(device); for(int i=0;i<HOST_N;i++) waveOutUnprepareHeader(device,&hdr[i],sizeof hdr[i]); waveOutClose(device); device=NULL; }
-static int host_open(void){ WAVEFORMATEX f; memset(&f,0,sizeof f); f.wFormatTag=WAVE_FORMAT_PCM; f.nChannels=2; f.nSamplesPerSec=48000; f.wBitsPerSample=16; f.nBlockAlign=4; f.nAvgBytesPerSec=192000;
+static int host_open(void){
+  /* SWR_MUTE=1: no sound device, audio timing as usual (koppile test runs) */
+  if(getenv("SWR_MUTE")){ static int said; if(!said){ said=1; LOG("audio: muted (SWR_MUTE)\n"); } return 0; }
+  WAVEFORMATEX f; memset(&f,0,sizeof f); f.wFormatTag=WAVE_FORMAT_PCM; f.nChannels=2; f.nSamplesPerSec=48000; f.wBitsPerSample=16; f.nBlockAlign=4; f.nAvgBytesPerSec=192000;
   MMRESULT r=waveOutOpen(&device,WAVE_MAPPER,&f,0,0,CALLBACK_NULL);
   if(r){ WARN("audio: waveOutOpen failed (%u), keeping audio timing without output\n",(unsigned)r); return 0; }
   for(int i=0;i<HOST_N;i++){ memset(&hdr[i],0,sizeof hdr[i]); hdr[i].lpData=(LPSTR)host_pcm[i]; hdr[i].dwBufferLength=sizeof host_pcm[i];

@@ -14,7 +14,7 @@ Everything built from your dump goes into a local, git-ignored `build/` folder o
 
 ## Status
 
-**Milestone 3 of 12 (recompiles).** There is nothing playable yet. `tools/verify_dump.py` checks your base game + update 1.1.3 dump and extracts it into `build/`. The game's 32-bit ARM code is translated to C by SwitchRecomp with Koppile's new ARM32 backend, and it compiles and links into a native module. Next: teaching the runtime to run a 32-bit program (Milestone 4).
+**Milestone 8 of 12 (in game), early.** The recompiled game runs natively on Windows: it boots, shows its title screen and menus, takes controller input, starts a new story and reaches the first area's opening scene. Rendering uses SwitchRecomp's Vulkan renderer (its OpenGL renderer crashes in AMD's driver with this game). Movies are still black (no H.264 decoder yet) and nothing has been played beyond the first scene. There's no launcher yet: building takes the developer steps below.
 
 ## Checking your dump
 
@@ -56,6 +56,7 @@ All art in this repository is original. No Pikmin characters, game logos or ripp
 ## Credits
 
 - **SwitchRecomp by MZ Labs** ([SwitchRECOMP-Dev/SwitchRECOMP](https://github.com/SwitchRECOMP-Dev/SwitchRECOMP), AGPL-3.0 with the additional terms in `recompiler/switchrecomp/NOTICE.txt`): the static recompiler and runtime Koppile builds on, vendored in `recompiler/switchrecomp/`. Koppile adds 32-bit ARM support to it. As its license requires, the game shows the SwitchRECOMP startup screen.
+- **ScarletNX's Vulkan renderer**, as vendored by SwitchRecomp in `recompiler/switchrecomp/runtime/snxvk` (GPL-3.0-or-later; parts ported from Eden and yuzu keep those projects' copyright lines). Koppile uses it because SwitchRecomp's OpenGL renderer crashes in AMD's OpenGL driver with this game. **A runtime built with it is a GPL-3.0 work:** whoever receives that runtime must also be offered its source. Its build dependencies (volk, VulkanMemoryAllocator, Vulkan-Headers, under MIT/Apache-2.0) are downloaded into a git-ignored folder, and are not in this repository.
 - **[SDL3](https://github.com/libsdl-org/SDL)** (zlib): windowing, input and audio.
 - **[nstool](https://github.com/jakcron/nstool)** by jakcron (MIT): decrypts your dump during verification. Not included; you supply it.
 

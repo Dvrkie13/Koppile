@@ -18,6 +18,20 @@ Registers use the architectural AArch32-to-AArch64 mapping: r0-r14 are the low h
 
 The recompiled C goes into `build/` and is never committed.
 
+## The Vulkan renderer (use it on AMD)
+
+SwitchRecomp's OpenGL renderer crashes inside AMD's OpenGL driver with this game. Its Vulkan renderer (`renderer=vulkan_native` in `Koppile.ini`) works. It's built into the windowed runtime when `runtime/snxvk/libsnxvk.a` exists:
+
+1. Install the Vulkan SDK 1.4.363 (it provides glslang 16.6.0).
+2. Clone the pinned dependencies into `switchrecomp/runtime/snxvk/deps/` (git-ignored):
+   - `volk-vulkan-sdk-1.4.363.0` from zeux/volk, tag `vulkan-sdk-1.4.363.0`
+   - `VulkanMemoryAllocator-3.4.0` from GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator, tag `v3.4.0`
+   - `Vulkan-Headers-1.4.365` from KhronosGroup/Vulkan-Headers, tag `v1.4.365`
+3. `python switchrecomp/runtime/snxvk/build_lib_win.py`, which uses llvm-mingw, renames the renderer's symbols per object (llvm-mingw can't do `ld -r`) and leaves out DLSS.
+4. Build the runtime: `python switchrecomp/switchrecomp.py --build-runtime --target win64 --backend win32 --cc <llvm-mingw clang>`.
+
+The window must not be minimized when Vulkan starts: a minimized window has no swapchain, and the renderer then falls back to OpenGL.
+
 ## Running it
 
 From the repo root, after `tools/verify_dump.py`:

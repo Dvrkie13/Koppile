@@ -703,7 +703,10 @@ static int audren_disp(SvcObj* o, IpcCtx* c){
       memcpy(r->data,c->raw,0x34<0x100?0x34:0x100);
       r->u[0]=in32(c,0); r->u[1]=in32(c,4); r->u[2]=in32(c,8); r->u[3]=1;
       out_obj(c,r); return 0; }
-    case 1: { u64 sz=0x4000; u32 voices=in32(c,0x10), sinks=in32(c,0x14), effects=in32(c,0x1C); sz+= (u64)voices*0x400 + sinks*0x200 + effects*0x800 + 0x40000; out64(c,sz); return 0; }
+    case 1: { u64 sz=0x4000; u32 voices=in32(c,0x10), sinks=in32(c,0x14), effects=in32(c,0x1C); sz+= (u64)voices*0x400 + sinks*0x200 + effects*0x800 + 0x40000;
+      /* the real service returns a page multiple. pikmin 3 deluxe puts its AudioRendererConfig buffer right after
+         this one, and nn::audio aligns a 0x1000 allocation inside it: at 0x...200 it ran out and aborted (koppile) */
+      sz=(sz+0xFFF)&~0xFFFull; out64(c,sz); return 0; }
     case 2: case 4: out_obj(c,svcobj_new("IAudioDevice",auddev_disp,0)); return 0;
   }
   return quiet_ok(o,c); }

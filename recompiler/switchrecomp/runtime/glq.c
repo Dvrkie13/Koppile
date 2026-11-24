@@ -381,13 +381,22 @@ static void gl_thread(void* arg){ (void)arg;
       if(__atomic_load_n(&g_qh,__ATOMIC_ACQUIRE)==t) pc_wait(&g_qc,&g_qm, g_vf_list? 500000 : 2000000);
       __atomic_store_n(&g_sleeping,0,__ATOMIC_RELEASE); pm_unlock(&g_qm); continue; }
     int lk=glq_drv_lock(); g_drv_who=1; g_batch_t0=plat_ns();
+    static int fin=-1; if(fin<0) fin= getenv("SWR_GL_FINISH")!=NULL;   /* debug: finish after every call, so a driver
+      crash in its own worker thread happens right after the call that caused it (koppile, amd) */
     while(t!=h){
       QHdr* hd=(QHdr*)(g_q+t%Q_CAP); u32 sz=hd->size;
       g_cur_ex=hd->ex; hd->ex(hd->data); if(hd->big) free(hd->data);
+      if(fin) glFinish();
       t+=sz; __atomic_store_n(&g_qt,t,__ATOMIC_RELEASE);
       if(((++n)&255)==0){ if(g_vf_list) q_poll_fences(); if(g_wd_probe) q_wd_poll(); } }
     g_batch_t0=0; g_drv_who=0; if(lk) glq_drv_unlock();
   } }
+
+/* for the crash report: the GL call the GL thread ran last (exe offset of its queue entry) */
+void glq_last_call(char* out, size_t cap){
+  out[0]=0; void* ex=(void*)g_cur_ex; if(!g_active || !ex) return; char m[64]; u64 off=0;
+  if(!plat_addr_module((u64)(uintptr_t)ex,m,sizeof m,&off)) snprintf(m,sizeof m,"?");
+  snprintf(out,cap,"%s+%llx",m,(unsigned long long)off); }
 
 /* one line for the stall dump: is the GL thread stuck inside the driver, idle, or waiting for the driver lock */
 void glq_stall_report(char* out, size_t cap){

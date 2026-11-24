@@ -2687,7 +2687,18 @@ void r3d_draw_gl(GpuChannel* ch, int indexed, u32 topology, u32 first, u32 count
       if(ty==3||ty==4) glVertexAttribIPointer(i,cnt,gt,stride,(void*)(size_t)off);
       else glVertexAttribPointer(i,gcnt,gt,norm,stride,(void*)(size_t)off);
       glVertexAttribDivisor(i,div); }
+    /* a stream without a buffer: with an attribute enabled and buffer 0 its offset is a client pointer, and amd's
+       driver reads through it (koppile). leave it off: the attribute reads as a constant */
+    if(!vbid){ static int said; if(said<8){ said++; LOG("gpu: vertex attribute %d has no buffer (gva %llx len %llu off %u stride %u), left off\n",
+      i,(unsigned long long)start,(unsigned long long)len,off,stride); }
+      VA_OFF(i); memset(va_key[i],0,sizeof va_key[i]); if(!va_const[i]){ glVertexAttrib4f(i,0,0,0,1); va_const[i]=1; } }
   }
+  { static int val=-1; typedef void (APIENTRY*GVA_)(GLuint,GLenum,GLint*); static GVA_ gva_;
+    /* debug: check what the driver will read. needs SWR_NO_GLQ=1 (this thread then owns the GL context) */
+    if(val<0){ val= getenv("SWR_GL_VALIDATE")!=NULL && getenv("SWR_NO_GLQ")!=NULL; if(val) gva_=(GVA_)backend_gl_proc("glGetVertexAttribiv"); if(!gva_) val=0; }
+    if(val) for(int i=0;i<16;i++) if(va_en&(1u<<i)){ GLint b=0; gva_(i,0x889F /* ARRAY_BUFFER_BINDING */,&b);
+      if(!b){ static int said; if(said<16){ said++; LOG("gpu: VALIDATE attribute %d enabled with no buffer (key %x %x %x off %x)\n",i,va_key[i][0],va_key[i][1],va_key[i][2],va_key[i][5]); }
+        VA_OFF(i); memset(va_key[i],0,sizeof va_key[i]); } } }
   g_tm[TM_BUF]+=plat_ns()-tb0_; tb0_=plat_ns();
   /* layered draw (3D LUTs, cube faces) without gl_Layer in the VS: one pass per layer and the VS drops the
      vertices of the other layers */
@@ -2713,8 +2724,12 @@ void r3d_draw_gl(GpuChannel* ch, int indexed, u32 topology, u32 first, u32 count
       glBufferData(GL_ELEMENT_ARRAY_BUFFER,(GLsizeiptr)nq*24,idx,GL_STREAM_DRAW); free(idx);
       glDrawElementsInstancedBaseVertexBaseInstance(GL_TRIANGLES,nq*6,GL_UNSIGNED_INT,0,instances,(GLint)base_vertex,base_instance);
     } else {
-      buf_cached(GL_ELEMENT_ARRAY_BUFFER,ia+(u64)first*isz,(u64)count*isz);   /* just this draw's range */
-      glDrawElementsInstancedBaseVertexBaseInstance(mode,count,it,(void*)0,instances,(GLint)base_vertex,base_instance);
+      /* just this draw's range. no buffer means no draw: with nothing bound the index "offset" 0 is a client
+         pointer, and amd's driver reads through it and crashes (koppile, pikmin 3 deluxe on a radeon) */
+      if(buf_cached(GL_ELEMENT_ARRAY_BUFFER,ia+(u64)first*isz,(u64)count*isz))
+        glDrawElementsInstancedBaseVertexBaseInstance(mode,count,it,(void*)0,instances,(GLint)base_vertex,base_instance);
+      else { static int said; if(said<8){ said++; LOG("gpu: indexed draw skipped, no index buffer (gva %llx first %u count %u size %u)\n",
+        (unsigned long long)ia,first,count,isz); } }
     }
   } else {
     if(topology==7){ u32 nq=count/4; u32* idx=malloc((size_t)nq*24+4); for(u32 k=0;k<nq;k++){ u32 b=first+k*4; u32 t6[6]={b,b+1,b+2,b,b+2,b+3}; memcpy(idx+k*6,t6,24); }

@@ -177,7 +177,15 @@ class Program32(Program):
                 q = self.word(ld - back)
                 if q is None: break
                 if (q & 0x0FFFF000) == (0x03500000 | (rc << 16)):
-                    n = a32.ror32(q & 0xFF, ((q >> 8) & 15) * 2) + 1; break
+                    n = a32.ror32(q & 0xFF, ((q >> 8) & 15) * 2) + 1
+                    # the bound check after the cmp: bhi (unsigned >) leaves N+1 cases, bhs/bcs (>=) only N
+                    # (a subsdk0 switch has cmp #6 / bhs: reading 7 entries took the next instruction as data)
+                    for fwd in range(4, 16, 4):
+                        b = self.word(ld - back + fwd)
+                        if b is not None and (b & 0x0F000000) == 0x0A000000:
+                            if b >> 28 == 2: n -= 1        # cs/hs
+                            break
+                    break
             lim = None
             if n is None:                # no bound found: entries while they land inside this function's exidx range
                 lo = max((m.base + s for s, k in m.fde if m.base + s <= a), default=None)
@@ -189,6 +197,7 @@ class Program32(Program):
             for i in range(n):
                 e = self.word(base + 4 * i)
                 if e is None: break
+                if abs(a32.sx(e, 32)) > 0x100000: break     # an instruction, not an offset: the table has ended
                 t = (base + a32.sx(e, 32)) & 0xFFFFFFFF
                 if lim and not (lim[0] <= t < lim[1] and not t & 3): break
                 self.data.add(base + 4 * i)
@@ -376,13 +385,17 @@ def emit_one(prog, f, funcs, slow):
             if r: out.append(' ' + r)
         else:
             k = r[0]
+            # a short backward branch is usually a spin loop waiting for another thread (pikmin's main thread polls a
+            # byte at +0xE7D0 with ldrb/cmp/beq). the compiler may keep that byte in a register across iterations;
+            # the barrier makes every iteration read memory again, like the cpu does. it emits no instruction
+            spin = 'CBAR(); ' if k in ('b', 'bc') and r[-1] in sset and 0 <= x - r[-1] <= 64 else ''
             if k == 'b':
                 t = r[1]
-                out.append(' goto L_%X;' % t if t in sset else ' ' + tail(t))
+                out.append(' %sgoto L_%X;' % (spin, t) if t in sset else ' ' + tail(t))
                 continue
             if k == 'bc':
                 cexpr, t = r[1], r[2]
-                out.append(' if(%s) %s' % (cexpr, 'goto L_%X;' % t if t in sset else tail(t)))
+                out.append(' if(%s) %s' % (cexpr, ('{ %sgoto L_%X; }' % (spin, t)) if t in sset else tail(t)))
             elif k == 'bl':
                 t, cexpr = r[1], r[2]
                 out.append(cnd(cexpr, 'c->x[14]=%s; %s if(UNLIKELY(c->pc!=%s)) return;' % (lit(nxt), call(t), lit(nxt))))

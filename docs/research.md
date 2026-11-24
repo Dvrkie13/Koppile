@@ -64,6 +64,10 @@ The SDK's 32-bit SVC stubs sit in one table in `sdk`. Each stub takes its C prot
 
 Every other SVC the game uses has the 64-bit layout, just in 32-bit registers. The game uses 58 SVCs: 0x01-0x1D, 0x1F, 0x21-0x23, 0x25-0x29, 0x2A, 0x2F, 0x32-0x36, 0x40, 0x41, 0x43-0x45, 0x48, 0x49, 0x50-0x53, 0x5F, 0x70, 0x72.
 
+## Audio renderer buffers
+
+The game allocates one block and puts the `nn::audio::AudioRendererConfig` work buffer directly after the renderer work buffer, whose size comes from `audren:u` GetWorkBufferSize (command 1). `InitializeAudioRendererConfig` makes an allocation aligned to 0x1000 inside the config buffer, so the service's size must be a multiple of 0x1000 (as on the console), or the config buffer is misaligned and the last allocation doesn't fit. Its parameters: 48000 Hz, 240 samples per frame (`0xBB80`, `0xF0`), revision `REV7`.
+
 ## Process start
 
 - `rtld` (the game's own dynamic linker) runs first and relocates every module itself. Its first calls are `QueryMemory` over the whole address space and `GetInfo` 11 (random entropy).

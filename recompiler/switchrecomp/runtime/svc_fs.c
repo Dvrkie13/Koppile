@@ -379,6 +379,11 @@ static int fsp_disp(SvcObj* o, IpcCtx* c){
     case 51: case 52: case 53: {
       /* in: u8 space, pad[7], then attr = { u64 program_id, uid[16], u64 system_save_id, u8 type, u8 rank, u16 index } */
       u8 type=in8(c,8+0x20);
+      /* another title's save (pikmin 3 deluxe looks for its demo's with 53): there is none here. opening our own
+         folder made the game find "demo save data" and ask to import it again after every answer (koppile) */
+      { extern u64 g_title_id; u64 pid=in64(c,8);
+        if(pid && g_title_id && pid!=g_title_id && type!=0){ LOG("fs: save data of another title %016llx: not found\n",(unsigned long long)pid);
+          return RC(2,1002); } }
       /* System 0, Account 1, Bcat 2, Device 3, Temporary 4, Cache 5, SystemBcat 6 */
       const char* kind= type==1? "user" : (type==2||type==6)? "bcat" : type==3? "device" : type==5? "cache" : type==0? "system" : "temp";
       snprintf(p,sizeof p,"%ssave/%s",g_datadir,kind);

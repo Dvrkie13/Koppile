@@ -186,6 +186,8 @@ static LONG WINAPI crash_filter(EXCEPTION_POINTERS* e){
     __builtin_longjmp(*b,1); }
   extern void crash_report(void* host_pc, void* fault_addr, int sig);
   log_runtime_callers(e->ContextRecord);
+  { extern void glq_last_call(char*,size_t) __attribute__((weak)); char lc[120];   /* weak: headless has no glq */
+    if(glq_last_call){ glq_last_call(lc,sizeof lc); if(lc[0]) logf_(0,"  last GL call queued by the runtime: %s\n",lc); } }
   { extern void gpu_crash_note(void); gpu_crash_note(); }
   g_exit_logged=1;
   crash_report((void*)e->ContextRecord->Rip,(void*)e->ExceptionRecord->ExceptionInformation[1],(int)e->ExceptionRecord->ExceptionCode);

@@ -13,7 +13,11 @@
 
 extern volatile u64 g_present_n;   /* svc_vi.c: frames presented */
 
-typedef struct { u32 addr; u32 val; float rate; } Cand;
+typedef struct { u32 addr; u32 val; float rate; u32 hi; } Cand;   /* hi: upper word for the double filters */
+static int dtest(const char* op, double p, double c){
+  if(!isfinite(p)||!isfinite(c)||fabs(c)>1e9||fabs(p)>1e9) return 0;
+  if(!strcmp(op,"dinc")) return c>p; if(!strcmp(op,"ddec")) return c<p; if(!strcmp(op,"dsame")) return c==p && c!=0;
+  return 0; }
 static Cand* g_c; static u64 g_cn, g_ccap; static int g_have;   /* g_have: 0 none, 1 full snapshot pending, 2 list */
 static u8* g_snap; static u64 g_snap_lo, g_snap_hi; static u64 g_frames0;
 typedef struct { u64 addr, size, off; } Reg;
@@ -21,7 +25,7 @@ static Reg g_regs[4096]; static int g_nregs;
 
 static void push(u32 a, u32 v, float r){
   if(g_cn==g_ccap){ u64 nc= g_ccap? g_ccap*2 : (1u<<20); Cand* n=realloc(g_c,nc*sizeof(Cand)); if(!n) return; g_c=n; g_ccap=nc; }
-  g_c[g_cn].addr=a; g_c[g_cn].val=v; g_c[g_cn].rate=r; g_cn++; }
+  g_c[g_cn].addr=a; g_c[g_cn].val=v; g_c[g_cn].rate=r; g_c[g_cn].hi=0; g_cn++; }
 
 void memscan_cmd(const char* line){
   char cmd[16]={0}, op[16]={0};
@@ -48,6 +52,16 @@ void memscan_cmd(const char* line){
       else if(!strcmp(op,"frate")){ if(isfinite(pf_)&&isfinite(cf_)&&cf_!=pf_&&fr){ r_=(cf_-pf_)/(float)fr; k_= fabsf(r_)>1e-7f && fabsf(r_)<1e3f; } } \
       else if(!strcmp(op,"frate2")){ if(isfinite(pf_)&&isfinite(cf_)&&fr){ r_=(cf_-pf_)/(float)fr; k_= (prate)!=0 && fabsf(r_-(prate))<=fabsf(prate)*0.02f; } } \
       keep=k_; nrate=r_; }while(0)
+    if(op[0]=='d' && op[1]!='e'){   /* dinc / ddec / dsame: 8-byte aligned doubles */
+      if(g_have==1){ g_cn=0;
+        for(int i=0;i<g_nregs;i++) for(u64 o=(g_regs[i].addr&4)? 4 : 0; o+8<=g_regs[i].size; o+=8){ double pv, cv; memcpy(&pv,g_snap+g_regs[i].off+o,8); memcpy(&cv,GP(g_regs[i].addr+o),8);
+          if(dtest(op,pv,cv)){ u32 w2[2]; memcpy(w2,&cv,8); push((u32)(g_regs[i].addr+o),w2[0],0); g_c[g_cn-1].hi=w2[1]; } }
+        free(g_snap); g_snap=NULL; g_have=2; kept=g_cn; }
+      else if(g_have==2){ u64 w=0;
+        for(u64 i=0;i<g_cn;i++){ double pv, cv; u32 w2[2]={g_c[i].val,g_c[i].hi}; memcpy(&pv,w2,8); memcpy(&cv,GP(g_c[i].addr),8);
+          if(dtest(op,pv,cv)){ g_c[w]=g_c[i]; memcpy(w2,&cv,8); g_c[w].val=w2[0]; g_c[w].hi=w2[1]; w++; } }
+        g_cn=w; kept=w; }
+      LOG("memscan: %s over %llu frames: %llu candidates\n",op,(unsigned long long)fr,(unsigned long long)kept); return; }
     if(g_have==1){
       g_cn=0;
       for(int i=0;i<g_nregs;i++) for(u64 o=0;o+4<=g_regs[i].size;o+=4){ u32 pv; memcpy(&pv,g_snap+g_regs[i].off+o,4); u32 cv=gr32(g_regs[i].addr+o);
@@ -59,6 +73,7 @@ void memscan_cmd(const char* line){
       g_cn=w; kept=w; }
     LOG("memscan: %s over %llu frames: %llu candidates\n",op,(unsigned long long)fr,(unsigned long long)kept); return; }
   if(!strcmp(cmd,"mlist")){ int n=40; sscanf(line,"%*s %d",&n);
-    for(u64 i=0;i<g_cn && i<(u64)n;i++){ float f; memcpy(&f,&g_c[i].val,4); LOG("memscan: %08x = %08x (%u, %g) rate %g\n",g_c[i].addr,g_c[i].val,g_c[i].val,f,g_c[i].rate); }
+    for(u64 i=0;i<g_cn && i<(u64)n;i++){ float f; memcpy(&f,&g_c[i].val,4); double d; u32 w2[2]={g_c[i].val,g_c[i].hi}; memcpy(&d,w2,8);
+      LOG("memscan: %08x = %08x (%u, %g) rate %g double %.9g\n",g_c[i].addr,g_c[i].val,g_c[i].val,f,g_c[i].rate,d); }
     return; }
 }

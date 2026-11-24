@@ -40,7 +40,10 @@ static LONG CALLBACK veh(PEXCEPTION_POINTERS ep){
         int k; for(k=0;k<g_nseen;k++) if(g_seen[k].guest==gf){ g_seen[k].hits++; break; }
         if(k==g_nseen && g_nseen<64){ g_seen[g_nseen].guest=gf; g_seen[g_nseen].hits=1; g_nseen++;
           float f; memcpy(&f,w,4);
-          LOG("watch: %08llx written by game function %08llx (main+%llx), host rip %llx, value before %g\n",(unsigned long long)g_wa,(unsigned long long)gf,(unsigned long long)(gf-0x8005000ull),(unsigned long long)rip,f); } }
+          LOG("watch: %08llx written by game function %08llx (main+%llx), host rip %llx, value before %g\n",(unsigned long long)g_wa,(unsigned long long)gf,(unsigned long long)(gf-0x8005000ull),(unsigned long long)rip,f);
+          KThread* t=(KThread*)tls_thread;
+          if(t){ char b[400]; int o=0; for(int r=0;r<15;r++) o+=snprintf(b+o,sizeof b-o," r%d=%08x",r,(u32)t->cpu.x[r]);
+            LOG("watch:  %s (registers as last stored, may be stale)\n",b); } } }
       DWORD old; VirtualProtect(g_wpage,4096,PAGE_READWRITE,&old);
       ep->ContextRecord->EFlags|=0x100; t_rearm=1;   /* single-step the write, then protect again */
       return EXCEPTION_CONTINUE_EXECUTION; } }

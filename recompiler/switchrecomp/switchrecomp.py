@@ -310,6 +310,19 @@ def build_runtime(cc, out, target_win, backend, say, opt='2'):
     if opus: cmd += [os.path.join(op, 'libopus.a')]
     if vp9: cmd += [os.path.join(vp, 'libvpx.a')]
     if snxvk: cmd += ['-DSWR_HAVE_SNXVK', snxvk]
+    # Koppile input (input_koppile.c): SDL3 gamepads (zlib), a static libSDL3.a built with the same compiler.
+    # SWR_SDL3_DIR is the SDL source checkout, SWR_SDL3_LIB the built library; defaults are Koppile's
+    # git-ignored build/deps (tools/build_sdl3.py)
+    if target_win and backend == 'win32':
+        deps = os.path.normpath(os.path.join(HERE, '..', '..', 'build', 'deps'))
+        sdl_dir = os.environ.get('SWR_SDL3_DIR', os.path.join(deps, 'SDL'))
+        sdl_lib = os.environ.get('SWR_SDL3_LIB', os.path.join(deps, 'sdl3-mingw', 'libSDL3.a'))
+        cmd += [os.path.join(RT, 'input_koppile.c')]
+        if os.path.isfile(sdl_lib) and os.path.isdir(os.path.join(sdl_dir, 'include')):
+            cmd += ['-DSWR_HAVE_SDL3', '-I', os.path.join(sdl_dir, 'include'), sdl_lib,
+                    '-lsetupapi', '-lcfgmgr32', '-limm32', '-lversion', '-loleaut32', '-luuid', '-ladvapi32']
+        else:
+            say('SDL3 not found (%s): building without SDL gamepads (XInput only)' % sdl_lib)
     if spvc or h264 or snxvk:
         # static on Linux too, so the runtime doesn't depend on the libstdc++ version of the distro
         cmd += ['-lstdc++'] if target_win else ['-Wl,-Bstatic', '-lstdc++', '-Wl,-Bdynamic', '-static-libgcc']

@@ -319,7 +319,10 @@ u64  romfs_size(void);
 int  romfs_read(u64 off, void* dst, u64 size);
 
 /* ======================================================= frontend and input */
-typedef struct { u64 buttons; i32 lx, ly, rx, ry; int touch, tx, ty; } PadState;
+/* gyro: angular velocity in revolutions per second around the controller's x (right), y (forward) and z (up)
+   axes, as the six-axis sensor reports it. hid integrates it into the angle and direction fields. mouse aim
+   (Koppile) fills it from the mouse */
+typedef struct { u64 buttons; i32 lx, ly, rx, ry; int touch, tx, ty; float gyro[3]; int gyro_reset; } PadState;
 
 extern PadState g_pad;
 extern volatile int g_quit;

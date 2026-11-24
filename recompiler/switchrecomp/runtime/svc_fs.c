@@ -6,6 +6,8 @@
 #include "rt.h"
 #include <ctype.h>
 
+void (*g_romfs_hook)(const char*);   /* test scripts: called with each RomFS path the first time it's read */
+
 #define FS_NOTFOUND RC(2,1)
 #define FS_EXISTS   RC(2,2)
 
@@ -149,7 +151,8 @@ int romfs_read(u64 off, void* dst, u64 size){
 #ifdef SWR_HAVE_VP9
     { extern void vp9_note_file(const char* path); vp9_note_file(f->path); }
 #endif
-    if(!f->logged){ f->logged=1; LOG("romfs: %s (%.1f KB)\n",f->path+g_romdir_len,(double)f->size/1024.0); }
+    if(!f->logged){ f->logged=1; LOG("romfs: %s (%.1f KB)\n",f->path+g_romdir_len,(double)f->size/1024.0);
+      extern void (*g_romfs_hook)(const char*); if(g_romfs_hook) g_romfs_hook(f->path+g_romdir_len); }
     FILE* fp=rf_open(f->path);
     if(!fp || plat_pread(fp,d,n,off-f->off)<(int)n){ memset(d,0,n); }
     d+=n; off+=n; size-=n;

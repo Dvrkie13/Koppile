@@ -1,0 +1,253 @@
+/* Koppile input: SDL3 gamepads, keyboard and mouse bindings from bindings.ini, and mouse aim.
+   Part of Koppile (AGPL-3.0), built into the SwitchRecomp runtime's win32 backend.
+
+   Everything ends up in the one Pro Controller the game sees (npad No1, hid bit layout):
+   A 0, B 1, X 2, Y 3, LStick 4, RStick 5, L 6, R 7, ZL 8, ZR 9, Plus 10, Minus 11, Left 12, Up 13, Right 14, Down 15.
+
+   Mouse aim: Pikmin 3 Deluxe aims its cursor with the controller's gyro (docs/research.md). With aim = gyro the
+   mouse turns a virtual controller: its movement becomes the six-axis sensor's angular velocity (hid integrates
+   the angle and direction). aim = stick moves the right stick instead, aim = off leaves the mouse alone. */
+#include "rt.h"
+#include <windows.h>
+#include <stdio.h>
+#include <string.h>
+#include <ctype.h>
+#include <math.h>
+#ifdef SWR_HAVE_SDL3
+#include <SDL3/SDL.h>
+#endif
+
+/* ------------------------------------------------------------------ bindings */
+enum { T_A, T_B, T_X, T_Y, T_LSTICK, T_RSTICK, T_L, T_R, T_ZL, T_ZR, T_PLUS, T_MINUS, T_LEFT, T_UP, T_RIGHT, T_DOWN,
+       T_MOVE_UP, T_MOVE_DOWN, T_MOVE_LEFT, T_MOVE_RIGHT, T_CAM_UP, T_CAM_DOWN, T_CAM_LEFT, T_CAM_RIGHT, T_AIM_CENTER, T_N };
+static const char* const t_names[T_N]={"A","B","X","Y","LStick","RStick","L","R","ZL","ZR","Plus","Minus","Left","Up","Right","Down",
+  "MoveUp","MoveDown","MoveLeft","MoveRight","CamUp","CamDown","CamLeft","CamRight","AimCenter"};
+
+/* a key is a Windows virtual key; the wheel gets two codes of its own */
+#define VK_WHEEL_UP 0x1000
+#define VK_WHEEL_DOWN 0x1001
+#define MAXK 4
+static int g_bind[T_N][MAXK];
+
+static const struct { const char* n; int vk; } k_names[]={
+  {"MouseLeft",VK_LBUTTON},{"MouseRight",VK_RBUTTON},{"MouseMiddle",VK_MBUTTON},{"Mouse4",VK_XBUTTON1},{"Mouse5",VK_XBUTTON2},
+  {"WheelUp",VK_WHEEL_UP},{"WheelDown",VK_WHEEL_DOWN},
+  {"Space",VK_SPACE},{"Enter",VK_RETURN},{"Tab",VK_TAB},{"Escape",VK_ESCAPE},{"Backspace",VK_BACK},
+  {"Shift",VK_SHIFT},{"LShift",VK_LSHIFT},{"RShift",VK_RSHIFT},{"Ctrl",VK_CONTROL},{"LCtrl",VK_LCONTROL},{"RCtrl",VK_RCONTROL},
+  {"Alt",VK_MENU},{"LAlt",VK_LMENU},{"RAlt",VK_RMENU},{"CapsLock",VK_CAPITAL},
+  {"Up",VK_UP},{"Down",VK_DOWN},{"Left",VK_LEFT},{"Right",VK_RIGHT},
+  {"Insert",VK_INSERT},{"Delete",VK_DELETE},{"Home",VK_HOME},{"End",VK_END},{"PageUp",VK_PRIOR},{"PageDown",VK_NEXT},
+  {"F2",VK_F2},{"F6",VK_F6},{"F9",VK_F9},{"F10",VK_F10},{"F12",VK_F12},
+  {"Comma",VK_OEM_COMMA},{"Period",VK_OEM_PERIOD},{"Minus",VK_OEM_MINUS},{"Equals",VK_OEM_PLUS},{"Semicolon",VK_OEM_1},
+  {"Slash",VK_OEM_2},{"Backquote",VK_OEM_3},{"LBracket",VK_OEM_4},{"Backslash",VK_OEM_5},{"RBracket",VK_OEM_6},{"Quote",VK_OEM_7},
+  {"Num0",VK_NUMPAD0},{"Num1",VK_NUMPAD1},{"Num2",VK_NUMPAD2},{"Num3",VK_NUMPAD3},{"Num4",VK_NUMPAD4},
+  {"Num5",VK_NUMPAD5},{"Num6",VK_NUMPAD6},{"Num7",VK_NUMPAD7},{"Num8",VK_NUMPAD8},{"Num9",VK_NUMPAD9},
+};
+
+static int key_from_name(const char* s){
+  if(!s[0]) return 0;
+  if(!s[1] && (isalpha((unsigned char)s[0]) || isdigit((unsigned char)s[0]))) return toupper((unsigned char)s[0]);
+  for(size_t i=0;i<sizeof k_names/sizeof k_names[0];i++) if(!_stricmp(s,k_names[i].n)) return k_names[i].vk;
+  return 0; }
+
+static const char g_default_bindings[]=
+  "# Koppile controls: keyboard and mouse.\n"
+  "# Each line: <Switch Pro Controller button> = <key>, <key>, ... (up to 4 keys). Delete the file to get the defaults back.\n"
+  "#\n"
+  "# Buttons: A B X Y L R ZL ZR Plus Minus, the D-pad Up Down Left Right, LStick RStick (stick presses),\n"
+  "#   MoveUp MoveDown MoveLeft MoveRight (left stick), CamUp CamDown CamLeft CamRight (right stick),\n"
+  "#   AimCenter (puts the mouse-aim gyro back to straight ahead).\n"
+  "# Keys: letters and digits, Space Enter Tab Escape Backspace Shift LShift RShift Ctrl LCtrl RCtrl Alt CapsLock,\n"
+  "#   Up Down Left Right (arrows), Insert Delete Home End PageUp PageDown, F2 F6 F9 F10 F12, Num0-Num9,\n"
+  "#   Comma Period Minus Equals Semicolon Slash Backquote LBracket Backslash RBracket Quote,\n"
+  "#   MouseLeft MouseRight MouseMiddle Mouse4 Mouse5 WheelUp WheelDown.\n"
+  "# F1, F3, F4, F5, F7, F8 and F11 belong to the runtime (help, screenshot, frame limit, dumps, recording, fullscreen).\n"
+  "\n"
+  "[keys]\n"
+  "MoveUp = W\n"
+  "MoveDown = S\n"
+  "MoveLeft = A\n"
+  "MoveRight = D\n"
+  "A = MouseLeft, Enter\n"
+  "B = MouseRight, Backspace\n"
+  "X = Q\n"
+  "Y = F\n"
+  "L = Z\n"
+  "R = C\n"
+  "ZL = Shift\n"
+  "ZR = Space\n"
+  "Plus = Escape\n"
+  "Minus = Tab\n"
+  "Up = Up, 1\n"
+  "Down = Down, 2\n"
+  "Left = Left, 3\n"
+  "Right = Right, 4\n"
+  "LStick = Ctrl\n"
+  "RStick = MouseMiddle\n"
+  "CamUp = I\n"
+  "CamDown = K\n"
+  "CamLeft = J\n"
+  "CamRight = L\n"
+  "AimCenter = R\n"
+  "\n"
+  "[mouse]\n"
+  "# aim: gyro (the mouse turns the controller, for the game's motion aim: turn motion controls on in the game's\n"
+  "#   controller settings), stick (the mouse moves the right stick), off\n"
+  "aim = gyro\n"
+  "# how far the cursor moves per mouse movement, 0.1 to 10\n"
+  "sensitivity = 1.0\n"
+  "invert_y = 0\n"
+  "\n"
+  "[gamepad]\n"
+  "# layout: position (the bottom face button is Switch B, like a Pro Controller) or label (Xbox A is Switch A)\n"
+  "layout = position\n"
+  "# stick deadzone, 0 to 0.9\n"
+  "deadzone = 0.15\n";
+
+enum { AIM_OFF, AIM_GYRO, AIM_STICK };
+static int g_aim=AIM_GYRO, g_invert_y, g_layout_label;
+static double g_sens=1.0, g_deadzone=0.15;
+
+static void trim(char* s){ char* e=s+strlen(s); while(e>s && isspace((unsigned char)e[-1])) *--e=0; char* b=s; while(isspace((unsigned char)*b)) b++; if(b!=s) memmove(s,b,strlen(b)+1); }
+
+static void parse_bindings(const char* text){
+  char sect[32]="keys"; const char* p=text;
+  while(*p){
+    char line[512]; size_t n=strcspn(p,"\r\n"); if(n>=sizeof line) n=sizeof line-1; memcpy(line,p,n); line[n]=0; p+=n; while(*p=='\r'||*p=='\n') p++;
+    char* c=strchr(line,'#'); if(c) *c=0; trim(line); if(!line[0]) continue;
+    if(line[0]=='['){ char* e=strchr(line,']'); if(e){ *e=0; snprintf(sect,sizeof sect,"%s",line+1); trim(sect); } continue; }
+    char* eq=strchr(line,'='); if(!eq) continue; *eq=0; char* k=line; char* v=eq+1; trim(k); trim(v);
+    if(!_stricmp(sect,"keys")){
+      int t=-1; for(int i=0;i<T_N;i++) if(!_stricmp(k,t_names[i])) t=i;
+      if(t<0){ LOG("bindings.ini: unknown button '%s'\n",k); continue; }
+      memset(g_bind[t],0,sizeof g_bind[t]); int nk=0;
+      for(char* tok=strtok(v,", ");tok && nk<MAXK;tok=strtok(NULL,", ")){ int vk=key_from_name(tok);
+        if(vk) g_bind[t][nk++]=vk; else LOG("bindings.ini: unknown key '%s' for %s\n",tok,k); }
+    } else if(!_stricmp(sect,"mouse")){
+      if(!_stricmp(k,"aim")) g_aim= !_stricmp(v,"stick")? AIM_STICK : !_stricmp(v,"off")? AIM_OFF : AIM_GYRO;
+      else if(!_stricmp(k,"sensitivity")){ double s=atof(v); if(!(s>=0.1)) s=0.1; if(s>10) s=10; g_sens=s; }
+      else if(!_stricmp(k,"invert_y")) g_invert_y=atoi(v)!=0;
+    } else if(!_stricmp(sect,"gamepad")){
+      if(!_stricmp(k,"layout")) g_layout_label= !_stricmp(v,"label");
+      else if(!_stricmp(k,"deadzone")){ double d=atof(v); if(d<0) d=0; if(d>0.9) d=0.9; g_deadzone=d; }
+    }
+  } }
+
+static void load_bindings(void){
+  parse_bindings(g_default_bindings);   /* defaults first, the file overrides what it names */
+  FILE* f=fopen("bindings.ini","rb");
+  if(!f){ f=fopen("bindings.ini","wb"); if(f){ fwrite(g_default_bindings,1,sizeof g_default_bindings-1,f); fclose(f); LOG("input: wrote the default bindings.ini\n"); } return; }
+  fseek(f,0,SEEK_END); long n=ftell(f); fseek(f,0,SEEK_SET); if(n<0||n>1<<20){ fclose(f); return; }
+  char* t=malloc(n+1); if(!t){ fclose(f); return; } n=(long)fread(t,1,n,f); t[n]=0; fclose(f);
+  parse_bindings(t); free(t);
+  LOG("input: bindings.ini loaded (mouse aim: %s, sensitivity %.2f)\n",g_aim==AIM_GYRO?"gyro":g_aim==AIM_STICK?"stick":"off",g_sens); }
+
+/* ------------------------------------------------------------------ SDL3 gamepads */
+#ifdef SWR_HAVE_SDL3
+#define MAXPADS 8
+static SDL_Gamepad* g_pads[MAXPADS];
+static int g_sdl_ok;
+static u64 g_next_scan;
+
+static void scan_pads(void){
+  int n=0; SDL_JoystickID* ids=SDL_GetGamepads(&n); if(!ids) return;
+  for(int i=0;i<n;i++){ int have=0;
+    for(int k=0;k<MAXPADS;k++) if(g_pads[k] && SDL_GetGamepadID(g_pads[k])==ids[i]) have=1;
+    if(have) continue;
+    for(int k=0;k<MAXPADS;k++) if(!g_pads[k]){ g_pads[k]=SDL_OpenGamepad(ids[i]);
+      if(g_pads[k]) LOG("input: gamepad connected: %s\n",SDL_GetGamepadName(g_pads[k])); break; } }
+  SDL_free(ids);
+  for(int k=0;k<MAXPADS;k++) if(g_pads[k] && !SDL_GamepadConnected(g_pads[k])){ LOG("input: gamepad disconnected\n"); SDL_CloseGamepad(g_pads[k]); g_pads[k]=NULL; } }
+
+static i32 stick(Sint16 v, int flip){ double d=v/32767.0; if(flip) d=-d; if(d>1) d=1; if(d<-1) d=-1;
+  double a=fabs(d); if(a<g_deadzone) return 0; d=(d>0?1:-1)*(a-g_deadzone)/(1-g_deadzone); return (i32)(d*32767); }
+#endif
+
+int kin_has_sdl(void){
+#ifdef SWR_HAVE_SDL3
+  return g_sdl_ok;
+#else
+  return 0;
+#endif
+}
+
+void kin_init(void){
+  load_bindings();
+#ifdef SWR_HAVE_SDL3
+  SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS,"1");   /* the window is ours, not SDL's: focus is checked by the backend */
+  if(SDL_Init(SDL_INIT_GAMEPAD)){ g_sdl_ok=1; LOG("input: SDL %d.%d.%d gamepads\n",SDL_MAJOR_VERSION,SDL_MINOR_VERSION,SDL_MICRO_VERSION); }
+  else LOG("input: SDL gamepads unavailable: %s\n",SDL_GetError());
+#endif
+}
+
+int kin_mouse_aim(void){ return g_aim; }   /* 0 off, 1 gyro, 2 stick */
+
+static volatile LONG g_wheel_up, g_wheel_down;
+void kin_wheel(int delta){ if(delta>0) InterlockedIncrement(&g_wheel_up); else if(delta<0) InterlockedIncrement(&g_wheel_down); }
+
+static int key_down(int vk, int wu, int wd){
+  if(vk==VK_WHEEL_UP) return wu; if(vk==VK_WHEEL_DOWN) return wd;
+  return (GetAsyncKeyState(vk)&0x8000)!=0; }
+
+/* one poll per frame. dx/dy: raw mouse movement since the last poll, dt: seconds since then */
+void kin_poll(int focused, long dx, long dy, double dt, u64* buttons, i32* lx, i32* ly, i32* rx, i32* ry, float gyro[3], int* recenter){
+  u64 b=0; int axk[8]={0};
+  /* the wheel holds its button for 3 polls per notch so the game sees it */
+  static int wu_left, wd_left;
+  LONG u=InterlockedExchange(&g_wheel_up,0), d=InterlockedExchange(&g_wheel_down,0);
+  if(u) wu_left=3; if(d) wd_left=3;
+  int wu=wu_left>0, wd=wd_left>0; if(wu_left>0) wu_left--; if(wd_left>0) wd_left--;
+  *recenter=0;
+  if(focused){
+    for(int t=0;t<T_N;t++) for(int k=0;k<MAXK && g_bind[t][k];k++) if(key_down(g_bind[t][k],wu,wd)){
+      if(t<=T_DOWN) b|=1ull<<t; else if(t<=T_CAM_RIGHT) axk[t-T_MOVE_UP]=1; else if(t==T_AIM_CENTER) *recenter=1; break; }
+  }
+  i32 klx=(axk[3]-axk[2])*32767, kly=(axk[0]-axk[1])*32767, krx=(axk[7]-axk[6])*32767, kry=(axk[4]-axk[5])*32767;
+  i32 plx=0, ply=0, prx=0, pry=0;
+#ifdef SWR_HAVE_SDL3
+  if(g_sdl_ok){
+    u64 now=plat_ns(); if(now>=g_next_scan){ g_next_scan=now+1000000000ull; scan_pads(); }
+    SDL_UpdateGamepads();
+    if(focused) for(int k=0;k<MAXPADS;k++){ SDL_Gamepad* g=g_pads[k]; if(!g) continue;
+      int south=SDL_GetGamepadButton(g,SDL_GAMEPAD_BUTTON_SOUTH), east=SDL_GetGamepadButton(g,SDL_GAMEPAD_BUTTON_EAST);
+      int west=SDL_GetGamepadButton(g,SDL_GAMEPAD_BUTTON_WEST), north=SDL_GetGamepadButton(g,SDL_GAMEPAD_BUTTON_NORTH);
+      if(g_layout_label){ if(south) b|=1ull<<T_A; if(east) b|=1ull<<T_B; if(north) b|=1ull<<T_Y; if(west) b|=1ull<<T_X; }
+      else { if(east) b|=1ull<<T_A; if(south) b|=1ull<<T_B; if(north) b|=1ull<<T_X; if(west) b|=1ull<<T_Y; }
+      if(SDL_GetGamepadButton(g,SDL_GAMEPAD_BUTTON_LEFT_STICK)) b|=1ull<<T_LSTICK;
+      if(SDL_GetGamepadButton(g,SDL_GAMEPAD_BUTTON_RIGHT_STICK)) b|=1ull<<T_RSTICK;
+      if(SDL_GetGamepadButton(g,SDL_GAMEPAD_BUTTON_LEFT_SHOULDER)) b|=1ull<<T_L;
+      if(SDL_GetGamepadButton(g,SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER)) b|=1ull<<T_R;
+      if(SDL_GetGamepadAxis(g,SDL_GAMEPAD_AXIS_LEFT_TRIGGER)>8000) b|=1ull<<T_ZL;
+      if(SDL_GetGamepadAxis(g,SDL_GAMEPAD_AXIS_RIGHT_TRIGGER)>8000) b|=1ull<<T_ZR;
+      if(SDL_GetGamepadButton(g,SDL_GAMEPAD_BUTTON_START)) b|=1ull<<T_PLUS;
+      if(SDL_GetGamepadButton(g,SDL_GAMEPAD_BUTTON_BACK)) b|=1ull<<T_MINUS;
+      if(SDL_GetGamepadButton(g,SDL_GAMEPAD_BUTTON_DPAD_LEFT)) b|=1ull<<T_LEFT;
+      if(SDL_GetGamepadButton(g,SDL_GAMEPAD_BUTTON_DPAD_UP)) b|=1ull<<T_UP;
+      if(SDL_GetGamepadButton(g,SDL_GAMEPAD_BUTTON_DPAD_RIGHT)) b|=1ull<<T_RIGHT;
+      if(SDL_GetGamepadButton(g,SDL_GAMEPAD_BUTTON_DPAD_DOWN)) b|=1ull<<T_DOWN;
+      i32 a=stick(SDL_GetGamepadAxis(g,SDL_GAMEPAD_AXIS_LEFTX),0), c=stick(SDL_GetGamepadAxis(g,SDL_GAMEPAD_AXIS_LEFTY),1);
+      if(a||c){ plx=a; ply=c; }
+      a=stick(SDL_GetGamepadAxis(g,SDL_GAMEPAD_AXIS_RIGHTX),0); c=stick(SDL_GetGamepadAxis(g,SDL_GAMEPAD_AXIS_RIGHTY),1);
+      if(a||c){ prx=a; pry=c; }
+    }
+  }
+#endif
+  *lx= plx||ply? plx : klx; *ly= plx||ply? ply : kly;
+  *rx= prx||pry? prx : krx; *ry= prx||pry? pry : kry;
+  gyro[0]=gyro[1]=gyro[2]=0;
+  if(dt>0 && (dx||dy)){   /* the backend only collects mouse movement while the window has focus */
+    double my= g_invert_y? dy : -dy;   /* screen y grows down: moving the mouse up aims up */
+    if(g_aim==AIM_GYRO){
+      /* 1.0 sensitivity: 2000 mouse counts turn the controller a quarter turn. the six-axis x axis is the
+         controller's right, z points up out of its face: yaw is around z, pitch around x */
+      double rev=0.25/2000.0*g_sens;
+      gyro[2]=(float)(-dx*rev/dt);
+      gyro[0]=(float)(my*rev/dt);
+    } else if(g_aim==AIM_STICK && !(prx||pry)){
+      double s=32767.0*0.004*g_sens/dt*0.016;   /* about full tilt at 250 counts per frame-time */
+      double x=dx*s, y=my*s; if(x>32767) x=32767; if(x<-32767) x=-32767; if(y>32767) y=32767; if(y<-32767) y=-32767;
+      *rx=(i32)x; *ry=(i32)y;
+    }
+  }
+  *buttons=b;
+}

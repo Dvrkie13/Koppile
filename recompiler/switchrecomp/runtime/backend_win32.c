@@ -14,15 +14,30 @@ static volatile int g_ww=1280, g_wh=720; static u64 keys_held; static int g_full
 static WINDOWPLACEMENT g_wp={sizeof(WINDOWPLACEMENT)};
 
 static int g_seconds=0; static char g_shot[1024]; static u64 g_start; static volatile int g_shot_req;
-static char g_script[1024];
+static char g_script[8192];
+static volatile u64 g_anchor_ns[9];   /* script segment starts (SWR_ANCHORS), on the script clock */
+/* the script clock: advances with each input poll by at most 50 ms, so a long stall (a present that blocks the
+   frontend loop for seconds while the game loads) can't skip over a scripted press */
+static volatile u64 g_sclock=1;
+static void romfs_anchor(const char* path){
+  const char* a=getenv("SWR_ANCHORS"); if(!a) return;
+  for(int i=1;i<9 && *a;i++){ const char* e=strchr(a,'|'); size_t n= e? (size_t)(e-a) : strlen(a);
+    char s[256]; if(n>=sizeof s) n=sizeof s-1; memcpy(s,a,n); s[n]=0;
+    if(!g_anchor_ns[i] && n && strstr(path,s)){ g_anchor_ns[i]=g_sclock; LOG("script: segment %d starts (%s)\n",i,path); }
+    if(!e) break; a=e+1; } }
 static HANDLE g_ready;
 static volatile LONG g_mouse_mode, g_mouse_invert, g_mouse_dx, g_mouse_dy;
 static volatile LONG g_mouse_sensitivity=100; /* F1 scale, curved: 10% = 5x, 500% = 1250x */
 static int g_controls_open;
 static u64 g_mouse_time;
 static i32 g_mouse_rx, g_mouse_ry;
+/* Koppile input (input_koppile.c): bindings.ini, SDL3 gamepads, mouse aim. on once video_init ran */
+extern void kin_init(void); extern int kin_mouse_aim(void); extern int kin_has_sdl(void); extern void kin_wheel(int);
+extern void kin_poll(int focused, long dx, long dy, double dt, u64* buttons, i32* lx, i32* ly, i32* rx, i32* ry, float gyro[3], int* recenter);
+static int g_kin;
+#define MOUSE_ON() (g_mouse_mode || (g_kin && kin_mouse_aim()))
 static void mouse_capture(void){
-  int active=g_mouse_mode && !g_controls_open && GetForegroundWindow()==g_hwnd && !IsIconic(g_hwnd);
+  int active=MOUSE_ON() && !g_controls_open && GetForegroundWindow()==g_hwnd && !IsIconic(g_hwnd);
   if(active){ RECT r; GetClientRect(g_hwnd,&r); MapWindowPoints(g_hwnd,NULL,(POINT*)&r,2); ClipCursor(&r); }
   else ClipCursor(NULL);
   InterlockedExchange(&g_mouse_dx,0); InterlockedExchange(&g_mouse_dy,0);
@@ -44,7 +59,7 @@ void backend_ini(const char* k, const char* v){
     double n=atof(v); if(!(n>0)) n=1; if(n<.1) n=.1; if(n>5) n=5; g_mouse_sensitivity=(LONG)(n*100+.5);
   }
   else if(!strcmp(k,"mouse_invert")) g_mouse_invert=atoi(v)&3;
-  else if(!strcmp(k,"script")) strncpy(g_script,v,1023);
+  else if(!strcmp(k,"script")) strncpy(g_script,v,sizeof g_script-1);
   else if(!strcmp(k,"renderer")){ extern void snxvk_ini(const char*); snxvk_ini(v); }   /* opengl or vulkan_native (snxvk_glue.c) */
   else if(!strcmp(k,"vk_trace") || !strcmp(k,"vk_record_thread") || !strcmp(k,"vk_gpu_sync")){ extern void snxvk_ini_debug(const char*,const char*); snxvk_ini_debug(k,v); }
 }
@@ -265,7 +280,7 @@ static LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM w, LPARAM l){
     /* a held key auto repeats (bit 30), the one shot actions below only fire on the first press or holding F7
        would start and stop the recording every frame */
     if((l&(1<<30)) && (w==VK_ESCAPE||w==VK_F1||w==VK_F3||w==VK_F4||w==VK_F5||w==VK_F7||w==VK_F8||w==VK_F11)) return 0;
-    if(w==VK_ESCAPE){ g_quit=1; return 0; }
+    if(w==VK_ESCAPE && !g_kin){ g_quit=1; return 0; }   /* with Koppile input Esc is a binding (Plus) */
     if(w==VK_F11){ set_fullscreen(!g_fullscreen); return 0; }
     if(w==VK_F1){ show_controls(); return 0; }
     if(w==VK_F3){ g_shot_req=1; return 0; }
@@ -281,13 +296,14 @@ static LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM w, LPARAM l){
   case WM_KILLFOCUS: keys_held=0; ClipCursor(NULL); InterlockedExchange(&g_mouse_dx,0); InterlockedExchange(&g_mouse_dy,0); return 0;
   case WM_INPUT: {
     RAWINPUT raw; UINT size=sizeof raw;
-    if(g_mouse_mode && !g_controls_open && GetForegroundWindow()==h && GetRawInputData((HRAWINPUT)l,RID_INPUT,&raw,&size,sizeof(RAWINPUTHEADER))==sizeof raw && raw.header.dwType==RIM_TYPEMOUSE && !(raw.data.mouse.usFlags&MOUSE_MOVE_ABSOLUTE)){
+    if(MOUSE_ON() && !g_controls_open && GetForegroundWindow()==h && GetRawInputData((HRAWINPUT)l,RID_INPUT,&raw,&size,sizeof(RAWINPUTHEADER))==sizeof raw && raw.header.dwType==RIM_TYPEMOUSE && !(raw.data.mouse.usFlags&MOUSE_MOVE_ABSOLUTE)){
       InterlockedExchangeAdd(&g_mouse_dx,raw.data.mouse.lLastX); InterlockedExchangeAdd(&g_mouse_dy,raw.data.mouse.lLastY);
     }break;
   }
   case WM_APP+8: { char t[300]; if(w) snprintf(t,sizeof t,"%s  |  RECORDING (F7 to stop)",g_title); else snprintf(t,sizeof t,"%s  |  Video saved in the recordings folder",g_title); SetWindowTextA(h,t); return 0; }
   case WM_APP+7: { char t[160]; if(w) snprintf(t,sizeof t,"%s  |  LSFG ON x%d (frame generation)",g_title,(int)l); else snprintf(t,sizeof t,"%s  |  LSFG standby",g_title); SetWindowTextA(h,t); return 0; }
-  case WM_SETCURSOR: if((g_fullscreen || (g_mouse_mode && !g_controls_open && GetForegroundWindow()==h)) && LOWORD(l)==HTCLIENT){ SetCursor(NULL); return TRUE; } break;
+  case WM_MOUSEWHEEL: if(g_kin) kin_wheel(GET_WHEEL_DELTA_WPARAM(w)); return 0;
+  case WM_SETCURSOR: if((g_fullscreen || (MOUSE_ON() && !g_controls_open && GetForegroundWindow()==h)) && LOWORD(l)==HTCLIENT){ SetCursor(NULL); return TRUE; } break;
   }
   return DefWindowProcA(h,m,w,l);
 }
@@ -321,6 +337,8 @@ static void win_thread(void* arg){ (void)arg;
 void video_init(const char* title){
   snprintf(g_title,sizeof g_title,"%s - SwitchRecomp  (F1 help)",title);
   xinput_load(); timeBeginPeriod(1);
+  kin_init(); g_kin=1;
+  { extern void (*g_romfs_hook)(const char*); g_romfs_hook=romfs_anchor; }
   g_ready=CreateEventA(NULL,TRUE,FALSE,NULL);
   _beginthread(win_thread,1<<20,NULL);
   WaitForSingleObject(g_ready,INFINITE);
@@ -385,8 +403,50 @@ static i32 axis(u64 b, int neg, int pos){ return ((b>>pos)&1? 32767:0) - ((b>>ne
 static i32 dz(i32 v){ return (v>-7000 && v<7000)? 0 : v; }
 
 void video_poll(void){
+  { static u64 last; u64 now=plat_ns(); u64 d= last? now-last : 0; last=now; if(d>50000000ull) d=50000000ull; g_sclock+=d; }
   int focused=GetForegroundWindow()==g_hwnd && !g_controls_open;
-  u64 k=focused?keys_held:0, b=k&0xFFFFull;
+  u64 k=focused?keys_held:0;
+  u64 sm=0;
+  if(g_script[0]){ /* test input like the X11 backend: "ms:hex[:hold ms],..." holds those buttons for 300 ms (or the hold).
+                      bits 40..47 are the stick keys (A W D S, J I L K), so a script can walk.
+                      segments split by '|': segment n>0 counts from when the RomFS file named by the n-th entry of
+                      SWR_ANCHORS (also '|' separated, a substring of the path) is first read */
+    const char* p=g_script; int seg=0;
+    while(*p){
+      if(*p=='|'){ seg++; p++; continue; }
+      u64 t=strtoull(p,(char**)&p,10); if(*p!=':') break; p++; u64 m=strtoull(p,(char**)&p,16); u64 hold=300;
+      if(*p==':'){ p++; hold=strtoull(p,(char**)&p,10); }
+      u64 t0= seg==0? 1 : seg<9? g_anchor_ns[seg] : 0;
+      if(t0){ u64 el=(g_sclock-t0)/1000000ull; if(el>=t && el<t+hold) sm|=m; }
+      if(*p==',') p++; } }
+  if(g_kin){
+    /* Koppile: bindings, SDL gamepads, mouse aim (input_koppile.c); the script still adds its buttons and sticks */
+    u64 now=plat_ns(); double dt= g_mouse_time? (now-g_mouse_time)*1e-9 : 0.016; g_mouse_time=now;
+    LONG dx=InterlockedExchange(&g_mouse_dx,0), dy=InterlockedExchange(&g_mouse_dy,0);
+    { const char* t=getenv("SWR_AIM_TEST"); if(t){ /* test: sweep the mouse left and right, counts per second */
+        double el=(now-g_start)*1e-9, v=atof(t); dx=(LONG)(v*dt*(fmod(el,4.0)<2.0? 1 : -1)); dy=0; } }
+    u64 kb; i32 lx,ly,rx,ry; float gy[3]; int rc;
+    kin_poll(focused,dx,dy,dt,&kb,&lx,&ly,&rx,&ry,gy,&rc);
+    u64 b=kb|(sm&0xFFFFull);
+    if(sm>>40){ i32 sx=axis(sm,40,42), sy=axis(sm,43,41), tx=axis(sm,44,46), ty=axis(sm,47,45); if(sx||sy){ lx=sx; ly=sy; } if(tx||ty){ rx=tx; ry=ty; } }
+    if(lx<-16000) b|=1ull<<16; if(ly>16000) b|=1ull<<17; if(lx>16000) b|=1ull<<18; if(ly<-16000) b|=1ull<<19;
+    if(rx<-16000) b|=1ull<<20; if(ry>16000) b|=1ull<<21; if(rx>16000) b|=1ull<<22; if(ry<-16000) b|=1ull<<23;
+    if(!kin_has_sdl() && xget && focused){   /* no SDL in this build: XInput pads like before */
+      for(DWORD i=0;i<4;i++){ XST s; if(xget(i,&s)) continue; XGP* g=&s.Gamepad; WORD x=g->wButtons;
+        if(x&0x2000) b|=1<<0; if(x&0x1000) b|=1<<1; if(x&0x8000) b|=1<<2; if(x&0x4000) b|=1<<3;
+        if(x&0x0040) b|=1<<4; if(x&0x0080) b|=1<<5; if(x&0x0100) b|=1<<6; if(x&0x0200) b|=1<<7;
+        if(g->bLeftTrigger>60) b|=1<<8; if(g->bRightTrigger>60) b|=1<<9;
+        if(x&0x0010) b|=1<<10; if(x&0x0020) b|=1<<11;
+        if(x&0x0004) b|=1<<12; if(x&0x0001) b|=1<<13; if(x&0x0008) b|=1<<14; if(x&0x0002) b|=1<<15;
+        if(!lx&&!ly){ lx=dz(g->sThumbLX); ly=dz(g->sThumbLY); } if(!rx&&!ry){ rx=dz(g->sThumbRX); ry=dz(g->sThumbRY); }
+        break; } }
+    { static u64 last=~0ull; if(getenv("SWR_INPUT_LOG") && b!=last){ last=b; LOG("input: buttons %llx sticks %d,%d %d,%d\n",(unsigned long long)b,lx,ly,rx,ry); } }
+    g_pad.buttons=b; g_pad.lx=lx; g_pad.ly=ly; g_pad.rx=rx; g_pad.ry=ry;
+    g_pad.gyro[0]=gy[0]; g_pad.gyro[1]=gy[1]; g_pad.gyro[2]=gy[2]; if(rc) g_pad.gyro_reset=1;
+    return;
+  }
+  k|=sm;
+  u64 b=k&0xFFFFull;
   i32 lx=axis(k,40,42), ly=axis(k,43,41), rx=axis(k,44,46), ry=axis(k,47,45);
   if(g_mouse_mode){
     u64 now=plat_ns(); u64 elapsed=now-g_mouse_time;
@@ -415,9 +475,7 @@ void video_poll(void){
   /* stick-as-button bits 16..23 */
   if(lx<-16000) b|=1ull<<16; if(ly>16000) b|=1ull<<17; if(lx>16000) b|=1ull<<18; if(ly<-16000) b|=1ull<<19;
   if(rx<-16000) b|=1ull<<20; if(ry>16000) b|=1ull<<21; if(rx>16000) b|=1ull<<22; if(ry<-16000) b|=1ull<<23;
-  if(g_script[0]){ /* test input like the X11 backend: "ms:hex,ms:hex,..." holds those buttons for 300 ms */
-    u64 el=(plat_ns()-g_start)/1000000ull; const char* p=g_script;
-    while(*p){ u64 t=strtoull(p,(char**)&p,10); if(*p!=':') break; p++; u64 m=strtoull(p,(char**)&p,16); if(el>=t && el<t+300) b|=m; if(*p==',') p++; } }
+  b|=sm&0xFFFFFFull;
   g_pad.buttons=b; g_pad.lx=lx; g_pad.ly=ly; g_pad.rx=rx; g_pad.ry=ry;
 }
 
@@ -425,6 +483,15 @@ void frontend_frame(void){
   extern u64 gpu_gl_screenshot(const char* path);
   if(g_shot_req){ g_shot_req=0; char p[MAX_PATH]; SYSTEMTIME t; GetLocalTime(&t); CreateDirectoryA("captures",NULL);
     snprintf(p,sizeof p,"captures/screenshot_%04d%02d%02d_%02d%02d%02d",t.wYear,t.wMonth,t.wDay,t.wHour,t.wMinute,t.wSecond); gpu_gl_screenshot(p); }
+  { /* test aid: SWR_SHOT_AT=ms,ms,... takes captures/at_<segment>_<ms> at those times; '|' starts the next
+       script segment (SWR_ANCHORS), like --script */
+    static u64 taken; const char* at=getenv("SWR_SHOT_AT");
+    if(at){ u64 now=plat_ns(); int seg=0, n=0; const char* p=at;
+      while(*p && n<64){ if(*p=='|'){ seg++; p++; continue; } char* e; u64 t=strtoull(p,&e,10); if(e==p) break; p= *e==','? e+1 : e;
+        u64 t0= seg==0? 1 : seg<9? g_anchor_ns[seg] : 0; (void)now;
+        if(!(taken>>n&1) && t0 && (g_sclock-t0)/1000000ull>=t){ taken|=1ull<<n; char path[64]; CreateDirectoryA("captures",NULL);
+          snprintf(path,sizeof path,"captures/at_%d_%llu",seg,(unsigned long long)t); gpu_gl_screenshot(path); break; }
+        n++; } } }
   if(g_seconds && plat_ns()-g_start>=(u64)g_seconds*1000000000ull){
     u64 h=gpu_gl_screenshot(g_shot[0]? g_shot : NULL); fprintf(stderr,"\nframes=%d hash=%016llx\n",g_frames,(unsigned long long)h);
     extern void save_hints(void); save_hints(); { extern void gpu_gl_rec_finish(void); gpu_gl_rec_finish(); } fflush(NULL); { extern volatile int g_exit_logged; g_exit_logged=1; } ExitProcess(0); }

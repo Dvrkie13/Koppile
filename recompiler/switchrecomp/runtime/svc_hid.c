@@ -4,6 +4,7 @@
 /* hid. games read the shared memory directly, so we fill it in the real layout (17 entry LIFOs) */
 #include "rt.h"
 #include "hid_layout.h"
+#include <math.h>
 
 KShmem* kshmem_new(u64 size, const char* name);
 u8* kshmem_ptr(KShmem* s);
@@ -66,11 +67,32 @@ void hid_update(void){
   u8 z[0x28]; memset(z,0,sizeof z); memcpy(z,&g_samp,8);
   for(int i=1;i<10;i++){ if(i==8) continue; u8* e=b+HO_HidSharedMemory_npad+i*HS_HidNpadSharedMemoryEntry;
     lifo_push(e+HO_HidNpadInternalState_full_key_lifo,HS_HidNpadCommonStateAtomicStorage,z,0x28,g_samp); }
-  /* six-axis: at rest, gravity down */
+  /* six-axis: {i64 delta_time ns, i64 sampling_number, acceleration, angular_velocity, angle, direction[3][3],
+     attributes}. at rest it's gravity down. g_pad.gyro (mouse aim) turns the controller: the angular velocity is
+     reported as is and integrated into the angle (revolutions) and the direction matrix */
+  static u64 last_ns; static float dir[9]={1,0,0, 0,1,0, 0,0,1}, ang[3];
+  u64 now=plat_ns(); i64 dt_ns= last_ns? (i64)(now-last_ns) : 16666667; last_ns=now;
+  if(dt_ns>100000000) dt_ns=100000000;
+  if(g_pad.gyro_reset){ g_pad.gyro_reset=0; float id[9]={1,0,0, 0,1,0, 0,0,1}; memcpy(dir,id,sizeof dir); memset(ang,0,sizeof ang); }
+  float w[3]={g_pad.gyro[0],g_pad.gyro[1],g_pad.gyro[2]};
+  if(w[0]||w[1]||w[2]){
+    float dt=(float)dt_ns*1e-9f; for(int i=0;i<3;i++) ang[i]+=w[i]*dt;
+    /* body frame rotation by w*dt (radians): R = R * Rot. rows of dir are the controller's x, y, z axes */
+    float rx=w[0]*dt*6.2831853f, ry=w[1]*dt*6.2831853f, rz=w[2]*dt*6.2831853f, th=sqrtf(rx*rx+ry*ry+rz*rz);
+    if(th>0){ float kx=rx/th, ky=ry/th, kz=rz/th, s=sinf(th), c=cosf(th), t=1-c;
+      float r[9]={t*kx*kx+c, t*kx*ky-s*kz, t*kx*kz+s*ky,  t*kx*ky+s*kz, t*ky*ky+c, t*ky*kz-s*kx,  t*kx*kz-s*ky, t*ky*kz+s*kx, t*kz*kz+c};
+      float n[9]; for(int i=0;i<3;i++) for(int j=0;j<3;j++) n[i*3+j]=r[i*3+0]*dir[0*3+j]+r[i*3+1]*dir[1*3+j]+r[i*3+2]*dir[2*3+j];
+      /* re-orthonormalize (Gram-Schmidt on the rows) so it doesn't drift */
+      for(int i=0;i<3;i++){ for(int k=0;k<i;k++){ float d=n[i*3]*n[k*3]+n[i*3+1]*n[k*3+1]+n[i*3+2]*n[k*3+2]; for(int j=0;j<3;j++) n[i*3+j]-=d*n[k*3+j]; }
+        float l=sqrtf(n[i*3]*n[i*3]+n[i*3+1]*n[i*3+1]+n[i*3+2]*n[i*3+2]); if(l>0) for(int j=0;j<3;j++) n[i*3+j]/=l; }
+      memcpy(dir,n,sizeof dir); } }
   u8 six[HS_HidSixAxisSensorState]; memset(six,0,sizeof six);
-  memcpy(six,&g_samp,8); memcpy(six+8,&g_samp,8);
-  float acc[3]={0,0,-1}; memcpy(six+HO_HidSixAxisSensorState_acceleration,acc,12);
-  float dir[9]={1,0,0, 0,1,0, 0,0,1}; memcpy(six+HO_HidSixAxisSensorState_direction,dir,36);
+  memcpy(six,&dt_ns,8); memcpy(six+8,&g_samp,8);
+  /* gravity in the controller's frame: the world's down (0,0,-1) seen through dir */
+  float acc[3]={-dir[2],-dir[5],-dir[8]}; memcpy(six+HO_HidSixAxisSensorState_acceleration,acc,12);
+  memcpy(six+HO_HidSixAxisSensorState_acceleration+12,w,12);
+  memcpy(six+HO_HidSixAxisSensorState_acceleration+24,ang,12);
+  memcpy(six+HO_HidSixAxisSensorState_direction,dir,36);
   u32 sattr=1; memcpy(six+HO_HidSixAxisSensorState_attributes,&sattr,4);
   lifo_push(e0+HO_HidNpadInternalState_full_key_six_axis_sensor_lifo,HS_HidSixAxisSensorStateAtomicStorage,six,sizeof six,g_samp);
   lifo_push(e0+HO_HidNpadInternalState_joy_dual_left_six_axis_sensor_lifo,HS_HidSixAxisSensorStateAtomicStorage,six,sizeof six,g_samp);

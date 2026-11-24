@@ -14,7 +14,7 @@ Everything built from your dump goes into a local, git-ignored `build/` folder o
 
 ## Status
 
-**Milestone 8 of 12 (in game).** The recompiled game runs natively on Windows and the first areas are playable: walking, whistling, throwing, plucking, lock-on and building, with any SDL3 gamepad or keyboard and mouse (`bindings.ini`). Mouse aim works through the game's own pointer mode: in the pause menu, Other Settings > Gyro, set Gyro Function to On and Cursor Control to Pointer. Rendering uses SwitchRecomp's Vulkan renderer (its OpenGL renderer crashes in AMD's driver with this game). Movies are still black (no H.264 decoder yet), and loading a story save hasn't been tested yet. There's no launcher yet: building takes the developer steps below.
+**Milestone 8 of 12 (in game).** The recompiled game runs natively on Windows and the first areas are playable: walking, whistling, throwing, plucking, lock-on and building, with any SDL3 gamepad or keyboard and mouse (`bindings.ini`). Mouse aim works through the game's own pointer mode: in the pause menu, Other Settings > Gyro, set Gyro Function to On and Cursor Control to Pointer. Rendering uses SwitchRecomp's Vulkan renderer (its OpenGL renderer crashes in AMD's driver with this game). Saves work both ways: a save from a real console loads, and a day ended in Koppile saves and loads again after a restart. Movies are still black (no H.264 decoder yet). There's no launcher yet: building takes the developer steps below.
 
 ## Checking your dump
 

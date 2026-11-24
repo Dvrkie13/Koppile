@@ -158,13 +158,13 @@ Committed as `5ff0303`.
 - Title -> Story -> new save -> opening (movie black, skippable) -> Charlie in the first area: walk, close tutorial cards, whistle the yellow Pikmin (B), throw (A), break the mushroom walls, lock on (ZR), reset camera (ZL), hints (D-pad up), pause menu and Other Settings.
 - Mouse aim in pointer mode: the mouse put the cursor on the mushrooms and on the Onion's fruit, the squad was thrown there.
 - Charlie's prologue to its end, then Alph's first day: red Pikmin, the Onion landing, plucking sprouts, carrying bridge pieces.
-- **Saves:** the settings save (`setting.sav`, the gyro/pointer choice) was written during play and loaded after a restart. The story save isn't tested yet: it's written at the end of the first day and play stopped before that (Alph at the bridge).
+- **Saves:** the settings save (`setting.sav`, the gyro/pointer choice) was written during play and loaded after a restart.
+- **Story save round trip, with the owner's own save** (from their console, three slots: Day 33 in progress, Day 20 and Day 22 cleared; copied into the git-ignored `Koppile_data/save/user`, the earlier test save kept in `build/save_backup/`): all three slots show with their dates and difficulty, Day 33 loads with its fruit, juice and Pikmin counts, landed at Twilight River, *pause > End Day* wrote `0single34.sav`, `0gen33.sav`, `0radar3.sav`, `config.sav`, `photo.sav`, `password.sav`, `playreport.sav`; after a restart the slot reads **Day 34**, today's date, juice 65 (one used), and opens. Milestone 8's save item is done.
 
 **Open**
-- Story save -> restart -> load: still to do. Reaching the end of day 1 needs more play (or a gamepad session by the owner).
 - Loads stall the present for several seconds (`slow present ... bookkeeping 6624 ms` in Vulkan's stats step); the game recovers. Worth a look before Milestone 9.
 - *Other Settings* on the title screen's Options does nothing (it works from the in-game pause menu).
 - The mouse aim build in `build/recomp` has the final mapping but was only played with the earlier one (same axes, different speed and a clamp that was then removed); retest the feel with a real mouse.
 - Movies black (no OpenH264 yet: Cisco's prebuilt DLL at setup, as decided).
 
-**Next step:** play Alph's first day to its end (a controller makes this quick), confirm the story save appears in `Koppile_data/save/user`, restart and continue from it. Then Milestone 9 (60 FPS).
+**Next step:** try the final mouse feel with a real mouse, then Milestone 9 (60 FPS).

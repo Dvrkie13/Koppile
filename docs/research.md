@@ -76,6 +76,12 @@ The game allocates one block and puts the `nn::audio::AudioRendererConfig` work 
 - **Measured axes, pointer mode, 1280x720:** a positive rotation rate around the sensor's **z** axis moves the cursor **right**, around **x** moves it **down**, around **y** (roll) does nothing. Near the middle one degree is about 59 pixels; the cursor stops at the screen edge, about 11 degrees across and 6 up/down from the centre. Recentring the sensor's direction to identity puts the cursor back in the middle of the screen.
 - **So mouse aim = pointer mode fed by a virtual gyro.** Koppile turns mouse movement into the z and x rates (about one pixel per count at sensitivity 1.0), integrates them into the angle and direction fields, with no limit of its own: the game picks its pointer centre itself (it changes after scenes), so a limit counted from Koppile's centre blocked one side of the screen. Moving the mouse far past an edge means moving back that far before the cursor leaves the edge. The stick-aim alternative (the right stick) is only the camera in this game.
 
+## Save files (user save, `fsp-srv` user save data)
+
+- Flat files, no folders: `config.sav` (1281 B), `setting.sav` (6 B, Other Settings), `dummy.sav`, `mission.sav`, `password.sav`, `photo.sav`, `playreport.sav`, `srank.sav`, `vs.sav`, and per story slot N (0-2): `Nsingle<day>.sav` (5015 B, one per day), `Ngen<day>.sav` (131080 B) and `Nradar0-4.sav` (590344 B).
+- Ending a day saves `Nsingle<next day>.sav`, `Ngen<day>.sav`, one `Nradar*.sav`, plus `config.sav`, `photo.sav`, `password.sav` and `playreport.sav`.
+- A save copied from a console's save folder loads unchanged.
+
 ## Process start
 
 - `rtld` (the game's own dynamic linker) runs first and relocates every module itself. Its first calls are `QueryMemory` over the whole address space and `GetInfo` 11 (random entropy).

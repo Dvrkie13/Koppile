@@ -68,6 +68,14 @@ Every other SVC the game uses has the 64-bit layout, just in 32-bit registers. T
 
 The game allocates one block and puts the `nn::audio::AudioRendererConfig` work buffer directly after the renderer work buffer, whose size comes from `audren:u` GetWorkBufferSize (command 1). `InitializeAudioRendererConfig` makes an allocation aligned to 0x1000 inside the config buffer, so the service's size must be a multiple of 0x1000 (as on the console), or the config buffer is misaligned and the last allocation doesn't fit. Its parameters: 48000 Hz, 240 samples per frame (`0xBB80`, `0xF0`), revision `REV7`.
 
+## Aiming: how the game reads it (for mouse aim)
+
+- **Default (Gyro Function Off):** the cursor sits ahead of the leader in the direction they face; the left stick moves and turns the leader, the right stick looks around (camera), ZR locks on. Nothing reads the gyro in this mode.
+- **Motion aim is a game option:** pause menu > Other Settings > Gyro: *Gyro Function* Off/On, *Cursor Control* Stick/Pointer, *Gyro Control (U/D)* and *(L/R)* Normal/Reverse. The choice is kept in the user save's `setting.sav` (6 bytes) and survives a restart. (Other Settings only opens from the in-game pause menu; on the title screen's Options it does nothing.)
+- **Pointer mode reads the six-axis sensor of the Pro Controller (npad No1, full key).** `main` imports `nn::hid::GetSixAxisSensorHandles`, `StartSixAxisSensor`, `GetSixAxisSensorStates` (all called from one engine controller-update function at `main`+`0x10AD598`) and `GetSixAxisSensorState` (`main`+`0xCAAEDC`). It also imports `InitializeMouse`/`GetMouseStates` and `InitializeKeyboard`/`GetKeyboardState`, called from one function at `main`+`0x10AAF58`; nothing seen so far uses them in play.
+- **Measured axes, pointer mode, 1280x720:** a positive rotation rate around the sensor's **z** axis moves the cursor **right**, around **x** moves it **down**, around **y** (roll) does nothing. Near the middle one degree is about 59 pixels; the cursor stops at the screen edge, about 11 degrees across and 6 up/down from the centre. Recentring the sensor's direction to identity puts the cursor back in the middle of the screen.
+- **So mouse aim = pointer mode fed by a virtual gyro.** Koppile turns mouse movement into the z and x rates (about one pixel per count at sensitivity 1.0), integrates them into the angle and direction fields, and holds the turn just past the screen edges (12 and 7 degrees) so moving back always brings the cursor back at once. The stick-aim alternative (the right stick) is only the camera in this game.
+
 ## Process start
 
 - `rtld` (the game's own dynamic linker) runs first and relocates every module itself. Its first calls are `QueryMemory` over the whole address space and `GetInfo` 11 (random entropy).

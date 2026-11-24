@@ -91,8 +91,9 @@ static const char g_default_bindings[]=
   "AimCenter = R\n"
   "\n"
   "[mouse]\n"
-  "# aim: gyro (the mouse turns the controller, for the game's motion aim: turn motion controls on in the game's\n"
-  "#   controller settings), stick (the mouse moves the right stick), off\n"
+  "# aim: gyro (the mouse turns the controller like a pointer. In the game, open the pause menu > Other Settings >\n"
+  "#   Gyro and set Gyro Function to On and Cursor Control to Pointer; AimCenter puts the cursor back in the middle),\n"
+  "#   stick (the mouse moves the right stick, the camera), off\n"
   "aim = gyro\n"
   "# how far the cursor moves per mouse movement, 0.1 to 10\n"
   "sensitivity = 1.0\n"
@@ -182,6 +183,9 @@ void kin_init(void){
 
 int kin_mouse_aim(void){ return g_aim; }   /* 0 off, 1 gyro, 2 stick */
 
+static double g_yaw, g_pitch;   /* where the virtual controller points, in revolutions from the centre */
+void kin_recenter(void){ g_yaw=g_pitch=0; }
+
 static volatile LONG g_wheel_up, g_wheel_down;
 void kin_wheel(int delta){ if(delta>0) InterlockedIncrement(&g_wheel_up); else if(delta<0) InterlockedIncrement(&g_wheel_down); }
 
@@ -235,14 +239,21 @@ void kin_poll(int focused, long dx, long dy, double dt, u64* buttons, i32* lx, i
   *lx= plx||ply? plx : klx; *ly= plx||ply? ply : kly;
   *rx= prx||pry? prx : krx; *ry= prx||pry? pry : kry;
   gyro[0]=gyro[1]=gyro[2]=0;
+  if(*recenter) g_yaw=g_pitch=0;
+  double yaw=g_yaw, pitch=g_pitch;
   if(dt>0 && (dx||dy)){   /* the backend only collects mouse movement while the window has focus */
     double my= g_invert_y? dy : -dy;   /* screen y grows down: moving the mouse up aims up */
     if(g_aim==AIM_GYRO){
-      /* 1.0 sensitivity: 2000 mouse counts turn the controller a quarter turn. the six-axis x axis is the
-         controller's right, z points up out of its face: yaw is around z, pitch around x */
-      double rev=0.25/2000.0*g_sens;
-      gyro[2]=(float)(-dx*rev/dt);
-      gyro[0]=(float)(my*rev/dt);
+      /* measured in Pikmin 3 Deluxe's pointer mode (docs/research.md): turning around the six-axis z axis
+         moves the cursor right for a positive rate, around x moves it down, around y (roll) does nothing;
+         near the middle one degree is about 59 pixels at 1280x720, and the screen edges are about 11 degrees
+         across and 6 up/down. 1.0 sensitivity: about one pixel per mouse count. the turn is held just past the
+         edges (12 and 7 degrees) so moving back always brings the cursor back at once */
+      double rev=g_sens/(360.0*59.0), limx=12.0/360.0, limy=7.0/360.0;
+      double ny=yaw+dx*rev, np=pitch-my*rev;
+      if(ny>limx) ny=limx; if(ny<-limx) ny=-limx; if(np>limy) np=limy; if(np<-limy) np=-limy;
+      gyro[2]=(float)((ny-yaw)/dt); gyro[0]=(float)((np-pitch)/dt);
+      g_yaw=ny; g_pitch=np;
     } else if(g_aim==AIM_STICK && !(prx||pry)){
       double s=32767.0*0.004*g_sens/dt*0.016;   /* about full tilt at 250 counts per frame-time */
       double x=dx*s, y=my*s; if(x>32767) x=32767; if(x<-32767) x=-32767; if(y>32767) y=32767; if(y<-32767) y=-32767;

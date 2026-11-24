@@ -19,6 +19,48 @@ static volatile u64 g_anchor_ns[9];   /* script segment starts (SWR_ANCHORS), on
 /* the script clock: advances with each input poll by at most 50 ms, so a long stall (a present that blocks the
    frontend loop for seconds while the game loads) can't skip over a scripted press */
 static volatile u64 g_sclock=1;
+
+/* test aid: live control. SWR_CTRL=<file>: the frontend polls that file, runs its lines and deletes it.
+     press <hex> [ms]    hold buttons (hid bits; 40..47 are the stick keys A W D S, J I L K), default 200 ms
+     mouse <dx> <dy> [ms] move the mouse by that many counts, spread over ms (default 200)
+     shot <name>          screenshot to captures/<name>
+   holds queue up: each starts when the one before ends */
+#define CTRL_N 64
+static struct { u64 mask; u64 ms; long dx, dy; float w[3]; } g_ctrl[CTRL_N];
+static float g_ctrl_w[3]; static volatile int g_ctrl_recenter;
+static int g_ctrl_head, g_ctrl_tail; static u64 g_ctrl_t0; static char g_ctrl_shot[128];
+static void ctrl_poll(u64* mask, long* mdx, long* mdy){
+  static const char* path; static int init; static u64 next;
+  if(!init){ init=1; path=getenv("SWR_CTRL"); }
+  if(!path) return;
+  u64 now=g_sclock;
+  if(now>=next){ next=now+100000000ull;
+    FILE* f=fopen(path,"rb");
+    if(f){ char line[256];
+      while(fgets(line,sizeof line,f)){
+        char cmd[16]={0}; unsigned long long a=0; long x=0,y=0; unsigned long long ms=200; char name[100]={0};
+        if(sscanf(line,"%15s",cmd)!=1) continue;
+        int nx=(g_ctrl_tail+1)%CTRL_N;
+        if(!strcmp(cmd,"press") && sscanf(line,"%*s %llx %llu",&a,&ms)>=1 && nx!=g_ctrl_head){ g_ctrl[g_ctrl_tail].mask=a; g_ctrl[g_ctrl_tail].ms=ms; g_ctrl[g_ctrl_tail].dx=g_ctrl[g_ctrl_tail].dy=0; g_ctrl_tail=nx; }
+        else if(!strcmp(cmd,"mouse") && sscanf(line,"%*s %ld %ld %llu",&x,&y,&ms)>=2 && nx!=g_ctrl_head){ g_ctrl[g_ctrl_tail].mask=0; g_ctrl[g_ctrl_tail].ms=ms? ms:1; g_ctrl[g_ctrl_tail].dx=x; g_ctrl[g_ctrl_tail].dy=y; g_ctrl_tail=nx; }
+        else if(!strcmp(cmd,"gyro") && nx!=g_ctrl_head){ float a3[3]={0}; if(sscanf(line,"%*s %f %f %f %llu",&a3[0],&a3[1],&a3[2],&ms)>=3){
+            memset(&g_ctrl[g_ctrl_tail],0,sizeof g_ctrl[0]); memcpy(g_ctrl[g_ctrl_tail].w,a3,12); g_ctrl[g_ctrl_tail].ms=ms; g_ctrl_tail=nx; } }
+        else if(!strcmp(cmd,"recenter")) g_ctrl_recenter=1;
+        else if(!strcmp(cmd,"shot") && sscanf(line,"%*s %99s",name)==1) snprintf(g_ctrl_shot,sizeof g_ctrl_shot,"captures/%s",name);
+      }
+      fclose(f); DeleteFileA(path); } }
+  if(g_ctrl_head!=g_ctrl_tail){
+    if(!g_ctrl_t0) g_ctrl_t0=now;
+    u64 el=(now-g_ctrl_t0)/1000000ull, ms=g_ctrl[g_ctrl_head].ms;
+    *mask|=g_ctrl[g_ctrl_head].mask; memcpy(g_ctrl_w,g_ctrl[g_ctrl_head].w,12);
+    if(g_ctrl[g_ctrl_head].dx||g_ctrl[g_ctrl_head].dy){
+      /* spread the movement evenly: what should have moved by now minus what has */
+      static long sx, sy; u64 e= el>ms? ms : el;
+      long wx=(long)(g_ctrl[g_ctrl_head].dx*(double)e/ms), wy=(long)(g_ctrl[g_ctrl_head].dy*(double)e/ms);
+      *mdx+=wx-sx; *mdy+=wy-sy; sx=wx; sy=wy; if(el>=ms){ sx=sy=0; } }
+    if(el>=ms){ g_ctrl_head=(g_ctrl_head+1)%CTRL_N; g_ctrl_t0=0; } }
+  else memset(g_ctrl_w,0,sizeof g_ctrl_w);
+}
 static void romfs_anchor(const char* path){
   const char* a=getenv("SWR_ANCHORS"); if(!a) return;
   for(int i=1;i<9 && *a;i++){ const char* e=strchr(a,'|'); size_t n= e? (size_t)(e-a) : strlen(a);
@@ -423,6 +465,7 @@ void video_poll(void){
     /* Koppile: bindings, SDL gamepads, mouse aim (input_koppile.c); the script still adds its buttons and sticks */
     u64 now=plat_ns(); double dt= g_mouse_time? (now-g_mouse_time)*1e-9 : 0.016; g_mouse_time=now;
     LONG dx=InterlockedExchange(&g_mouse_dx,0), dy=InterlockedExchange(&g_mouse_dy,0);
+    { long cdx=0, cdy=0; ctrl_poll(&sm,&cdx,&cdy); dx+=cdx; dy+=cdy; }
     { const char* t=getenv("SWR_AIM_TEST"); if(t){ /* test: sweep the mouse left and right, counts per second */
         double el=(now-g_start)*1e-9, v=atof(t); dx=(LONG)(v*dt*(fmod(el,4.0)<2.0? 1 : -1)); dy=0; } }
     u64 kb; i32 lx,ly,rx,ry; float gy[3]; int rc;
@@ -442,7 +485,8 @@ void video_poll(void){
         break; } }
     { static u64 last=~0ull; if(getenv("SWR_INPUT_LOG") && b!=last){ last=b; LOG("input: buttons %llx sticks %d,%d %d,%d\n",(unsigned long long)b,lx,ly,rx,ry); } }
     g_pad.buttons=b; g_pad.lx=lx; g_pad.ly=ly; g_pad.rx=rx; g_pad.ry=ry;
-    g_pad.gyro[0]=gy[0]; g_pad.gyro[1]=gy[1]; g_pad.gyro[2]=gy[2]; if(rc) g_pad.gyro_reset=1;
+    g_pad.gyro[0]=gy[0]+g_ctrl_w[0]; g_pad.gyro[1]=gy[1]+g_ctrl_w[1]; g_pad.gyro[2]=gy[2]+g_ctrl_w[2];
+    if(rc || g_ctrl_recenter){ extern void kin_recenter(void); g_ctrl_recenter=0; kin_recenter(); g_pad.gyro_reset=1; }
     return;
   }
   k|=sm;
@@ -483,6 +527,7 @@ void frontend_frame(void){
   extern u64 gpu_gl_screenshot(const char* path);
   if(g_shot_req){ g_shot_req=0; char p[MAX_PATH]; SYSTEMTIME t; GetLocalTime(&t); CreateDirectoryA("captures",NULL);
     snprintf(p,sizeof p,"captures/screenshot_%04d%02d%02d_%02d%02d%02d",t.wYear,t.wMonth,t.wDay,t.wHour,t.wMinute,t.wSecond); gpu_gl_screenshot(p); }
+  if(g_ctrl_shot[0]){ char p[128]; snprintf(p,sizeof p,"%s",g_ctrl_shot); g_ctrl_shot[0]=0; CreateDirectoryA("captures",NULL); gpu_gl_screenshot(p); }
   { /* test aid: SWR_SHOT_AT=ms,ms,... takes captures/at_<segment>_<ms> at those times; '|' starts the next
        script segment (SWR_ANCHORS), like --script */
     static u64 taken; const char* at=getenv("SWR_SHOT_AT");

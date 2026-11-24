@@ -8,6 +8,7 @@ typedef struct { int used; u32 afmt; u32 nvmap_id; u32 w, h, stride, fmt, layout
 
 static Slot slots[64];
 static KEvent* g_vsync_ev; static KEvent* g_bufavail_ev;
+volatile u64 g_present_n;   /* frames the game has presented (memscan counts frames with it) */
 volatile int g_swap_force;   /* 0: the game's own swap interval; 1-4: this one instead */
 static PMutex g_vilock; static int g_connected;
 static int g_width=1280, g_height=720;
@@ -86,6 +87,7 @@ static int binder_transact(u32 id, u32 code, PR* in, PW* out){
         for(u32 i=0;i<nf;i++){ u32 id,val; memcpy(&id,qi+0x34+i*8,4); memcpy(&val,qi+0x38+i*8,4); if(id!=0xFFFFFFFFu) syncpt_wait(id,val,100000000); } }
       if(len>=0x28){ extern volatile i32 g_vi_crop[4]; extern volatile u32 g_vi_transform; i32 cr[4]; memcpy(cr,qi+0x0C,16); for(int i=0;i<4;i++) g_vi_crop[i]=cr[i]; memcpy((void*)&g_vi_transform,qi+0x20,4);
         { static u32 lt=0xFFFFFFFFu; static i32 lc[4]; if(lt!=g_vi_transform || memcmp(lc,cr,16)){ lt=g_vi_transform; memcpy(lc,cr,16); LOG("vi: crop (%d,%d)-(%d,%d) transform %x\n",cr[0],cr[1],cr[2],cr[3],lt); } } }
+      g_present_n++;
       { static u64 t0; static u32 n; u64 now=plat_ns(); n++; if(!t0) t0=now;
         if(now-t0>=10000000000ull){ LOG("vi: %.1f presents a second\n",n*1e9/(double)(now-t0)); n=0; t0=now; } }
       u32 swapi=1;

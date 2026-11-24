@@ -179,4 +179,10 @@ Committed as `5ff0303`.
 - **It isn't enough:** with it the day clock still advances once per frame (it counts frames), so at 60 the game runs fast again. Default stays `fps_mode=30`. A real 60 needs every per-frame system found and fixed; no public 60 FPS patch exists for this game.
 - Test aids: the live-control file now also takes `scan <hex> [lo hi]` (find a value in writable guest memory), `peek`, `poke` and `swap <n>`; `vi:` logs the swap interval and presents a second.
 
-**Open: the owner's choice** between finding every per-frame system for real 60 (long, uncertain), showing 60 from the game's 30 with frame generation (the HANDOFF fallback; the runtime's frame generation needs the owner's own Lossless Scaling `Lossless.dll` and today only works on the OpenGL renderer, which crashes on AMD), or keeping 30 for now and moving on to Milestone 10.
+**Owner chose real 60 (dig deeper). Done so far:**
+- New tools in the runtime (test aids, live-control file): a changed-value memory search (`msnap`, `mfil delta|same|changed|inc|dec|frate|frate2`, `mlist`) and a write watchpoint (`watch <addr>` logs which game function writes there; `runtime/memscan_koppile.c`, `runtime/watch_koppile.c`).
+- Found the day clock (a float percentage, 0.00435 a frame) in heap copies; their writers are generic copy routines, so the real clock is still to find.
+- Ruled out: the two global frame constants, and all 27 local 1/30 literals. None of them drives the day clock.
+- Where it stands: the engine counts most game time per frame. Each such system has to be found the way the day clock is being tracked down, then patched in `patches/fps60.txt`. That's open-ended work.
+
+**Earlier choice offered:** between finding every per-frame system for real 60 (long, uncertain), showing 60 from the game's 30 with frame generation (the HANDOFF fallback; the runtime's frame generation needs the owner's own Lossless Scaling `Lossless.dll` and today only works on the OpenGL renderer, which crashes on AMD), or keeping 30 for now and moving on to Milestone 10.

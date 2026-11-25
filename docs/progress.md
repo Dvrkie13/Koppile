@@ -2,6 +2,37 @@
 
 Read this at the start of every session; update it at the end (what changed, what's broken, next step). `docs/HANDOFF.md` is the source of truth.
 
+## Summary (2026-11-25, after the overnight run)
+
+**Done tonight** (details in the last entry below; all committed locally, nothing pushed)
+- **Resolution:** the game now draws at your screen's own resolution by default (2x on a 1440p screen in handheld mode), 3D and HUD alike; text stays sharp and in place. Fixed scales (1, 1.5, 2, 3, 4) still work.
+- **Window modes:** borderless fullscreen (default) or a window of the size you set. **Anti-aliasing:** FXAA and sharpening, off by default.
+- **One settings file:** `Koppile.ini` next to the exe holds display, graphics, frame rate and now the controls (keys, mouse aim, gamepad), with comments. Your old `bindings.ini` was taken over and renamed `bindings.ini.old`.
+- **Movies play:** `python tools\fetch_openh264.py` gets Cisco's prebuilt OpenH264 DLL (checksum-checked, git-ignored, never committed); the opening movie plays with subtitles. Without the DLL, movies are skipped cleanly. README credits Cisco.
+- **60 FPS, partly:** the mission timer and the Story day clock are now right at 60, through a recompiler change that turns the game's 322 "30.0" constants into a setting.
+
+**Broken / not done**
+- **60 FPS isn't playable yet:** at 60 the Pikmin move about twice as fast. They count whole frames, which no value search or data patch can reach. After three different approaches I stopped, as you asked. **The default stays 30 FPS** (you asked for 60): a steady 30 at the right speed beats a fast 60. `fps_mode=60` is there as an experiment. Uncapped isn't offered: game speed would follow the frame rate.
+- **Frame interpolation** (your fallback) isn't done: the Vulkan renderer has no frame generation (its DLSS is upscaling only and NVIDIA-only), and the runtime's LSFG needs Lossless.dll and the OpenGL renderer, which crashes on AMD. Writing one into the upstream renderer is a big change I didn't want to make unattended.
+- **Wider than 16:9:** not done (the HUD is laid out for 16:9; ultrawide shows it pillarboxed). Noted for later.
+
+**Settings that exist now** (`Koppile.ini`)
+- `[Display]` `fullscreen` (1 borderless / 0 window), `window_width`, `window_height`, `docked`, `language`
+- `[Graphics]` `resolution` (native / 1 / 1.5 / 2 / 3 / 4), `anti_aliasing` (off / fxaa), `sharpening` (0-100), `shadows`, `dynamic_resolution`...
+- `[Performance]` `fps_mode` (30 default / 60 experimental)
+- `[Keys]` one line per button, `[Mouse aim]` `mouse_aim`, `mouse_aim_sensitivity`, `mouse_aim_invert_y`, `[Gamepad]` `gamepad_layout`, `gamepad_deadzone`
+- Test switches (environment): `SWR_FAKE_PAD2=1`, `SWR_AUDIO_DIAG=1`, `SWR_K30=0` (at code generation)
+
+**Please test**
+1. Start the game normally: check the picture is sharp on your screen, and the controls you use still work (they now come from `Koppile.ini`).
+2. Run `python tools\fetch_openh264.py` once (already done on this PC), then start Story > a new file on a spare slot to see the opening movie with sound. I didn't start a new game, so I wouldn't touch your saves.
+3. Try `anti_aliasing=fxaa` and say whether you like it.
+4. If you're curious: `fps_mode=60` to feel what's still off (fast Pikmin).
+
+**Notes on upstream code** (you asked for a note before SwitchRECOMP / renderer changes): the Vulkan renderer's code is untouched. In the vendored SwitchRECOMP tree tonight: `a32.py` (30.0 immediates as `swr_k30`), `switchrecomp.py` (that export, plus building our new `koppile_settings.c` and `oh264_koppile.c`), `runtime/a32.h` (one extern), `runtime/main.c` (three one-line hooks and option text), `runtime/backend_win32.c` (window size, native resolution). Everything else is in our own `*_koppile.c` files.
+
+**Next step:** your call between (a) more 60 FPS work: find the Pikmin's per-frame movement and AI timers one system at a time, open-ended; (b) motion-vector frame interpolation in the Vulkan renderer, an upstream change with uncertain quality on AMD; (c) leave 60 for now and move on (a human playthrough with the new settings and movies, then the launcher).
+
 ## 2026-11-23: Milestone 1, Repo up (private)
 
 **Changed**

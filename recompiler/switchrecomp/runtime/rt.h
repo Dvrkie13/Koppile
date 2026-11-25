@@ -325,6 +325,8 @@ int  romfs_read(u64 off, void* dst, u64 size);
 typedef struct { u64 buttons; i32 lx, ly, rx, ry; int touch, tx, ty; float gyro[3]; int gyro_reset; } PadState;
 
 extern PadState g_pad;
+/* player 2 (npad No2): fed only by player 2's own device; g_pad2_on while one is connected */
+extern PadState g_pad2; extern volatile int g_pad2_on;
 extern volatile int g_quit;
 void video_init(const char* title);
 void video_present_rgba(const u32* px, int w, int h, int stride);   /* final RGBA8 image */

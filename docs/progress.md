@@ -222,3 +222,20 @@ A real start-to-finish playthrough is hours of play, so this pass checks breadth
 - **Fix:** an entry that isn't in use no longer touches a voice owned by an entry that is.
 - **Checked with sound on:** title music still playing after 35 s (all 6 tracks past 96 chunks), and through the main menu into Mission.
 - Test aid: `SWR_AUDIO_DIAG=1` logs, once a second, the loudest mixed and sent samples and the first 8 voices' state; a refused wave buffer is logged (first 24).
+
+## 2026-11-24: second controller (Milestone 12 co-op, pulled forward for Bingo Battle)
+
+**Changed**
+- **Two players.** Player 1 (npad No1) is the keyboard, the mouse and the first SDL gamepad; player 2 (npad No2) is the second gamepad. A pad keeps its player until it's unplugged; a third pad is left alone (logged). `input_koppile.c` (`kin_poll2`), `backend_win32.c`, `svc_hid.c`.
+- **One device, one npad** (the rule from 1c7b1dc): player 2 only ever gets the second pad's input, player 1 never does. An npad with no device reports nothing (not connected).
+- **Controller changes only on plug and unplug:** No2 is attached when player 2's pad is plugged in and detached when it's removed, and an npad's style-set update event now fires only when its style really changes. Before this, every `SetSupportedNpadStyleSet` re-signalled No1. Handing the event out (`hid` 106) still signals it once, as before.
+- **Controller Support applet** answers with the controllers connected (1 or 2), within the max the game asked for.
+- **Test aids:** `SWR_FAKE_PAD2=1` connects an idle second controller on No2 (for two-player menus with one pad); `press2 <hex> <ms>` on the live-control file holds player 2's buttons; `SWR_INPUT_LOG` also logs player 2.
+
+**Checked (one real gamepad on this PC, so the fake second controller)**
+- Bingo Battle gets past "You need two controllers and two players": stage select shows both players' controllers, stage 1 loads in split screen.
+- The players are independent: player 2's B (`press2`) whistled only on the right side (squad 5/5, player 1 still 0/5), then player 1's B only on the left.
+- The real gamepad is player 1 when the fake second controller is on.
+- Single player, no fake: Mission → stage 1 loads and plays.
+
+**Not tested:** two real gamepads, and plugging or unplugging a pad while the game runs (needs the owner's hardware). Co-op Story and co-op Mission/Side Stories with two players.

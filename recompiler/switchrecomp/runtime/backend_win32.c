@@ -28,6 +28,7 @@ static volatile u64 g_sclock=1;
 #define CTRL_N 64
 static struct { u64 mask; u64 ms; long dx, dy; float w[3]; } g_ctrl[CTRL_N];
 static float g_ctrl_w[3]; static volatile int g_ctrl_recenter;
+static u64 g_ctrl2_mask, g_ctrl2_until;   /* press2: player 2's held buttons and until when (g_sclock) */
 static int g_ctrl_head, g_ctrl_tail; static u64 g_ctrl_t0; static char g_ctrl_shot[128];
 static void ctrl_poll(u64* mask, long* mdx, long* mdy){
   static const char* path; static int init; static u64 next;
@@ -46,6 +47,7 @@ static void ctrl_poll(u64* mask, long* mdx, long* mdy){
         else if(!strcmp(cmd,"gyro") && nx!=g_ctrl_head){ float a3[3]={0}; if(sscanf(line,"%*s %f %f %f %llu",&a3[0],&a3[1],&a3[2],&ms)>=3){
             memset(&g_ctrl[g_ctrl_tail],0,sizeof g_ctrl[0]); memcpy(g_ctrl[g_ctrl_tail].w,a3,12); g_ctrl[g_ctrl_tail].ms=ms; g_ctrl_tail=nx; } }
         else if(!strcmp(cmd,"recenter")) g_ctrl_recenter=1;
+        else if(!strcmp(cmd,"press2") && sscanf(line,"%*s %llx %llu",&a,&ms)>=1){ g_ctrl2_mask=a; g_ctrl2_until=now+ms*1000000ull; }   /* player 2 (No2) holds buttons */
         else if(!strcmp(cmd,"threads")){ extern void kernel_dump_threads_stall(void); kernel_dump_threads_stall(); }
         else if(!strcmp(cmd,"watch")||!strcmp(cmd,"unwatch")||!strcmp(cmd,"trace")){ extern void watch_cmd(const char*); watch_cmd(line); }
         else if(!strcmp(cmd,"msnap")||!strcmp(cmd,"mfil")||!strcmp(cmd,"mlist")){ extern void memscan_cmd(const char*); memscan_cmd(line); }
@@ -502,6 +504,12 @@ void video_poll(void){
     g_pad.buttons=b; g_pad.lx=lx; g_pad.ly=ly; g_pad.rx=rx; g_pad.ry=ry;
     g_pad.gyro[0]=gy[0]+g_ctrl_w[0]; g_pad.gyro[1]=gy[1]+g_ctrl_w[1]; g_pad.gyro[2]=gy[2]+g_ctrl_w[2];
     if(rc || g_ctrl_recenter){ extern void kin_recenter(void); g_ctrl_recenter=0; kin_recenter(); g_pad.gyro_reset=1; }
+    /* player 2: the second gamepad, never the keyboard or player 1's pad */
+    { extern int kin_poll2(int focused, u64* buttons, i32* lx, i32* ly, i32* rx, i32* ry);
+      u64 b2; i32 lx2,ly2,rx2,ry2; int on=kin_poll2(focused,&b2,&lx2,&ly2,&rx2,&ry2);
+      if(g_ctrl2_until && g_sclock<g_ctrl2_until) b2|=g_ctrl2_mask&0xFFFFull;
+      { static u64 last2=~0ull; if(getenv("SWR_INPUT_LOG") && b2!=last2){ last2=b2; LOG("input: player 2 buttons %llx sticks %d,%d %d,%d\n",(unsigned long long)b2,lx2,ly2,rx2,ry2); } }
+      g_pad2.buttons=b2; g_pad2.lx=lx2; g_pad2.ly=ly2; g_pad2.rx=rx2; g_pad2.ry=ry2; g_pad2_on=on; }
     return;
   }
   k|=sm;

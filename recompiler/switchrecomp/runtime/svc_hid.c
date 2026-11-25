@@ -10,10 +10,15 @@ KShmem* kshmem_new(u64 size, const char* name);
 u8* kshmem_ptr(KShmem* s);
 static KShmem* g_hid_shm;
 PadState g_pad;
+/* player 2 (Koppile co-op): npad No2. g_pad2_on is set while a device feeds it (the second gamepad), or always
+   with SWR_FAKE_PAD2=1 (a connected but idle second controller, for testing two-player menus with one pad) */
+PadState g_pad2; volatile int g_pad2_on;
+static int g_p2_shown;   /* what No2 currently reports: 1 connected, 0 not */
 static u64 g_samp;
 static u32 g_style_supported=0x7F;
 static KEvent* g_style_ev[10];
 static void no1_setup(void);
+static void no2_update(u8* b);
 
 static void lifo_push(u8* lifo, u32 esize, const void* state, u32 ssize, u64 samp){
   /* lifo header: unused, buffer_count, tail, count. entries: {u64 sampling_number; state}. the entry's sampling
@@ -70,9 +75,21 @@ void hid_update(void){
   u8* eh=b+HO_HidSharedMemory_npad+8*HS_HidNpadSharedMemoryEntry;
   lifo_push(eh+HO_HidNpadInternalState_handheld_lifo,HS_HidNpadCommonStateAtomicStorage,sh,0x28,g_samp);
   lifo_push(eh+HO_HidNpadInternalState_full_key_lifo,HS_HidNpadCommonStateAtomicStorage,sh,0x28,g_samp);
+  /* player 2 on No2: its own device only, never player 1's input. connected and idle when it's the fake one */
+  no2_update(b);
+  u8* e1=b+HO_HidSharedMemory_npad+1*HS_HidNpadSharedMemoryEntry;
+  { u8 s2[0x28]; memset(s2,0,sizeof s2); memcpy(s2+HO_HidNpadCommonState_sampling_number,&g_samp,8);
+    if(g_p2_shown){ PadState p=g_pad2; u64 b2=p.buttons;
+      if(p.lx<-16000) b2|=1ull<<16; if(p.ly>16000) b2|=1ull<<17; if(p.lx>16000) b2|=1ull<<18; if(p.ly<-16000) b2|=1ull<<19;
+      if(p.rx<-16000) b2|=1ull<<20; if(p.ry>16000) b2|=1ull<<21; if(p.rx>16000) b2|=1ull<<22; if(p.ry<-16000) b2|=1ull<<23;
+      memcpy(s2+HO_HidNpadCommonState_buttons,&b2,8);
+      i32 t4[4]={p.lx,p.ly,p.rx,p.ry}; memcpy(s2+HO_HidNpadCommonState_analog_stick_l,t4,16);
+      u32 a2=1; memcpy(s2+HO_HidNpadCommonState_attributes,&a2,4); }
+    lifo_push(e1+HO_HidNpadInternalState_full_key_lifo,HS_HidNpadCommonStateAtomicStorage,s2,0x28,g_samp);
+    lifo_push(e1+HO_HidNpadInternalState_joy_dual_lifo,HS_HidNpadCommonStateAtomicStorage,s2,0x28,g_samp); }
   /* unused npads still need a sampling number, the SDK looks at it */
   u8 z[0x28]; memset(z,0,sizeof z); memcpy(z,&g_samp,8);
-  for(int i=1;i<10;i++){ if(i==8) continue; u8* e=b+HO_HidSharedMemory_npad+i*HS_HidNpadSharedMemoryEntry;
+  for(int i=2;i<10;i++){ if(i==8) continue; u8* e=b+HO_HidSharedMemory_npad+i*HS_HidNpadSharedMemoryEntry;
     lifo_push(e+HO_HidNpadInternalState_full_key_lifo,HS_HidNpadCommonStateAtomicStorage,z,0x28,g_samp); }
   /* six-axis: {i64 delta_time ns, i64 sampling_number, acceleration, angular_velocity, angle, direction[3][3],
      attributes}. at rest it's gravity down. g_pad.gyro (mouse aim) turns the controller: the angular velocity is
@@ -105,6 +122,13 @@ void hid_update(void){
   lifo_push(e0+HO_HidNpadInternalState_joy_dual_left_six_axis_sensor_lifo,HS_HidSixAxisSensorStateAtomicStorage,six,sizeof six,g_samp);
   lifo_push(e0+HO_HidNpadInternalState_joy_dual_right_six_axis_sensor_lifo,HS_HidSixAxisSensorStateAtomicStorage,six,sizeof six,g_samp);
   lifo_push(eh+HO_HidNpadInternalState_handheld_six_axis_sensor_lifo,HS_HidSixAxisSensorStateAtomicStorage,six,sizeof six,g_samp);
+  /* player 2's controller lies still (mouse aim is player 1's) */
+  { u8 s6[HS_HidSixAxisSensorState]; memset(s6,0,sizeof s6); memcpy(s6,&dt_ns,8); memcpy(s6+8,&g_samp,8);
+    if(g_p2_shown){ float down[3]={0,0,-1}, idm[9]={1,0,0, 0,1,0, 0,0,1}; u32 a6=1;
+      memcpy(s6+HO_HidSixAxisSensorState_acceleration,down,12); memcpy(s6+HO_HidSixAxisSensorState_direction,idm,36); memcpy(s6+HO_HidSixAxisSensorState_attributes,&a6,4); }
+    lifo_push(e1+HO_HidNpadInternalState_full_key_six_axis_sensor_lifo,HS_HidSixAxisSensorStateAtomicStorage,s6,sizeof s6,g_samp);
+    lifo_push(e1+HO_HidNpadInternalState_joy_dual_left_six_axis_sensor_lifo,HS_HidSixAxisSensorStateAtomicStorage,s6,sizeof s6,g_samp);
+    lifo_push(e1+HO_HidNpadInternalState_joy_dual_right_six_axis_sensor_lifo,HS_HidSixAxisSensorStateAtomicStorage,s6,sizeof s6,g_samp); }
   /* touch */
   u8 ts[HS_HidTouchScreenState]; memset(ts,0,sizeof ts); memcpy(ts,&g_samp,8);
   if(g_pad.touch){ u32 cnt=1; memcpy(ts+HO_HidTouchScreenState_count,&cnt,4);
@@ -186,10 +210,27 @@ static SvcObj* new_hidsys(void){ return svcobj_new("hid:sys",hidsys_disp,0); }
 /* No1 is one controller so it gets exactly one style bit: a pro controller if the game takes it, if not dual
    joycons. two bits at once (FullKey|JoyDual) never happens on hw and nn::hid::GetVibrationDeviceHandles aborts on
    it (kirby and the forgotten land at boot) */
-static void no1_setup(void){ if(!g_hid_shm) return; u8* b=kshmem_ptr(g_hid_shm);
-  if((g_style_supported&1) || !(g_style_supported&(1u<<2))) npad_setup(b,0,1u<<0,1u<<0);   /* FullKey, device: Pro Controller */
-  else npad_setup(b,0,1u<<2,(1u<<4)|(1u<<5));                                               /* JoyDual, devices: left + right Joy-Con */
-  if(g_style_ev[0]) kevent_signal(g_style_ev[0]); }
+static u32 npad_style(u8* b, int idx){ u32 s; memcpy(&s,b+HO_HidSharedMemory_npad+idx*HS_HidNpadSharedMemoryEntry+HO_HidNpadInternalState_style_set,4); return s; }
+/* a controller on npad idx, styled for what the game takes. its style-set update event fires only when the style
+   really changes (plugged in, removed, or a different style): Pikmin 3 Deluxe reopens the Controller Support applet
+   on every signal (docs/research.md, "Controllers") */
+static void pad_attach(u8* b, int idx){ u32 old=npad_style(b,idx);
+  if((g_style_supported&1) || !(g_style_supported&(1u<<2))) npad_setup(b,idx,1u<<0,1u<<0);   /* FullKey, device: Pro Controller */
+  else npad_setup(b,idx,1u<<2,(1u<<4)|(1u<<5));                                               /* JoyDual, devices: left + right Joy-Con */
+  if(npad_style(b,idx)!=old && g_style_ev[idx]) kevent_signal(g_style_ev[idx]); }
+static void pad_detach(u8* b, int idx){ u8* e=b+HO_HidSharedMemory_npad+idx*HS_HidNpadSharedMemoryEntry; u32 old=npad_style(b,idx), z=0; u64 z8=0;
+  memcpy(e+HO_HidNpadInternalState_style_set,&z,4); memcpy(e+HO_HidNpadInternalState_device_type,&z,4); memcpy(e+HO_HidNpadInternalState_system_properties,&z8,8);
+  if(old && g_style_ev[idx]) kevent_signal(g_style_ev[idx]); }
+static void no1_setup(void){ if(!g_hid_shm) return; u8* b=kshmem_ptr(g_hid_shm); pad_attach(b,0); if(g_p2_shown) pad_attach(b,1); }
+/* No2 follows player 2's device: attached when it's plugged in (or faked), detached when it's removed */
+static void no2_update(u8* b){
+  static int fake=-1; if(fake<0){ fake=getenv("SWR_FAKE_PAD2")!=NULL; if(fake) LOG("hid: SWR_FAKE_PAD2: a second controller is connected on No2 (idle)\n"); }
+  int want= g_pad2_on || fake;
+  if(want==g_p2_shown) return;
+  if(want) pad_attach(b,1); else pad_detach(b,1);
+  g_p2_shown=want; LOG("hid: player 2 controller %s (npad No2)\n",want?"connected":"removed"); }
+/* players with a controller right now: No1 always, No2 when attached (the controller applet answers this) */
+int hid_players(void){ return 1+(g_p2_shown?1:0); }
 
 void svc_hid_init(void){
   g_hid_shm=kshmem_new(0x40000,"hid"); kobj_ref(&g_hid_shm->o);

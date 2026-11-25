@@ -1,7 +1,9 @@
 /* Koppile input: SDL3 gamepads, keyboard and mouse bindings from bindings.ini, and mouse aim.
    Part of Koppile (AGPL-3.0), built into the SwitchRecomp runtime's win32 backend.
 
-   Everything ends up in the one Pro Controller the game sees (npad No1, hid bit layout):
+   Player 1 (npad No1) is the keyboard, the mouse and the first gamepad; player 2 (npad No2) is the second gamepad.
+   Each device feeds one player only: a pad keeps its player until it's unplugged, and a third pad is left alone.
+   Both are Pro Controllers to the game (hid bit layout):
    A 0, B 1, X 2, Y 3, LStick 4, RStick 5, L 6, R 7, ZL 8, ZR 9, Plus 10, Minus 11, Left 12, Up 13, Right 14, Down 15.
 
    Mouse aim: Pikmin 3 Deluxe aims its cursor with the controller's gyro (docs/research.md). With aim = gyro the
@@ -147,22 +149,66 @@ static void load_bindings(void){
 #ifdef SWR_HAVE_SDL3
 #define MAXPADS 8
 static SDL_Gamepad* g_pads[MAXPADS];
+static int g_pad_player[MAXPADS];   /* 0 player 1, 1 player 2, -1 none (a third pad) */
 static int g_sdl_ok;
 static u64 g_next_scan;
+
+static int player_taken(int p){ for(int k=0;k<MAXPADS;k++) if(g_pads[k] && g_pad_player[k]==p) return 1; return 0; }
 
 static void scan_pads(void){
   int n=0; SDL_JoystickID* ids=SDL_GetGamepads(&n); if(!ids) return;
   for(int i=0;i<n;i++){ int have=0;
     for(int k=0;k<MAXPADS;k++) if(g_pads[k] && SDL_GetGamepadID(g_pads[k])==ids[i]) have=1;
     if(have) continue;
-    for(int k=0;k<MAXPADS;k++) if(!g_pads[k]){ g_pads[k]=SDL_OpenGamepad(ids[i]);
-      if(g_pads[k]) LOG("input: gamepad connected: %s\n",SDL_GetGamepadName(g_pads[k])); break; } }
+    for(int k=0;k<MAXPADS;k++) if(!g_pads[k]){ g_pad_player[k]=-1; g_pads[k]=SDL_OpenGamepad(ids[i]);
+      if(g_pads[k]){ g_pad_player[k]= !player_taken(0)? 0 : !player_taken(1)? 1 : -1;
+        if(g_pad_player[k]>=0) LOG("input: gamepad connected: %s (player %d)\n",SDL_GetGamepadName(g_pads[k]),g_pad_player[k]+1);
+        else LOG("input: gamepad connected: %s (not used: two players already have one)\n",SDL_GetGamepadName(g_pads[k])); }
+      break; } }
   SDL_free(ids);
-  for(int k=0;k<MAXPADS;k++) if(g_pads[k] && !SDL_GamepadConnected(g_pads[k])){ LOG("input: gamepad disconnected\n"); SDL_CloseGamepad(g_pads[k]); g_pads[k]=NULL; } }
+  for(int k=0;k<MAXPADS;k++) if(g_pads[k] && !SDL_GamepadConnected(g_pads[k])){
+    LOG("input: gamepad disconnected (player %d)\n",g_pad_player[k]+1); SDL_CloseGamepad(g_pads[k]); g_pads[k]=NULL; g_pad_player[k]=-1; } }
 
 static i32 stick(Sint16 v, int flip){ double d=v/32767.0; if(flip) d=-d; if(d>1) d=1; if(d<-1) d=-1;
   double a=fabs(d); if(a<g_deadzone) return 0; d=(d>0?1:-1)*(a-g_deadzone)/(1-g_deadzone); return (i32)(d*32767); }
+
+/* one pad's buttons (hid bits) and sticks */
+static void read_pad(SDL_Gamepad* g, u64* bp, i32* plx, i32* ply, i32* prx, i32* pry){
+  u64 b=0;
+  int south=SDL_GetGamepadButton(g,SDL_GAMEPAD_BUTTON_SOUTH), east=SDL_GetGamepadButton(g,SDL_GAMEPAD_BUTTON_EAST);
+  int west=SDL_GetGamepadButton(g,SDL_GAMEPAD_BUTTON_WEST), north=SDL_GetGamepadButton(g,SDL_GAMEPAD_BUTTON_NORTH);
+  if(g_layout_label){ if(south) b|=1ull<<T_A; if(east) b|=1ull<<T_B; if(north) b|=1ull<<T_Y; if(west) b|=1ull<<T_X; }
+  else { if(east) b|=1ull<<T_A; if(south) b|=1ull<<T_B; if(north) b|=1ull<<T_X; if(west) b|=1ull<<T_Y; }
+  if(SDL_GetGamepadButton(g,SDL_GAMEPAD_BUTTON_LEFT_STICK)) b|=1ull<<T_LSTICK;
+  if(SDL_GetGamepadButton(g,SDL_GAMEPAD_BUTTON_RIGHT_STICK)) b|=1ull<<T_RSTICK;
+  if(SDL_GetGamepadButton(g,SDL_GAMEPAD_BUTTON_LEFT_SHOULDER)) b|=1ull<<T_L;
+  if(SDL_GetGamepadButton(g,SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER)) b|=1ull<<T_R;
+  if(SDL_GetGamepadAxis(g,SDL_GAMEPAD_AXIS_LEFT_TRIGGER)>8000) b|=1ull<<T_ZL;
+  if(SDL_GetGamepadAxis(g,SDL_GAMEPAD_AXIS_RIGHT_TRIGGER)>8000) b|=1ull<<T_ZR;
+  if(SDL_GetGamepadButton(g,SDL_GAMEPAD_BUTTON_START)) b|=1ull<<T_PLUS;
+  if(SDL_GetGamepadButton(g,SDL_GAMEPAD_BUTTON_BACK)) b|=1ull<<T_MINUS;
+  if(SDL_GetGamepadButton(g,SDL_GAMEPAD_BUTTON_DPAD_LEFT)) b|=1ull<<T_LEFT;
+  if(SDL_GetGamepadButton(g,SDL_GAMEPAD_BUTTON_DPAD_UP)) b|=1ull<<T_UP;
+  if(SDL_GetGamepadButton(g,SDL_GAMEPAD_BUTTON_DPAD_RIGHT)) b|=1ull<<T_RIGHT;
+  if(SDL_GetGamepadButton(g,SDL_GAMEPAD_BUTTON_DPAD_DOWN)) b|=1ull<<T_DOWN;
+  *bp|=b;
+  i32 a=stick(SDL_GetGamepadAxis(g,SDL_GAMEPAD_AXIS_LEFTX),0), c=stick(SDL_GetGamepadAxis(g,SDL_GAMEPAD_AXIS_LEFTY),1);
+  if(a||c){ *plx=a; *ply=c; }
+  a=stick(SDL_GetGamepadAxis(g,SDL_GAMEPAD_AXIS_RIGHTX),0); c=stick(SDL_GetGamepadAxis(g,SDL_GAMEPAD_AXIS_RIGHTY),1);
+  if(a||c){ *prx=a; *pry=c; } }
 #endif
+
+/* player 2: the second gamepad only. returns 1 while one is plugged in (its state is idle while the window isn't
+   focused). call after kin_poll, which scans the pads */
+int kin_poll2(int focused, u64* buttons, i32* lx, i32* ly, i32* rx, i32* ry){
+  *buttons=0; *lx=*ly=*rx=*ry=0;
+#ifdef SWR_HAVE_SDL3
+  if(!g_sdl_ok) return 0;
+  for(int k=0;k<MAXPADS;k++) if(g_pads[k] && g_pad_player[k]==1){ if(focused) read_pad(g_pads[k],buttons,lx,ly,rx,ry); return 1; }
+#else
+  (void)focused;
+#endif
+  return 0; }
 
 int kin_has_sdl(void){
 #ifdef SWR_HAVE_SDL3
@@ -212,28 +258,7 @@ void kin_poll(int focused, long dx, long dy, double dt, u64* buttons, i32* lx, i
   if(g_sdl_ok){
     u64 now=plat_ns(); if(now>=g_next_scan){ g_next_scan=now+1000000000ull; scan_pads(); }
     SDL_UpdateGamepads();
-    if(focused) for(int k=0;k<MAXPADS;k++){ SDL_Gamepad* g=g_pads[k]; if(!g) continue;
-      int south=SDL_GetGamepadButton(g,SDL_GAMEPAD_BUTTON_SOUTH), east=SDL_GetGamepadButton(g,SDL_GAMEPAD_BUTTON_EAST);
-      int west=SDL_GetGamepadButton(g,SDL_GAMEPAD_BUTTON_WEST), north=SDL_GetGamepadButton(g,SDL_GAMEPAD_BUTTON_NORTH);
-      if(g_layout_label){ if(south) b|=1ull<<T_A; if(east) b|=1ull<<T_B; if(north) b|=1ull<<T_Y; if(west) b|=1ull<<T_X; }
-      else { if(east) b|=1ull<<T_A; if(south) b|=1ull<<T_B; if(north) b|=1ull<<T_X; if(west) b|=1ull<<T_Y; }
-      if(SDL_GetGamepadButton(g,SDL_GAMEPAD_BUTTON_LEFT_STICK)) b|=1ull<<T_LSTICK;
-      if(SDL_GetGamepadButton(g,SDL_GAMEPAD_BUTTON_RIGHT_STICK)) b|=1ull<<T_RSTICK;
-      if(SDL_GetGamepadButton(g,SDL_GAMEPAD_BUTTON_LEFT_SHOULDER)) b|=1ull<<T_L;
-      if(SDL_GetGamepadButton(g,SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER)) b|=1ull<<T_R;
-      if(SDL_GetGamepadAxis(g,SDL_GAMEPAD_AXIS_LEFT_TRIGGER)>8000) b|=1ull<<T_ZL;
-      if(SDL_GetGamepadAxis(g,SDL_GAMEPAD_AXIS_RIGHT_TRIGGER)>8000) b|=1ull<<T_ZR;
-      if(SDL_GetGamepadButton(g,SDL_GAMEPAD_BUTTON_START)) b|=1ull<<T_PLUS;
-      if(SDL_GetGamepadButton(g,SDL_GAMEPAD_BUTTON_BACK)) b|=1ull<<T_MINUS;
-      if(SDL_GetGamepadButton(g,SDL_GAMEPAD_BUTTON_DPAD_LEFT)) b|=1ull<<T_LEFT;
-      if(SDL_GetGamepadButton(g,SDL_GAMEPAD_BUTTON_DPAD_UP)) b|=1ull<<T_UP;
-      if(SDL_GetGamepadButton(g,SDL_GAMEPAD_BUTTON_DPAD_RIGHT)) b|=1ull<<T_RIGHT;
-      if(SDL_GetGamepadButton(g,SDL_GAMEPAD_BUTTON_DPAD_DOWN)) b|=1ull<<T_DOWN;
-      i32 a=stick(SDL_GetGamepadAxis(g,SDL_GAMEPAD_AXIS_LEFTX),0), c=stick(SDL_GetGamepadAxis(g,SDL_GAMEPAD_AXIS_LEFTY),1);
-      if(a||c){ plx=a; ply=c; }
-      a=stick(SDL_GetGamepadAxis(g,SDL_GAMEPAD_AXIS_RIGHTX),0); c=stick(SDL_GetGamepadAxis(g,SDL_GAMEPAD_AXIS_RIGHTY),1);
-      if(a||c){ prx=a; pry=c; }
-    }
+    if(focused) for(int k=0;k<MAXPADS;k++) if(g_pads[k] && g_pad_player[k]==0) read_pad(g_pads[k],&b,&plx,&ply,&prx,&pry);
   }
 #endif
   *lx= plx||ply? plx : klx; *ly= plx||ply? ply : kly;

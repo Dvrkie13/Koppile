@@ -13,4 +13,30 @@ k30 60                            ; every 30.0f VFP immediate in the game (322 s
                                   ;   clock) reads 60. Needs a code DLL recompiled with a32.py's swr_k30 (2026-11-25).
                                   ;   Without k30 the timer alone can be fixed by turning the 60.0 literals at
                                   ;   main+E0C600 and main+E0C4CC (42700000) into 120.0 (42F00000).
+; 1/30 timestep literals read through literal pools (data, so patchable), each checked in the generated code:
+; per-frame time accumulators (t += 1/30) or velocity * 1/30. Together they make thrown Pikmin fly at the right
+; speed at 60 (they landed in half the time before). Left alone on purpose: main+E9E734 and main+F96E48 divide
+; seconds by 1/30 into an integer keyframe index (data authored at 30), and main+A6B2D4, B65478, E94448 (unclear).
+main 0020F4AC 3D088889 3C888889   ; velocities * 1/30 (main+2140E0)
+main 00608290 3D088889 3C888889   ; dt chosen between 1/30 and 1.0 (main+607FBC)
+main 006771F8 3D088889 3C888889   ; t += 1/30 (main+677008)
+main 007A6BC0 3D088889 3C888889   ; t += 1/30 (main+7A6ACC)
+main 007A8F2C 3D088889 3C888889   ; t += 1/30 (main+7A8DE8)
+main 0093C170 3D088889 3C888889   ; t += 1/30 (main+93BFE0)
+main 0096CAD0 3D088889 3C888889   ; dt chosen (main+96CA64)
+main 009BA8F8 3D088889 3C888889   ; t += 1/30 (main+9BA540)
+main 009BAF40 3D088889 3C888889   ; t += 1/30 (main+9BAC08)
+main 009BEB30 3D088889 3C888889   ; x * 1/30 (main+9BE9AC)
+main 009E59C0 3D088889 3C888889   ; x += v * 1/30 (main+9E5940)
+main 00A69D70 3D088889 3C888889   ; t += 1/30 (main+A69304)
+main 00B62080 3D088889 3C888889   ; t += 1/30 (main+B61D08)
+main 00C1EFA0 3D088889 3C888889   ; x * 1/30 (main+C1ED3C)
+main 00C2D184 3D088889 3C888889   ; t += 1/30, compared to 0.5 (main+C2CCFC)
+main 00C4BD2C 3D088889 3C888889   ; t += 1/30 (main+C4BB34)
+main 00C4BF10 3D088889 3C888889   ; t += 1/30, compared to 0.25 (main+C4BD34)
+main 00C53270 3D088889 3C888889   ; t += 1/30 (main+C529EC)
+main 00C56A44 3D088889 3C888889   ; vector * 1/30 (main+C565D0)
+main 00C6B368 3D088889 3C888889   ; t += 1/30 (main+C6B1C0)
+main 00C6B844 3D088889 3C888889   ; vector * 1/30 (main+C6B390)
+main 00D1C960 3D088889 3C888889   ; 1/30 handed to an update call (main+D1C954)
 swap 1                            ; present every vsync instead of every 2nd

@@ -4,6 +4,7 @@
      msnap [lo hi]   snapshot every writable guest word in [lo,hi) and note the frame count
      mfil delta      keep u32 words that moved by exactly the frames since the last snapshot/filter (up or down)
      mfil same|changed|inc|dec
+     mfil range lo hi | frange lo hi   keep u32 / float values in [lo,hi] (decimal)
      mfil frate      keep floats that moved by a non-zero amount; remember the amount per frame
      mfil frate2     keep floats whose amount per frame is the same as last time (within 2%)
      mlist [n]       log up to n candidates */
@@ -27,9 +28,11 @@ static void push(u32 a, u32 v, float r){
   if(g_cn==g_ccap){ u64 nc= g_ccap? g_ccap*2 : (1u<<20); Cand* n=realloc(g_c,nc*sizeof(Cand)); if(!n) return; g_c=n; g_ccap=nc; }
   g_c[g_cn].addr=a; g_c[g_cn].val=v; g_c[g_cn].rate=r; g_c[g_cn].hi=0; g_cn++; }
 
+static double g_rlo, g_rhi;   /* mfil range|frange lo hi: keep u32 / float values in [lo,hi] */
 void memscan_cmd(const char* line){
   char cmd[16]={0}, op[16]={0};
   if(sscanf(line,"%15s %15s",cmd,op)<1) return;
+  if(!strcmp(op,"range")||!strcmp(op,"frange")) sscanf(line,"%*s %*s %lf %lf",&g_rlo,&g_rhi);
   if(!strcmp(cmd,"msnap")){
     unsigned long long lo=0x08000000, hi=0xC0000000ull; sscanf(line,"%*s %llx %llx",&lo,&hi);
     free(g_snap); g_snap=NULL; g_nregs=0; u64 total=0;
@@ -49,6 +52,8 @@ void memscan_cmd(const char* line){
       if(!strcmp(op,"delta")){ u32 up_=c_-p_, dn_=p_-c_; k_= (up_+3>=fr && up_<=fr+slack) || (dn_+3>=fr && dn_<=fr+slack); } \
       else if(!strcmp(op,"same")) k_= c_==p_; else if(!strcmp(op,"changed")) k_= c_!=p_; \
       else if(!strcmp(op,"inc")) k_= c_>p_; else if(!strcmp(op,"dec")) k_= c_<p_; \
+      else if(!strcmp(op,"range")) k_= c_>=g_rlo && c_<=g_rhi; \
+      else if(!strcmp(op,"frange")) k_= isfinite(cf_) && cf_>=g_rlo && cf_<=g_rhi; \
       else if(!strcmp(op,"frate")){ if(isfinite(pf_)&&isfinite(cf_)&&cf_!=pf_&&fr){ r_=(cf_-pf_)/(float)fr; k_= fabsf(r_)>1e-7f && fabsf(r_)<1e3f; } } \
       else if(!strcmp(op,"frate2")){ if(isfinite(pf_)&&isfinite(cf_)&&fr){ r_=(cf_-pf_)/(float)fr; k_= (prate)!=0 && fabsf(r_-(prate))<=fabsf(prate)*0.02f; } } \
       keep=k_; nrate=r_; }while(0)

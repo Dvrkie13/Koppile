@@ -8,4 +8,8 @@
 [fps60]
 main 0148BAF0 41F00000 42700000   ; kFrameRate 30.0 -> 60.0 (read through the GOT slot main+1747008, ~110 places)
 main 0148BAF4 3D088889 3C888889   ; kFrameTime 1/30 -> 1/60 (GOT slot main+1747004, ~60 places)
+main 00E0C600 42700000 42F00000   ; GameTimerMgr step = 1/(minutes*60*30): this 60.0 -> 120.0 so the mission
+                                  ;   timer and the day clock advance per 1/60 s (main+0xE0C5C8; the 30 is a
+                                  ;   vmov immediate, baked into the recompiled code, so the literal is patched)
+main 00E0C4CC 42700000 42F00000   ; the same step computed again when the timer resets (main+0xE0C2D0)
 swap 1                            ; present every vsync instead of every 2nd

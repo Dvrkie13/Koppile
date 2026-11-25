@@ -75,3 +75,7 @@ CLAUDE.local.md
 CMakeUserPresets.json
 __pycache__/
 *.pyc
+
+# Cisco's OpenH264 DLL (tools/fetch_openh264.py downloads it; never committed)
+openh264*.dll
+openh264*.dll.bz2

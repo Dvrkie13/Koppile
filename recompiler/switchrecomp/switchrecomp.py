@@ -284,6 +284,10 @@ def build_runtime(cc, out, target_win, backend, say, opt='2'):
     if not all(os.path.isfile(lib) for lib in h264_libs):
         h264_libs = [os.path.join(oh, 'libopenh264.a')]
     h264 = all(os.path.isfile(lib) for lib in h264_libs) and backend in ('win32', 'x11', 'headless')
+    # Koppile: on Windows without a static library, oh264_koppile.c loads Cisco's prebuilt OpenH264 DLL at run time
+    # (tools/fetch_openh264.py). Nothing of OpenH264 is built or linked
+    if not h264 and target_win and backend == 'win32' and not os.environ.get('SWR_NO_OH264_DLL'):
+        h264 = True; h264_libs = []; srcs += [os.path.join(RT, 'oh264_koppile.c')]
     srcs += [os.path.join(RT, 'host1x.c'), os.path.join(RT, 'snxvk_glue.c'), os.path.join(RT, 'patch_koppile.c')]
     # renderer=vulkan_native (v190 test): ScarletNX's GPU front end + Vulkan renderer (GPL-3.0), prebuilt in runtime/snxvk
     snxvk = os.path.join(RT, 'snxvk', 'libsnxvk.a')

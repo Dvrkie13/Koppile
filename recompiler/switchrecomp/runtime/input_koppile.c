@@ -136,14 +136,74 @@ static void parse_bindings(const char* text){
     }
   } }
 
+/* the controls live in Koppile.ini ([Keys], [Mouse aim], [Gamepad], written by kin_ini_write). defaults first, then
+   whatever the ini names (kin_ini, also live when the file is edited) */
+static int g_defaults_done, g_from_ini;
+static void ensure_defaults(void){ if(!g_defaults_done){ g_defaults_done=1; parse_bindings(g_default_bindings); } }
+static void set1(const char* sect, const char* k, const char* v){ char line[700]; snprintf(line,sizeof line,"[%s]\n%s=%s\n",sect,k,v); parse_bindings(line); }
+
+int kin_known(const char* k){
+  for(int i=0;i<T_N;i++) if(!_stricmp(k,t_names[i])) return 1;
+  return !_stricmp(k,"mouse_aim") || !_stricmp(k,"mouse_aim_sensitivity") || !_stricmp(k,"mouse_aim_invert_y") ||
+         !_stricmp(k,"gamepad_layout") || !_stricmp(k,"gamepad_deadzone"); }
+
+int kin_ini(const char* k, const char* v){
+  ensure_defaults();
+  for(int i=0;i<T_N;i++) if(!_stricmp(k,t_names[i])){ set1("keys",t_names[i],v); g_from_ini=1; return 1; }
+  if(!_stricmp(k,"mouse_aim")) set1("mouse","aim",v);
+  else if(!_stricmp(k,"mouse_aim_sensitivity")) set1("mouse","sensitivity",v);
+  else if(!_stricmp(k,"mouse_aim_invert_y")) set1("mouse","invert_y",v);
+  else if(!_stricmp(k,"gamepad_layout")) set1("gamepad","layout",v);
+  else if(!_stricmp(k,"gamepad_deadzone")) set1("gamepad","deadzone",v);
+  else return 0;
+  return 1; }
+
+static const char* key_name(int vk, char* buf){
+  if((vk>='A' && vk<='Z') || (vk>='0' && vk<='9')){ buf[0]=(char)vk; buf[1]=0; return buf; }
+  for(size_t i=0;i<sizeof k_names/sizeof k_names[0];i++) if(k_names[i].vk==vk) return k_names[i].n;
+  return "?"; }
+
+void kin_ini_write(FILE* f){
+  ensure_defaults();
+  fprintf(f,"\n[Keys]\n");
+  fprintf(f,"; Keyboard and mouse buttons for player 1. Each line: <Switch Pro Controller button>=<key>, <key>, ... (up to 4).\n");
+  fprintf(f,";   Buttons: A B X Y L R ZL ZR Plus Minus, the D-pad Up Down Left Right, LStick RStick (stick presses),\n");
+  fprintf(f,";   MoveUp MoveDown MoveLeft MoveRight (left stick), CamUp CamDown CamLeft CamRight (right stick),\n");
+  fprintf(f,";   AimCenter (puts the mouse-aim cursor back in the middle).\n");
+  fprintf(f,";   Keys: letters and digits, Space Enter Tab Escape Backspace Shift LShift RShift Ctrl LCtrl RCtrl Alt CapsLock,\n");
+  fprintf(f,";   Up Down Left Right (arrows), Insert Delete Home End PageUp PageDown, F2 F6 F9 F10 F12, Num0-Num9,\n");
+  fprintf(f,";   Comma Period Minus Equals Semicolon Slash Backquote LBracket Backslash RBracket Quote,\n");
+  fprintf(f,";   MouseLeft MouseRight MouseMiddle Mouse4 Mouse5 WheelUp WheelDown. Leave a value empty for no key.\n");
+  fprintf(f,";   F1, F3, F4, F5, F7, F8 and F11 belong to the runtime (help, screenshot, frame limit, dumps, recording, fullscreen).\n");
+  for(int t=0;t<T_N;t++){ char line[200]; int o=0; line[0]=0;
+    for(int k=0;k<MAXK && g_bind[t][k];k++){ char b[4]; o+=snprintf(line+o,sizeof line-o,"%s%s",k?", ":"",key_name(g_bind[t][k],b)); }
+    fprintf(f,"%s=%s\n",t_names[t],line); }
+  fprintf(f,"\n[Mouse aim]\n");
+  fprintf(f,"; gyro = the mouse turns the controller like a pointer. In the game, open the pause menu > Other Settings > Gyro\n");
+  fprintf(f,";   and set Gyro Function to On and Cursor Control to Pointer (AimCenter recentres it).\n");
+  fprintf(f,";   stick = the mouse moves the right stick (the camera), off = the mouse does nothing\n");
+  fprintf(f,"mouse_aim=%s\n",g_aim==AIM_GYRO?"gyro":g_aim==AIM_STICK?"stick":"off");
+  fprintf(f,"; How far the cursor moves per mouse movement, 0.1 to 10\nmouse_aim_sensitivity=%.2f\n",g_sens);
+  fprintf(f,"; 1 = moving the mouse up aims down\nmouse_aim_invert_y=%d\n",g_invert_y);
+  fprintf(f,"\n[Gamepad]\n");
+  fprintf(f,"; Gamepads: the first is player 1 (with the keyboard and mouse), the second is player 2.\n");
+  fprintf(f,"; position = the bottom face button is Switch B, like a Pro Controller; label = Xbox A is Switch A\n");
+  fprintf(f,"gamepad_layout=%s\n",g_layout_label?"label":"position");
+  fprintf(f,"; Stick deadzone, 0 to 0.9\ngamepad_deadzone=%.2f\n",g_deadzone); }
+
 static void load_bindings(void){
-  parse_bindings(g_default_bindings);   /* defaults first, the file overrides what it names */
+  ensure_defaults();
+  /* a bindings.ini from an earlier version: taken over into Koppile.ini once, then renamed */
   FILE* f=fopen("bindings.ini","rb");
-  if(!f){ f=fopen("bindings.ini","wb"); if(f){ fwrite(g_default_bindings,1,sizeof g_default_bindings-1,f); fclose(f); LOG("input: wrote the default bindings.ini\n"); } return; }
-  fseek(f,0,SEEK_END); long n=ftell(f); fseek(f,0,SEEK_SET); if(n<0||n>1<<20){ fclose(f); return; }
-  char* t=malloc(n+1); if(!t){ fclose(f); return; } n=(long)fread(t,1,n,f); t[n]=0; fclose(f);
-  parse_bindings(t); free(t);
-  LOG("input: bindings.ini loaded (mouse aim: %s, sensitivity %.2f)\n",g_aim==AIM_GYRO?"gyro":g_aim==AIM_STICK?"stick":"off",g_sens); }
+  if(f){ fseek(f,0,SEEK_END); long n=ftell(f); fseek(f,0,SEEK_SET);
+    if(n>=0 && n<=1<<20){ char* t=malloc(n+1); if(t){ n=(long)fread(t,1,n,f); t[n]=0;
+        if(!g_from_ini) parse_bindings(t);
+        free(t); } }
+    fclose(f);
+    remove("bindings.ini.old"); rename("bindings.ini","bindings.ini.old");
+    extern volatile int g_ini_dirty; g_ini_dirty=1;   /* rewrite Koppile.ini with them */
+    LOG("input: %s the old bindings.ini (renamed bindings.ini.old); controls are in Koppile.ini now\n",g_from_ini?"left out":"took over"); }
+  LOG("input: controls from Koppile.ini (mouse aim: %s, sensitivity %.2f)\n",g_aim==AIM_GYRO?"gyro":g_aim==AIM_STICK?"stick":"off",g_sens); }
 
 /* ------------------------------------------------------------------ SDL3 gamepads */
 #ifdef SWR_HAVE_SDL3

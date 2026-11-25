@@ -381,7 +381,8 @@ static void win_thread(void* arg){ (void)arg;
   wc.hIcon=LoadIcon(hi,MAKEINTRESOURCE(1)); if(!wc.hIcon) wc.hIcon=LoadIcon(NULL,IDI_APPLICATION);
   wc.hbrBackground=(HBRUSH)GetStockObject(BLACK_BRUSH); wc.lpszClassName="SwitchRecompWnd";
   RegisterClassA(&wc);
-  RECT r={0,0,1280,720}; AdjustWindowRect(&r,WS_OVERLAPPEDWINDOW,FALSE);
+  extern int g_kwin_w, g_kwin_h;   /* Koppile: window_width / window_height (koppile_settings.c) */
+  RECT r={0,0,g_kwin_w,g_kwin_h}; AdjustWindowRect(&r,WS_OVERLAPPEDWINDOW,FALSE);
   g_hwnd=CreateWindowA("SwitchRecompWnd",g_title,WS_OVERLAPPEDWINDOW|WS_VISIBLE,CW_USEDEFAULT,CW_USEDEFAULT,r.right-r.left,r.bottom-r.top,NULL,NULL,hi,NULL);
   RAWINPUTDEVICE rid={1,2,0,g_hwnd}; RegisterRawInputDevices(&rid,1,sizeof rid);
   g_hdc=GetDC(g_hwnd);
@@ -405,6 +406,7 @@ void video_init(const char* title){
   { /* under proton the driver is mesa, glthread has to be turned on from the steam launch options */
     HMODULE nt=GetModuleHandleA("ntdll.dll"); if(nt && GetProcAddress(nt,"wine_get_version"))
       LOG("Proton/Wine detected: for more FPS put   mesa_glthread=true %%command%%   in the game's Steam launch options (moves the OpenGL driver work to another core)\n"); }
+  { RECT cr; if(GetClientRect(g_hwnd,&cr)){ extern void koppile_native_resolution(int); koppile_native_resolution(cr.bottom-cr.top); } }   /* Koppile: resolution=native */
   { extern int snxvk_start(void); extern int g_snxvk_want;
     if(g_snxvk_want && snxvk_start()){ char t[300]; snprintf(t,sizeof t,"%s  |  Vulkan",g_title); snprintf(g_title,sizeof g_title,"%s",t); SetWindowTextA(g_hwnd,g_title); return; }
     if(g_snxvk_want) set_pixel_format(g_hdc); }   /* Vulkan didn't start: OpenGL on the same window */

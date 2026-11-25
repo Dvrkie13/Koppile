@@ -168,6 +168,7 @@ static void ini_store(const char* k, const char* v){ for(int i=0;i<g_ini_n;i++) 
 static const char* ini_get(const char* k, const char* def){ for(int i=0;i<g_ini_n;i++) if(!strcmp(g_ini_k[i],k)) return g_ini_v[i]; return def; }
 
 static void ini_apply(const char* k, const char* v){
+    { extern int koppile_ini_apply(const char*, const char*); if(koppile_ini_apply(k,v)) return; }   /* Koppile: koppile_settings.c */
     if(!strcmp(k,"docked")) g_opt_docked=atoi(v);
     else if(!strcmp(k,"language")) g_opt_lang=atoi(v);
     else if(!strcmp(k,"keyboard_text")){ extern char g_opt_swkbd[64]; snprintf(g_opt_swkbd,sizeof g_opt_swkbd,"%s",v); }
@@ -219,7 +220,9 @@ typedef struct { const char* title; const IniOpt* o; } IniSec;
 
 static const IniOpt INI_DISPLAY[]={
   {"docked","0","1 = TV mode (1920x1080 / 1600x900 games), 0 = handheld mode (1280x720)"},
-  {"fullscreen","1","1 = start in fullscreen (F11 or Alt+Enter toggles it in game)"},
+  {"fullscreen","1","1 = borderless fullscreen on the whole screen, 0 = a window of window_width x window_height\n;   (F11 or Alt+Enter switches in game)"},
+  {"window_width","1280","Window size when fullscreen=0 (the inside of the window, in pixels)"},
+  {"window_height","720","Window height when fullscreen=0"},
   {"language","1","Game language: 0 Japanese, 1 English (US), 2 French, 3 German, 4 Italian, 5 Spanish,\n;   6 Chinese, 7 Korean, 8 Dutch, 9 Portuguese, 10 Russian, 11 Taiwanese, 12 English (UK),\n;   13 French (Canada), 14 Spanish (Latin America)"},
   {"keyboard_text","Player","What the on-screen keyboard answers when a game asks for text (names...)"},
   {NULL,NULL,NULL}};
@@ -231,7 +234,9 @@ static const IniOpt INI_INPUT[]={
   {NULL,NULL,NULL}};
 
 static const IniOpt INI_GRAPHICS[]={
-  {"resolution","1","Internal 3D resolution: 1 = native, 2 = double, 0.75 / 0.5 = faster (applies live)"},
+  {"resolution","native","Rendering resolution (3D and UI): native = sharp at your screen's or window's own size (default),\n;   or a scale of the console's 1280x720 (1920x1080 docked): 1, 1.5, 2, 3, 4. Above native = supersampling.\n;   Applies on restart"},
+  {"anti_aliasing","off","off, or fxaa = smooth jagged edges (a light post-process; can soften small text a little)"},
+  {"sharpening","0","0 = off, 1..100 = sharpen the final image (useful with fxaa or a resolution below native)"},
   {"dynamic_resolution","0","1 = lower the resolution automatically when the GPU can't keep up (down to dynamic_resolution_min)"},
   {"dynamic_resolution_min","0.6","Lowest internal resolution allowed by dynamic_resolution"},
   {"game_dynamic_resolution","0","1 = let the game lower its own resolution like on the console (0 = always full resolution)"},
@@ -240,7 +245,7 @@ static const IniOpt INI_GRAPHICS[]={
   {NULL,NULL,NULL}};
 
 static const IniOpt INI_PERF[]={
-  {"fps_mode","30","Koppile: 30 = the game's own frame rate (correct speed), 60 = patches/fps60.txt (unfinished: the game runs too fast)"},
+  {"fps_mode","30","30 = the game's own frame rate, everything at the right speed (default).\n;   60 = experimental (patches/fps60.txt): 60 frames a second, timers and movement right, but Pikmin and\n;   other per-frame systems run up to twice as fast. Applies on restart"},
   {"fps_target","60","Experimental: 30 or 20 = draw only every 2nd / 3rd frame, the game keeps its normal speed (less GPU work,\n;   effects updated on skipped frames can flicker). 120 = frame generation x2 (needs Lossless.dll, see lsfg). 60 = normal"},
   {"fps_limit","1","1 = 60 FPS, 30 = cap displayed frames at 30 while the game keeps its 60 Hz update rate, 0 = unlimited. F4 toggles between 60 and unlimited"},
   {"forced_vsync","0","1 = always wait for vsync (can lower FPS a lot on slow PCs)"},
@@ -276,13 +281,14 @@ static const IniOpt INI_DBG[]={
   {"profile","0","1 = write profile.txt every 10 seconds (CPU profiler)"},
   {NULL,NULL,NULL}};
 
-static const IniSec INI_SECS[]={{"Display",INI_DISPLAY},{"Controls",INI_INPUT},{"Graphics",INI_GRAPHICS},{"Performance",INI_PERF},{"Frame generation",INI_FG},{"Audio",INI_AUDIO},{"Recording",INI_REC},{"Debug",INI_DBG},{NULL,NULL}};
+static const IniSec INI_SECS[]={{"Display",INI_DISPLAY},{"Graphics",INI_GRAPHICS},{"Performance",INI_PERF},{"Frame generation",INI_FG},{"Audio",INI_AUDIO},{"Recording",INI_REC},{"Debug",INI_DBG},{NULL,NULL}};
 
 static char g_ini_path[1400]; static u64 g_ini_mtime;
 
 static u64 file_mtime(const char* p){ struct stat st; if(stat(p,&st)) return 0; return (u64)st.st_mtime; }
 
-static int ini_known(const char* k){ for(int s=0;INI_SECS[s].title;s++) for(const IniOpt* o=INI_SECS[s].o;o->key;o++) if(!strcmp(o->key,k)) return 1; return 0; }
+static int ini_known(const char* k){ { extern int koppile_ini_known(const char*); if(koppile_ini_known(k)) return 1; }
+  for(int s=0;INI_SECS[s].title;s++) for(const IniOpt* o=INI_SECS[s].o;o->key;o++) if(!strcmp(o->key,k)) return 1; return 0; }
 
 void ini_write(void){
   if(!g_ini_path[0]) return;
@@ -297,6 +303,7 @@ void ini_write(void){
   for(int s=0;INI_SECS[s].title;s++){
     fprintf(f,"\n[%s]\n",INI_SECS[s].title);
     for(const IniOpt* o=INI_SECS[s].o;o->key;o++) fprintf(f,"; %s\n%s=%s\n",o->help,o->key,ini_get(o->key,o->def)); }
+  { extern void koppile_ini_write(FILE*); koppile_ini_write(f); }   /* Koppile: the controls */
   int other=0; for(int i=0;i<g_ini_n;i++) if(!ini_known(g_ini_k[i])){ if(!other){ fprintf(f,"\n[Other]\n"); other=1; } fprintf(f,"%s=%s\n",g_ini_k[i],g_ini_v[i]); }
   fclose(f);
   remove(g_ini_path); if(rename(tmp,g_ini_path)) { remove(tmp); return; }

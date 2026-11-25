@@ -87,6 +87,12 @@ The game allocates one block and puts the `nn::audio::AudioRendererConfig` work 
 - **Frame counters:** about 25 integer counters advance once per presented frame and keep going while paused (since boot, since the area loaded); floats in heap arrays near `0x3556xxxx` hold frame timestamps (history buffers) that stop while paused.
 - **Tools for this** (live-control file): `msnap`/`mfil`/`mlist` (changed-value search; `dinc`/`ddec`/`dsame` for doubles), `watch <addr>` (logs the game function that writes it and the guest registers as last stored), `scan`, `peek`, `poke`. The heap layout is the same each boot with the same save and route, so addresses can be reused between runs.
 
+## Controller Support applet (Mission, Side Stories)
+
+- Choosing a mission type or a side story calls `nn::hid::ShowControllerSupport` (from `main`+`0xDA897C` and `main`+`0xDA8C1C`): library applet `0x0C`, in-data = common args (0x20), private arg (0x14: style set 7 = FullKey|Handheld|JoyDual, hold type 1) and the arg (0x430: player count min 0, max 4, left/right single mode, permit dual, single mode).
+- After the applet the game re-acquires the style-set update events of npads No1, No2 and Handheld (`hid` 106), sets the Joy-Con hold type (`hid` 120), reads the style sets of two npads and classifies them (bit 4 dual Joy-Con, bit 1 Pro Controller, …). In `main`+`0xDA897C`, success needs the answered player count to equal the max it asked for; `main`+`0xDA8C1C` compares the selected npad with the handheld ID (`0x20`).
+- Story mode doesn't use the applet.
+
 ## Save files (user save, `fsp-srv` user save data)
 
 - Flat files, no folders: `config.sav` (1281 B), `setting.sav` (6 B, Other Settings), `dummy.sav`, `mission.sav`, `password.sav`, `photo.sav`, `playreport.sav`, `srank.sav`, `vs.sav`, and per story slot N (0-2): `Nsingle<day>.sav` (5015 B, one per day), `Ngen<day>.sav` (131080 B) and `Nradar0-4.sav` (590344 B).

@@ -133,10 +133,20 @@ static int hid_disp(SvcObj* o, IpcCtx* c){
     case 100: g_style_supported=in32(c,0); no1_setup(); return 0;                  /* SetSupportedNpadStyleSet */
     case 101: out32(c,g_style_supported); return 0;
     case 106: { u32 id=in32(c,0); int i= id==0x20? 8 : id==0x10? 9 : (int)(id&7);
-      if(!g_style_ev[i]){ g_style_ev[i]=kevent_new("npad style",0); kobj_ref(&g_style_ev[i]->o); kevent_signal(g_style_ev[i]); }
+      if(!g_style_ev[i]){ g_style_ev[i]=kevent_new("npad style",0); kobj_ref(&g_style_ev[i]->o); }
+      /* signaled each time it's handed out, like the console: Pikmin 3 Deluxe fetches these again after the
+         controller applet (Mission, Side Stories) and waits for them before going on (koppile) */
+      kevent_signal(g_style_ev[i]);
+      LOG("hid: style-set update event for npad %x\n",id);
       out_copy_h(c,h_new(&g_style_ev[i]->o)); return 0; }
     case 108: { u32 id=in32(c,0); u64 led= id<8? (1ull<<id) : 0; out64(c,led); return 0; }   /* GetPlayerLedPattern */
-    case 120: g_hold_type=in64(c,8); return 0;
+    case 120: { u64 ht=in64(c,8); int changed= ht!=g_hold_type; g_hold_type=ht;   /* SetNpadJoyHoldType */
+      /* on the console a new hold type re-registers the controllers and signals each npad's style-set update
+         event. Pikmin 3 Deluxe sets it when a Mission or Side Story is chosen and waits for that signal; without
+         it the menu stopped taking A and B */
+      LOG("hid: Joy-Con hold type %llu%s\n",(unsigned long long)ht,changed?" (changed)":"");
+      for(int i=0;i<10;i++) if(g_style_ev[i]) kevent_signal(g_style_ev[i]);
+      return 0; }
     case 121: out64(c,g_hold_type); return 0;                                      /* GetNpadJoyHoldType */
     case 127: g_handheld_mode=in64(c,8); return 0;
     case 128: out64(c,g_handheld_mode); return 0;                                  /* GetNpadHandheldActivationMode */
@@ -145,7 +155,7 @@ static int hid_disp(SvcObj* o, IpcCtx* c){
     case 200: { u32 h=in32(c,0); u32 dev=(h>>16)&0xFF; out32(c,1); out32(c,dev==0? 1 : 2); return 0; }  /* GetVibrationDeviceInfo: LRA, left/right */
     case 202: { float v[4]={0.f,160.f,0.f,320.f}; outbytes(c,v,16); return 0; }  /* GetActualVibrationValue */
     case 203: out_obj(c,svcobj_new("IActiveVibrationDeviceList",hid_vibration_list,0)); return 0;
-    case 205: case 211: out8(c,1); return 0;                                       /* IsVibrationPermitted / Mounted */
+    case 205: case 211: out8(c, getenv("SWR_NO_VIBRATION")? 0 : 1); return 0;     /* IsVibrationPermitted / Mounted */
     case 208: out32(c,0); return 0;
     case 400: out8(c,0); return 0;                                                 /* IsUsbFullKeyControllerEnabled */
     case 1000: g_comm_mode=in64(c,8); return 0;

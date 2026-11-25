@@ -256,9 +256,13 @@ static int am_lib_accessor(SvcObj* o, IpcCtx* c){
     case 1: out8(c,(o->u[2]==0x11 && o->u[3] && !o->u[5])? 0 : 1); return 0;
     case 10: if(o->u[2]==0x11 && o->u[3]){ g_kbi.acc=NULL; kbi_bind(o);   /* a new keyboard can get the same address as the one
                                                                              that was freed */ if(!g_kbi.inited){ g_kbi.inited=1; g_kbi.state=1; u8 z=0; kbi_reply(0x0,&z,1); }
-        { static int n; if(n++<8) LOG("applet: inline keyboard started\n"); } }
+        { static int n; if(n++<8) LOG("applet: inline keyboard started\n"); } }      return 0;
+    case 100: if(o->u[2]==0x0C){ /* PushInData to the controller applet: log it (what the game asks for) */
+        SvcObj* st=ipc_in_obj(c,0); if(st){ StorageData* sd=st->data; char h[300]; int k=0;
+          for(u64 i=0;i<sd->size && i<0x60 && k<290;i++) k+=snprintf(h+k,sizeof h-k,"%02x",sd->d[i]);
+          LOG("applet: controller in-data %llu bytes: %s\n",(unsigned long long)sd->size,h); svcobj_unref(st); } }
       return 0;
-    case 20: case 25: case 30: case 100: case 50: case 60: case 150: return 0;
+    case 20: case 25: case 30: case 50: case 60: case 150: return 0;
     case 160: out64(c,0x1C0); return 0;                                   /* GetIndirectLayerConsumerHandle (the keyboard picture) */
     case 103: { SvcObj* st=ipc_in_obj(c,0); if(st){ if(o->u[2]==0x11) kbi_request(o,st); svcobj_unref(st); } return 0; }
     case 104: if(g_kbi.acc==o){
@@ -282,6 +286,14 @@ static int am_lib_accessor(SvcObj* o, IpcCtx* c){
         { extern int plat_text_input(const u16* def, u16* out, int max); u16 def[1002], typed[1002]; memcpy(def,r+4,sizeof def); def[1001]=0;
           int k=plat_text_input(def,typed,32);
           if(k>0){ memset(r+4,0,0x7D4); memcpy(r+4,typed,k*2); LOG("applet: keyboard text typed (%d characters)\n",k); } }
+        n=sizeof r; st=am_storage_new(n,r); }
+      else if(id==0x0C){ /* Controller (ShowControllerSupport): ControllerSupportResultInfo { s8 player_count; u8 pad[3];
+                            u32 selected_id; u32 result; }. all zeros reads as "nobody confirmed" and Pikmin 3 Deluxe's
+                            Mission and Side Story menus refused to start (koppile). one player on controller No.1, like
+                            the console with one controller connected */
+        u8 r[0x10]; memset(r,0,sizeof r); r[0]=1;
+        { const char* t=getenv("SWR_CTRL_APPLET"); if(t){ unsigned pc=1, sid=0; sscanf(t,"%u,%x",&pc,&sid); r[0]=(u8)pc; memcpy(r+4,&sid,4); } }   /* test: player count, npad id */
+        LOG("applet: controller applet answers %d player(s), npad %x\n",r[0],*(u32*)(r+4));
         n=sizeof r; st=am_storage_new(n,r); }
       else if(id==0x10){ /* PlayerSelect: UiReturnArg { u64 result; Uid uid; } with the console user. deltarune
                             keeps asking forever if it gets "no user" */

@@ -187,3 +187,21 @@ Committed as `5ff0303`.
 - Where it stands: the engine counts most game time per frame. Each such system has to be found the way the day clock is being tracked down, then patched in `patches/fps60.txt`. That's open-ended work.
 
 **Earlier choice offered:** between finding every per-frame system for real 60 (long, uncertain), showing 60 from the game's 30 with frame generation (the HANDOFF fallback; the runtime's frame generation needs the owner's own Lossless Scaling `Lossless.dll` and today only works on the OpenGL renderer, which crashes on AMD), or keeping 30 for now and moving on to Milestone 10.
+
+**Owner: park 60 FPS, do Milestone 10.**
+
+## 2026-11-24: Milestone 10, full playthrough (coverage pass; the playthrough itself needs a human)
+
+A real start-to-finish playthrough is hours of play, so this pass checks breadth with the owner's late save (Day 34, three leaders, all fruit types) instead.
+
+**Works**
+- Story with the owner's save: landed at Formidable Oak (the final area), Garden of Hope and Twilight River with Alph, Brittany and Charlie, the Onion and the S.S. Drake; day end and save (Milestone 8). No unimplemented services or warnings in the log across these runs.
+- The main menu's Side Stories and Mission screens open and navigate (D-pad); Options works from the pause menu.
+
+**Broken: Mission and Side Stories don't start.** Choosing a mission type or a side story plays the decide sound, then the screen stops taking A, B and + (the D-pad still moves the cursor). What happens underneath:
+- The game opens the system Controller Support applet (`0x0C`), asking for single-player mode (players 0 to 4, styles Pro/Handheld/dual Joy-Con, hold horizontal). Story mode never does this (it has its own "How many players?" screen).
+- The runtime closes that applet at once. It used to answer with all zeros ("nobody confirmed"); it now answers 1 player on controller No.1 (`svc_core.c`). The game then re-fetches the controller style-change events and sets the Joy-Con hold type; those events are now signalled when handed out (`svc_hid.c`, like the console).
+- Still stuck after that. Tried without success: answering 4 players, answering the handheld controller (`0x20`), a focus-changed applet message, docked mode, sound on, no vibration. The game code that handles the answer is `main`+`0xDA897C` / `0xDA8C1C` (success needs the answered player count to match what it asked for, and it compares the selected controller with the handheld ID). Test aids: `SWR_CTRL_APPLET=count,npad` overrides the answer; the log shows the request (`applet: controller in-data`).
+- **Not tested yet:** Bingo Battle (same player selection, probably the same problem), Tropical Wilds and Distant Tundra (the area map's selection didn't move to them with the stick; they need a controller and a human eye), the final boss and the ending, a full playthrough from a new file.
+
+**Next step:** fix the controller applet flow so Mission and Side Stories start (read how `main`+`0xDA8C1C` validates the answer); then a human playthrough with a controller.

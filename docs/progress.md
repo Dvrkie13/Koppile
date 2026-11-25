@@ -239,3 +239,41 @@ A real start-to-finish playthrough is hours of play, so this pass checks breadth
 - Single player, no fake: Mission → stage 1 loads and plays.
 
 **Not tested:** two real gamepads, and plugging or unplugging a pad while the game runs (needs the owner's hardware). Co-op Story and co-op Mission/Side Stories with two players.
+
+## 2026-11-25 (overnight, unattended): "better than on Switch" pass
+
+Owner's list, in order: 60 FPS, resolution and image quality, one settings file, movies. Screenshots (before/after) are in the git-ignored `build/shots/` (`fps60/`, `display/`, `movies/`).
+
+**Test route fix first:** the live-control scripts started pressing before the title screen took input (they found the title music in the previous run's log). The boot script now deletes the log first; the title accepts L+R about 20 s after its music starts.
+
+### 1. 60 FPS
+
+- **Mission timer and day clock found and fixed for 60.** Both run in the GameTimerMgr singleton; its per-frame step is `1/(minutes*60*30)`, with the 30 as a `vmov.f32 #30.0` instruction immediate (details in `docs/research.md`, "Frame rate"). First fix: the two 60.0 literals the step multiplies with, patched to 120.0 (commit a5126e5). Measured at 60 FPS in Mission stage 1: 31 timer seconds in 31.2 real seconds (it ran 61 in 31 before).
+- **Leader movement is already right at 60** (it uses the engine's frame-time constant, which the fps60 group halves): the same 1.5 s walk moved the view ~470 px at 30 and ~430 px at 60.
+- **Pikmin ran about twice as fast at 60:** 0.8 s after a whistle they had reached the leader at 60; at 30 they were just setting off.
+- **Recompiler change (note for the owner, as asked before changing SwitchRECOMP code):** immediates are baked into the generated C, so no data patch can reach the 322 `vmov.f32 #30.0` sites. `a32.py` now emits them as `swr_k30`, a float the code module exports (default 30.0, so nothing changes at 30 FPS); `patches/fps60.txt` sets it to 60 with a new `k30` line (`patch_koppile.c`). Files touched in the vendored tree: `a32.py` (the emitter), `switchrecomp.py` (the export in module.c; also builds our two new runtime files), `runtime/a32.h` (the extern). `SWR_K30=0` at generation time turns it off. The game's code DLL had to be recompiled for it.
+- **Result with k30 (code DLL recompiled, 9.8 min):** at 60 the mission timer is right on its own (21 timer seconds in 21.0 real seconds), so the two literal patches were dropped again (k30 covers the timer and the day clock). **The Pikmin still run about twice as fast** (0.8 s after a whistle they had reached the leader). So their movement and AI count whole frames, not the 30.0 rate. That was my third approach on 60 FPS (frame constants, timer literals, all 30.0 immediates); per the owner's rule I stopped there. At 30 FPS the new DLL changes nothing: same timer speed (21 in 20.9 s), same Pikmin timing, Story area loads (screenshots `build/shots/fps60/k30*`).
+- Untested at 60 with k30: whether any of the 322 sites is a 30 that isn't "per second" (an angle or a distance would now be doubled at 60). Nothing looked wrong in Mission stage 1, but 60 is experimental for that reason too.
+- **Decision: the default stays `fps_mode=30`** (the owner asked for 60 as default). Reason: the game counts much of its logic per frame, with integer frame counts that can't be found by value searches or patched as data. Until every such system is found, 60 makes parts of the game run fast, which is worse than a steady 30. `fps_mode=60` stays as an experimental setting with an honest description in the ini. **Uncapped is not offered:** with per-frame logic, game speed would follow the frame rate.
+- **Frame interpolation (the owner's fallback) isn't done.** The Vulkan renderer has no frame generation: its only extra is DLSS super-resolution, which is NVIDIA-only (this PC is AMD). The runtime's LSFG frame generation needs the owner's own Lossless.dll and only runs on the OpenGL renderer, which crashes on AMD. Writing a motion-vector frame warp into the upstream renderer is a big, risky change to do unattended, so it's left for a decision (see the summary at the top).
+
+### 2. Resolution and image quality
+
+- **`resolution=native` (new default):** the game draws its 3D and its UI at the screen's (fullscreen) or the window's own height. On this 2560x1440 screen that's 2.00x the handheld 1280x720; a 1600x900 window gives 1.25x. Numbers still work (1, 1.5, 2, 3, 4; above native = supersampling).
+- **UI and text stay sharp and in place at every scale:** the game renders its HUD into the same scaled targets, so the timer, counters and minimap come out at full resolution (`build/shots/display/res1_crop.png` vs `res2_crop.png`, `story_native.png`).
+- **Window modes:** `fullscreen=1` is borderless fullscreen over the whole screen (that's what the runtime always did; there's no exclusive fullscreen), `fullscreen=0` a window of `window_width` x `window_height` (new). F11 / Alt+Enter still switch.
+- **Anti-aliasing:** `anti_aliasing=fxaa` and `sharpening=0..100` use the Vulkan renderer's own present pass (it had them, the runtime just never turned them on). Default off: FXAA softens small text a little, and at native resolution the image is already clean.
+- **Wider than 16:9: not done, noted for later.** The game renders a 16:9 frame and its HUD is laid out for 16:9; an ultrawide screen shows it pillarboxed. Widening needs the game's camera aspect and its layout anchors patched (the Fl4sh9174 mod pack does this for 1.1.1, so it's possible).
+- Where the code is: `runtime/koppile_settings.c` (ours); `main.c` got three one-line hooks and new table text, `backend_win32.c` the window size and the native call.
+
+### 3. One settings file
+
+- Everything is in `Koppile.ini` next to the exe, with comments: `[Display]`, `[Graphics]` (resolution, anti_aliasing, sharpening), `[Performance]` (fps_mode), and now the controls: `[Keys]`, `[Mouse aim]`, `[Gamepad]` (they used to be in `bindings.ini`). Controls apply live when the file is saved. An existing `bindings.ini` is taken over once and renamed `bindings.ini.old`. The runtime's own mouse-as-stick options are gone from the file (Koppile's input module replaces them).
+- Defaults: native resolution, borderless fullscreen, FXAA off, 30 FPS (see the 60 FPS decision above).
+
+### 4. Movies (OpenH264)
+
+- `python tools\fetch_openh264.py` downloads Cisco's prebuilt `openh264-2.4.1-win64.dll` (the version the runtime's headers are for) from `ciscobinary.openh264.org`, checks Cisco's published MD5 and a pinned SHA-256 (the DLL also carries a valid Cisco Authenticode signature), and puts it next to the exe. Git-ignored, never built from source, never committed.
+- `runtime/oh264_koppile.c` (ours) forwards `WelsCreateDecoder`/`WelsDestroyDecoder` to the DLL at run time; nothing of OpenH264 is linked.
+- Checked: the opening movie plays (718 of 720 decode jobs, 30 FPS, with subtitles; `build/shots/movies/mov1.png`). Without the DLL the log says so once and the movie is skipped (+ skips it, the game carries on; `nomov2.png`).
+- README credit added: "OpenH264 Video Codec provided by Cisco Systems, Inc."

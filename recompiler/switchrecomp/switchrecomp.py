@@ -147,6 +147,8 @@ def gen_module(prog, mods, npdm, outdir, title, chunk_instrs, say, cg=codegen):
     L.append('static const RtAPI* g_rt;')
     L.append('static void mod_init(const RtAPI* rt){ g_rt=rt; }')
     L.append('static SwrModule MOD;')
+    # Koppile: the game's 30.0f VFP immediates read this (a32.py); the runtime sets it from a patch group ("k30 60")
+    L.append('SWR_EXPORT float swr_k30=30.0f;')
     L.append('SWR_EXPORT const SwrModule* swr_module(void){')
     L.append(' for(u32 i=0;i<%d;i++){ ENT_ADDR[i]=0x%XULL+ENT_OFF[i]; ENT_PTR[i]=FNS[ENT_FN[i]]; }' % (len(ents), nxloader.CODE_BASE))
     L.append(' swr_interp_entry=swr_interp;')

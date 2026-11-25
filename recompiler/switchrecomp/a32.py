@@ -15,6 +15,7 @@ emit_static(w, pc) returns:
 literal pool loads (ldr/vldr from pc) are recorded in LITS so the code generator can keep the pool out of the code.
 registers: r0-r14 are the low 32 bits of c->x[0..14]; S/D/Q overlay c->v[0..15] (see runtime/a32.h).
 """
+import os
 import struct
 
 COND = ['c->z', '!c->z', 'c->cf', '!c->cf', 'c->n', '!c->n', 'c->vf', '!c->vf', '(c->cf&&!c->z)', '(!c->cf||c->z)',
@@ -493,7 +494,12 @@ def vfp_dp(g, w, cond):
     if o == 6: return wrap(cond, '%s=%s(%s%s,%s,%s);' % (dd, fma, '-' if op else '', nn, mm, dd))
     # o == 7: other
     if not op:
-        return wrap(cond, '%s=%s;' % (dd, vfp_imm((bits(w, 19, 16) << 4) | (w & 15), sz)))
+        v = vfp_imm((bits(w, 19, 16) << 4) | (w & 15), sz)
+        # Koppile: a single-precision 30.0 immediate becomes swr_k30 (a runtime float, 30 unless a patch group sets it,
+        # e.g. 60 FPS). Pikmin 3 Deluxe builds per-frame rates from 30.0 immediates (frames per second); baked in as a
+        # literal no data patch could reach them
+        if not sz and v == '30.0f' and os.environ.get('SWR_K30', '1') != '0': v = 'swr_k30'
+        return wrap(cond, '%s=%s;' % (dd, v))
     opc2 = bits(w, 19, 16); t = (w >> 7) & 1
     if opc2 == 0: return wrap(cond, ('%s=%s;' % (dd, mm)) if not t else ('%s=%s(%s);' % (dd, 'fabs' if sz else 'fabsf', mm)))
     if opc2 == 1: return wrap(cond, ('%s=-%s;' % (dd, mm)) if not t else ('%s=%s(%s);' % (dd, 'sqrt' if sz else 'sqrtf', mm)))

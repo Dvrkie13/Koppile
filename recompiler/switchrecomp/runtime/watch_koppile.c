@@ -64,7 +64,8 @@ static void tr_fn(CPU* RESTRICT c, u64 entry){
   u32 m1[4]={0}; if(a1>=0x08000000u && a1<0xFFFFFFF0u){ MemBlock mb; mem_query(a1,&mb); if(mb.size && mb.state!=MS_FREE && mb.state!=MS_IO) memcpy(m1,GP(a1),16); }
   f(c,entry);
   if(g_tr[k].n++<40){ extern u64 g_code_lo, g_code_hi;
-    LOG("trace: %08llx(%08x, %08x, %08x, %08x) from %08x returned %08x; caller r4-r7 %08x %08x %08x %08x; [r1] %08x %08x %08x %08x\n",(unsigned long long)entry,a0,a1,a2,a3,lr,(u32)c->x[0],r4,r5,r6,r7,m1[0],m1[1],m1[2],m1[3]);
+    KThread* kt=(KThread*)tls_thread;
+    LOG("trace: %08llx(%08x, %08x, %08x, %08x) from %08x returned %08x (thread %llu); caller r4-r7 %08x %08x %08x %08x; [r1] %08x %08x %08x %08x\n",(unsigned long long)entry,a0,a1,a2,a3,lr,(u32)c->x[0],(unsigned long long)(kt? kt->id : 0),r4,r5,r6,r7,m1[0],m1[1],m1[2],m1[3]);
     /* rough backtrace: words on the guest stack that look like code addresses (saved return addresses) */
     char b[600]; int o=0, m=0; u32 sp=(u32)c->x[13];
     for(u32 a=sp; a<sp+0x1000 && m<16 && o<(int)sizeof b-12; a+=4){ u32 v; memcpy(&v,GP(a),4);

@@ -112,8 +112,13 @@ static void audio_output_worker(void* unused){
     u64 now=plat_ns();
     if(now<next){ u64 left=next-now; plat_sleep_ns((i64)(left>1000000?1000000:left)); continue; }
     float pcm[SWR_AUDIO_FRAMES*2];
-    pm_lock(&queue_lock); swr_aq_render(&output_queue,pcm,SWR_AUDIO_FRAMES,g_opt_audio_slowdown); pm_unlock(&queue_lock);
+    pm_lock(&queue_lock); swr_aq_render(&output_queue,pcm,SWR_AUDIO_FRAMES,g_opt_audio_slowdown); unsigned qn=output_queue.count; pm_unlock(&queue_lock);
     host_write(pcm,SWR_AUDIO_FRAMES);
+    /* SWR_AUDIO_DIAG=1: once a second, the loudest sample the game mixed and the loudest one sent to the device */
+    { static int diag=-1; if(diag<0) diag=getenv("SWR_AUDIO_DIAG")!=NULL;
+      if(diag){ extern volatile float g_audio_in_peak; static float outp; static unsigned n;
+        for(unsigned i=0;i<SWR_AUDIO_FRAMES*2;i++){ float a=fabsf(pcm[i]); if(a>outp) outp=a; }
+        if(++n>=200){ LOG("audio diag: mixed peak %.4f, sent peak %.4f, queued %u frames, gain %.3f\n",(double)g_audio_in_peak,(double)outp,qn,(double)host_gain); g_audio_in_peak=0; outp=0; n=0; } } }
     next+=5000000ull;
     /* scheduling a late device packet never moves the source cursor */
     now=plat_ns(); if(now>next+20000000ull) next=now;
@@ -138,8 +143,10 @@ void swr_audio_init(void){
   }
   atexit(audio_shutdown);
 }
+volatile float g_audio_in_peak;
 void swr_audio_submit_at(const float* samples,unsigned frames,u64 sample_end){
   if(!frames || frames>SWR_AUDIO_FRAMES || audio_stopping()) return;
+  for(unsigned i=0;i<frames*2;i++){ float a=fabsf(samples[i]); if(a>g_audio_in_peak) g_audio_in_peak=a; }
 #if defined(SWR_RECORD_AUDIO)
   /* the recording keeps the original samples on the game/video timeline. only the live output gets stretched,
      F7 never encodes the slowed down audio */
@@ -317,7 +324,7 @@ static void queue_waves(Voice* v,const u8* vi,unsigned channels,unsigned format,
       if(start>=0 && end>start && (u64)end<=capacity && size<=(128ull<<20) && readable(addr,size)){
         Wave* w=&v->q[v->nq++]; w->addr=addr; w->size=size; w->start=start; w->end=end; w->loop=p[0x18]; w->slot=(u8)k; w->context=rd64(p+0x20); w->context_size=rd64(p+0x28); v->busy[k]=1; v->accepted_update[k]=ipc_serial;
         if(v->nq==1) ad_reset(v,0);
-      }
+      } else { static unsigned rej; if(rej<24){ rej++; LOG("audio: wave buffer refused (slot %d): start %d end %d capacity %llu size %llu readable %d format %u channels %u addr %llx\n",k,start,end,(unsigned long long)capacity,(unsigned long long)size,readable(addr,size),format,channels,(unsigned long long)addr); } }
     }
     v->seen[k]=1; v->sent[k]=sent; v->signature[k]=sig;
   }
@@ -333,7 +340,13 @@ int swr_audio_mix(SvcObj* o,const u8* voices,u32 count,u32 stride,const u8* reso
   for(unsigned i=0;i<nm;i++){ const u8* p=mixes+i*0x930; u32 id=rd32(p+0x10),nb=rd32(p+8); if(p[0xc] && id<NM && nb>0 && nb<=NC){ map[id]=(int)i; mi[i]=p; nbuf[i]=nb; } }
   if(nm){ u32 cap=nm*NC*NF; if(a->mix_cap<cap){ float* t=realloc(a->mix,(size_t)cap*4); if(!t) return 0; a->mix=t; a->mix_cap=cap; }memset(a->mix,0,(size_t)cap*4); }
   int active=0;
+  /* entries not in use still carry an id, usually 0. they must not reset a voice that an entry in use owns: that
+     wiped voice 0's queue and consumed count every update, so streamed music (Pikmin 3 Deluxe's title, 6 tracks)
+     waited forever on that track and stopped after its first second */
+  u8 inuse[NV]; memset(inuse,0,sizeof inuse);
+  for(u32 i=0;i<count;i++){ const u8* vi=voices+i*stride; u32 id=rd32(vi); if(id<NV && vi[9]) inuse[id]=1; }
   for(u32 i=0;i<count;i++){ const u8* vi=voices+i*stride; u32 id=rd32(vi); if(id>=NV) continue; Voice* v=&a->v[id];
+    if(!vi[9] && inuse[id]){ memset(status+i*16,0,16); continue; }
     if(vi[8]) memset(v,0,sizeof *v);
     unsigned channels=rd32(vi+0x18),format=vi[0xb]; if(!channels || channels>6) channels=1;
     if(vi[9]){
@@ -405,6 +418,12 @@ int swr_audio_mix(SvcObj* o,const u8* voices,u32 count,u32 stride,const u8* reso
     } else { v->nq=0; v->pos=0; v->carry_valid=0; memset(v->filter,0,sizeof v->filter); memset(v->busy,0,sizeof v->busy); }
     memcpy(status+i*16,&v->played,8); memcpy(status+i*16+8,&v->consumed,4);
   }
+  { static int vdiag=-1; static unsigned vn; if(vdiag<0) vdiag=getenv("SWR_AUDIO_DIAG")!=NULL;
+    if(vdiag && ++vn>=200){ vn=0; char b[700]; int bo=0;
+      for(u32 i=0;i<count && i<8 && bo<600;i++){ const u8* vi=voices+i*stride; u32 id=rd32(vi); if(id>=NV) continue; Voice* v=&a->v[id];
+        int pend=0; for(int k=0;k<4;k++){ const u8* p=vi+0x60+k*0x38; if(rd64(p) && !p[0x1a]) pend++; }
+        bo+=snprintf(b+bo,sizeof b-bo," v%u[use%u st%u nq%u busy%u%u%u%u pend%d cons%u pos%.0f vol%.2f]",id,vi[9],vi[0xa],v->nq,v->busy[0],v->busy[1],v->busy[2],v->busy[3],pend,v->consumed,v->pos,(double)gain(vi+0x20)); }
+      LOG("audio voices:%s\n",b); } }
   int diagnostic=active && (!a->logged || a->updates-a->last_diag>=400);
   /* mixes that feed others go first, whatever order they come in */
   int incoming[NM]={0},done[NM]={0}; for(unsigned i=0;i<nm;i++) if(mi[i]){ u32 id=rd32(mi[i]+0x924); if(id<NM && map[id]>=0 && map[id]!=(int)i) incoming[map[id]]++; }

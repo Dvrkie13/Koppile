@@ -214,3 +214,11 @@ A real start-to-finish playthrough is hours of play, so this pass checks breadth
 - The Controller Support applet answer is now exactly 0xC bytes (the SDK checks the size).
 - Test aid: `trace <addr>` on the live-control file now also logs the caller's r4-r7, the first 16 bytes at r1 and a rough backtrace (code addresses on the guest stack).
 - **Still not tested:** Bingo Battle itself (needs a second controller: Koppile only drives one today), Tropical Wilds and Distant Tundra, the final boss and the ending, a full playthrough from a new file.
+
+## 2026-11-24: music cut off after a second (fixed)
+
+- **Owner report:** at start the music plays for about a second, then stops. (Test runs use `SWR_MUTE=1`, so this wasn't heard before.)
+- **Cause (`audio.c`):** voice entries that aren't in use still carry an id, usually 0, and the mixer reset "their" voice for each of them. That wiped the real voice 0's queue and consumed count every update. The title music streams 6 tracks on voices 0 to 5; the game only loads the next chunk once every track has used its last one, so it waited forever on voice 0 and the other tracks ran dry after their first ~1.5 s.
+- **Fix:** an entry that isn't in use no longer touches a voice owned by an entry that is.
+- **Checked with sound on:** title music still playing after 35 s (all 6 tracks past 96 chunks), and through the main menu into Mission.
+- Test aid: `SWR_AUDIO_DIAG=1` logs, once a second, the loudest mixed and sent samples and the first 8 voices' state; a refused wave buffer is logged (first 24).

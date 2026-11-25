@@ -288,6 +288,12 @@ Owner's list, in order: 60 FPS, resolution and image quality, one settings file,
 - **Decision: the default stays `fps_mode=30`** (the owner asked for 60 as default). Reason: the game counts much of its logic per frame, with integer frame counts that can't be found by value searches or patched as data. Until every such system is found, 60 makes parts of the game run fast, which is worse than a steady 30. `fps_mode=60` stays as an experimental setting with an honest description in the ini. **Uncapped is not offered:** with per-frame logic, game speed would follow the frame rate.
 - **Frame interpolation (the owner's fallback) isn't done.** The Vulkan renderer has no frame generation: its only extra is DLSS super-resolution, which is NVIDIA-only (this PC is AMD). The runtime's LSFG frame generation needs the owner's own Lossless.dll and only runs on the OpenGL renderer, which crashes on AMD. Writing a motion-vector frame warp into the upstream renderer is a big, risky change to do unattended, so it's left for a decision (see the summary at the top).
 
+### 1b. 60 FPS, second pass (owner: keep digging)
+
+- **Throw physics fixed for 60:** 22 of the 27 `1/30` literal-pool words are per-frame timesteps; patched to 1/60 in `patches/fps60.txt` (commit d50ccbf). Thrown Pikmin now fly at the right speed at 60 (screenshots `build/shots/fps60b/`: `th30a` at 30, `th60a` at 60 before, `le_th`/`lf_th2` at 60 after). The stage intro and the mission timer are unchanged.
+- **Still running fast at 60:** the whistle (it ends in about half the time) and the Pikmin's reaction and run to the leader. They don't go through any of the 1/30 values, so they count frames in their own code. Next: find the whistle's update (its parameters are named, e.g. `mWhistleRadius`, `mWhistleCount`) and the Pikmin follow state (`PikminFSM`), one system at a time.
+- One boot at 60 sat on a black screen (game running at ~32 FPS, no title); the retry booted normally. Not seen at 30. Worth watching.
+
 ### 2. Resolution and image quality
 
 - **`resolution=native` (new default):** the game draws its 3D and its UI at the screen's (fullscreen) or the window's own height. On this 2560x1440 screen that's 2.00x the handheld 1280x720; a 1600x900 window gives 1.25x. Numbers still work (1, 1.5, 2, 3, 4; above native = supersampling).

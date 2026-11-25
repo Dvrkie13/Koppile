@@ -205,3 +205,12 @@ A real start-to-finish playthrough is hours of play, so this pass checks breadth
 - **Not tested yet:** Bingo Battle (same player selection, probably the same problem), Tropical Wilds and Distant Tundra (the area map's selection didn't move to them with the stick; they need a controller and a human eye), the final boss and the ending, a full playthrough from a new file.
 
 **Next step:** fix the controller applet flow so Mission and Side Stories start (read how `main`+`0xDA8C1C` validates the answer); then a human playthrough with a controller.
+
+## 2026-11-24: Mission and Side Stories fixed
+
+- **Cause:** the runtime sent every button press to two controllers at once (No.1 and Handheld). The game follows "the last controller used", so each A on those screens switched the active controller, which resets the menu cursor and drops the press. The applet was a side effect, not the cause (details in `docs/research.md`, "Controllers").
+- **Fix (`svc_hid.c`):** input goes to one npad: No.1 when the game takes a Pro Controller or dual Joy-Con, Handheld otherwise. The other npad stays connected but idle. Setting the same Joy-Con hold type again no longer signals the style-change events (only a real change does, like the console).
+- **Checked:** Mission → Collect treasure → stage 1 (Tropical Forest) loads and plays; Side Stories → Olimar's Assignment Day 4 (Tundra) loads and plays; Bingo Battle opens and says it needs two controllers (correct for one controller); title and main menu navigation unchanged.
+- The Controller Support applet answer is now exactly 0xC bytes (the SDK checks the size).
+- Test aid: `trace <addr>` on the live-control file now also logs the caller's r4-r7, the first 16 bytes at r1 and a rough backtrace (code addresses on the guest stack).
+- **Still not tested:** Bingo Battle itself (needs a second controller: Koppile only drives one today), Tropical Wilds and Distant Tundra, the final boss and the ending, a full playthrough from a new file.

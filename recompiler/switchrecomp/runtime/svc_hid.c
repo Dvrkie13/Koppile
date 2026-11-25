@@ -55,14 +55,21 @@ void hid_update(void){
   memcpy(st+HO_HidNpadCommonState_buttons,&btn,8);
   i32 s4[4]={g_pad.lx,g_pad.ly,g_pad.rx,g_pad.ry}; memcpy(st+HO_HidNpadCommonState_analog_stick_l,s4,16);
   u32 attr=1; memcpy(st+HO_HidNpadCommonState_attributes,&attr,4);   /* IsConnected */
-  /* No1 = pro / dual joycon, Handheld = attached */
+  /* No1 = pro / dual joycon, Handheld = attached. the input comes from one device, like on the console: No1 when
+     the game takes a pro controller or dual joycons, the Handheld npad otherwise. the other one stays connected but
+     idle. sending every press to both made games that follow "the last controller used" switch on each press:
+     Pikmin 3 Deluxe swapped No1 and Handheld on every A in the Mission and Side Story menus, which reset the
+     cursor and dropped the press (koppile) */
+  int on_hh= !(g_style_supported&((1u<<0)|(1u<<2)));
+  u8 idle[0x28]; memcpy(idle,st,sizeof idle); memset(idle+HO_HidNpadCommonState_buttons,0,8); memset(idle+HO_HidNpadCommonState_analog_stick_l,0,16);
+  const u8* s0= on_hh? idle : st; const u8* sh= on_hh? st : idle;
   u8* e0=b+HO_HidSharedMemory_npad;
-  lifo_push(e0+HO_HidNpadInternalState_full_key_lifo,HS_HidNpadCommonStateAtomicStorage,st,0x28,g_samp);
-  lifo_push(e0+HO_HidNpadInternalState_joy_dual_lifo,HS_HidNpadCommonStateAtomicStorage,st,0x28,g_samp);
-  lifo_push(e0+HO_HidNpadInternalState_handheld_lifo,HS_HidNpadCommonStateAtomicStorage,st,0x28,g_samp);
+  lifo_push(e0+HO_HidNpadInternalState_full_key_lifo,HS_HidNpadCommonStateAtomicStorage,s0,0x28,g_samp);
+  lifo_push(e0+HO_HidNpadInternalState_joy_dual_lifo,HS_HidNpadCommonStateAtomicStorage,s0,0x28,g_samp);
+  lifo_push(e0+HO_HidNpadInternalState_handheld_lifo,HS_HidNpadCommonStateAtomicStorage,s0,0x28,g_samp);
   u8* eh=b+HO_HidSharedMemory_npad+8*HS_HidNpadSharedMemoryEntry;
-  lifo_push(eh+HO_HidNpadInternalState_handheld_lifo,HS_HidNpadCommonStateAtomicStorage,st,0x28,g_samp);
-  lifo_push(eh+HO_HidNpadInternalState_full_key_lifo,HS_HidNpadCommonStateAtomicStorage,st,0x28,g_samp);
+  lifo_push(eh+HO_HidNpadInternalState_handheld_lifo,HS_HidNpadCommonStateAtomicStorage,sh,0x28,g_samp);
+  lifo_push(eh+HO_HidNpadInternalState_full_key_lifo,HS_HidNpadCommonStateAtomicStorage,sh,0x28,g_samp);
   /* unused npads still need a sampling number, the SDK looks at it */
   u8 z[0x28]; memset(z,0,sizeof z); memcpy(z,&g_samp,8);
   for(int i=1;i<10;i++){ if(i==8) continue; u8* e=b+HO_HidSharedMemory_npad+i*HS_HidNpadSharedMemoryEntry;
@@ -141,11 +148,11 @@ static int hid_disp(SvcObj* o, IpcCtx* c){
       out_copy_h(c,h_new(&g_style_ev[i]->o)); return 0; }
     case 108: { u32 id=in32(c,0); u64 led= id<8? (1ull<<id) : 0; out64(c,led); return 0; }   /* GetPlayerLedPattern */
     case 120: { u64 ht=in64(c,8); int changed= ht!=g_hold_type; g_hold_type=ht;   /* SetNpadJoyHoldType */
-      /* on the console a new hold type re-registers the controllers and signals each npad's style-set update
-         event. Pikmin 3 Deluxe sets it when a Mission or Side Story is chosen and waits for that signal; without
-         it the menu stopped taking A and B */
+      /* a new hold type re-registers the controllers and signals each npad's style-set update event. setting the
+         same one again changes nothing: Pikmin 3 Deluxe sets it on every controller switch, and a signal there
+         made its controller monitor open the Controller Support applet each time (koppile) */
       LOG("hid: Joy-Con hold type %llu%s\n",(unsigned long long)ht,changed?" (changed)":"");
-      for(int i=0;i<10;i++) if(g_style_ev[i]) kevent_signal(g_style_ev[i]);
+      if(changed) for(int i=0;i<10;i++) if(g_style_ev[i]) kevent_signal(g_style_ev[i]);
       return 0; }
     case 121: out64(c,g_hold_type); return 0;                                      /* GetNpadJoyHoldType */
     case 127: g_handheld_mode=in64(c,8); return 0;

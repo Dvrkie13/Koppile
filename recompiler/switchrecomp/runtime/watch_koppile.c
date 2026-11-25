@@ -52,7 +52,31 @@ static LONG CALLBACK veh(PEXCEPTION_POINTERS ep){
     return EXCEPTION_CONTINUE_EXECUTION; }
   return EXCEPTION_CONTINUE_SEARCH; }
 
+/* "trace <guest addr>": wrap a function reached through the dispatch table (PLT/import calls, indirect calls) and
+   log its arguments and its return value (r0). Direct calls between recompiled functions don't go through it */
+#define TR_MAX 16
+static struct { u64 a; GuestFn f; u32 n; } g_tr[TR_MAX]; static int g_ntr;
+static void tr_fn(CPU* RESTRICT c, u64 entry){
+  GuestFn f=NULL; int k; for(k=0;k<g_ntr;k++) if(g_tr[k].a==entry){ f=g_tr[k].f; break; }
+  if(!f){ c->pc=c->x[14]; return; }
+  u32 a0=(u32)c->x[0], a1=(u32)c->x[1], a2=(u32)c->x[2], a3=(u32)c->x[3], lr=(u32)c->x[14];
+  u32 r4=(u32)c->x[4], r5=(u32)c->x[5], r6=(u32)c->x[6], r7=(u32)c->x[7];   /* the caller's saved registers */
+  u32 m1[4]={0}; if(a1>=0x08000000u && a1<0xFFFFFFF0u){ MemBlock mb; mem_query(a1,&mb); if(mb.size && mb.state!=MS_FREE && mb.state!=MS_IO) memcpy(m1,GP(a1),16); }
+  f(c,entry);
+  if(g_tr[k].n++<40){ extern u64 g_code_lo, g_code_hi;
+    LOG("trace: %08llx(%08x, %08x, %08x, %08x) from %08x returned %08x; caller r4-r7 %08x %08x %08x %08x; [r1] %08x %08x %08x %08x\n",(unsigned long long)entry,a0,a1,a2,a3,lr,(u32)c->x[0],r4,r5,r6,r7,m1[0],m1[1],m1[2],m1[3]);
+    /* rough backtrace: words on the guest stack that look like code addresses (saved return addresses) */
+    char b[600]; int o=0, m=0; u32 sp=(u32)c->x[13];
+    for(u32 a=sp; a<sp+0x1000 && m<16 && o<(int)sizeof b-12; a+=4){ u32 v; memcpy(&v,GP(a),4);
+      if(v>=g_code_lo && v<g_code_hi && !(v&3)){ o+=snprintf(b+o,sizeof b-o," %08x",v); m++; } }
+    LOG("trace:   stack code words from %08x:%s\n",sp,b); } }
+
 void watch_cmd(const char* line){
+  unsigned long long ta=0;
+  if(sscanf(line,"trace %llx",&ta)==1){ extern GuestFn* g_disp; extern u64 g_code_lo, g_code_hi;
+    if(ta<g_code_lo || ta>=g_code_hi || g_ntr>=TR_MAX){ LOG("trace: can't trace %08llx\n",ta); return; }
+    GuestFn* d=&g_disp[(ta-g_code_lo)/4]; if(!*d || *d==tr_fn){ LOG("trace: no function at %08llx\n",ta); return; }
+    g_tr[g_ntr].a=ta; g_tr[g_ntr].f=*d; g_tr[g_ntr].n=0; g_ntr++; *d=tr_fn; LOG("trace: tracing %08llx\n",ta); return; }
   unsigned long long a=0;
   if(!strncmp(line,"unwatch",7)){ u8* p=g_wpage; g_wpage=NULL; if(p){ DWORD old; VirtualProtect(p,4096,PAGE_READWRITE,&old); }
     LOG("watch: off after %ld writes; writers:\n",g_total); for(int k=0;k<g_nseen;k++) LOG("watch:   %08llx (main+%llx) %u writes\n",(unsigned long long)g_seen[k].guest,(unsigned long long)(g_seen[k].guest-0x8005000ull),g_seen[k].hits); return; }

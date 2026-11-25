@@ -47,7 +47,7 @@ static void ctrl_poll(u64* mask, long* mdx, long* mdy){
             memset(&g_ctrl[g_ctrl_tail],0,sizeof g_ctrl[0]); memcpy(g_ctrl[g_ctrl_tail].w,a3,12); g_ctrl[g_ctrl_tail].ms=ms; g_ctrl_tail=nx; } }
         else if(!strcmp(cmd,"recenter")) g_ctrl_recenter=1;
         else if(!strcmp(cmd,"threads")){ extern void kernel_dump_threads_stall(void); kernel_dump_threads_stall(); }
-        else if(!strcmp(cmd,"watch")||!strcmp(cmd,"unwatch")){ extern void watch_cmd(const char*); watch_cmd(line); }
+        else if(!strcmp(cmd,"watch")||!strcmp(cmd,"unwatch")||!strcmp(cmd,"trace")){ extern void watch_cmd(const char*); watch_cmd(line); }
         else if(!strcmp(cmd,"msnap")||!strcmp(cmd,"mfil")||!strcmp(cmd,"mlist")){ extern void memscan_cmd(const char*); memscan_cmd(line); }
         else if(!strcmp(cmd,"swap")){ extern volatile int g_swap_force; g_swap_force=atoi(line+5); LOG("ctrl: swap interval forced to %d\n",g_swap_force); }
         else if(!strcmp(cmd,"scan") && sscanf(line,"%*s %llx",&a)==1){ /* every writable guest word equal to a [lo hi] */

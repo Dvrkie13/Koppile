@@ -294,7 +294,7 @@ static int am_lib_accessor(SvcObj* o, IpcCtx* c){
         u8 r[0x10]; memset(r,0,sizeof r); r[0]=1;
         { const char* t=getenv("SWR_CTRL_APPLET"); if(t){ unsigned pc=1, sid=0; sscanf(t,"%u,%x",&pc,&sid); r[0]=(u8)pc; memcpy(r+4,&sid,4); } }   /* test: player count, npad id */
         LOG("applet: controller applet answers %d player(s), npad %x\n",r[0],*(u32*)(r+4));
-        n=sizeof r; st=am_storage_new(n,r); }
+        n=0xC; st=am_storage_new(n,r); }   /* exactly 0xC: the SDK checks the size */
       else if(id==0x10){ /* PlayerSelect: UiReturnArg { u64 result; Uid uid; } with the console user. deltarune
                             keeps asking forever if it gets "no user" */
         u8 r[0x18]; memset(r,0,sizeof r); memcpy(r+8,g_user_id,16); n=sizeof r; st=am_storage_new(n,r); }

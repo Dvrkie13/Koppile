@@ -87,11 +87,13 @@ The game allocates one block and puts the `nn::audio::AudioRendererConfig` work 
 - **Frame counters:** about 25 integer counters advance once per presented frame and keep going while paused (since boot, since the area loaded); floats in heap arrays near `0x3556xxxx` hold frame timestamps (history buffers) that stop while paused.
 - **Tools for this** (live-control file): `msnap`/`mfil`/`mlist` (changed-value search; `dinc`/`ddec`/`dsame` for doubles), `watch <addr>` (logs the game function that writes it and the guest registers as last stored), `scan`, `peek`, `poke`. The heap layout is the same each boot with the same save and route, so addresses can be reused between runs.
 
-## Controller Support applet (Mission, Side Stories)
+## Controllers: active controller and the Controller Support applet
 
-- Choosing a mission type or a side story calls `nn::hid::ShowControllerSupport` (from `main`+`0xDA897C` and `main`+`0xDA8C1C`): library applet `0x0C`, in-data = common args (0x20), private arg (0x14: style set 7 = FullKey|Handheld|JoyDual, hold type 1) and the arg (0x430: player count min 0, max 4, left/right single mode, permit dual, single mode).
-- After the applet the game re-acquires the style-set update events of npads No1, No2 and Handheld (`hid` 106), sets the Joy-Con hold type (`hid` 120), reads the style sets of two npads and classifies them (bit 4 dual Joy-Con, bit 1 Pro Controller, …). In `main`+`0xDA897C`, success needs the answered player count to equal the max it asked for; `main`+`0xDA8C1C` compares the selected npad with the handheld ID (`0x20`).
-- Story mode doesn't use the applet.
+- The game keeps one "active controller" (controller manager +632). Each frame `main`+`0xDA7670` checks No1, No2 and Handheld: a button press on one that isn't the active controller switches to it (`main`+`0xDA77F4`), which sets the Joy-Con hold type (`hid` 120) and raises a "controller changed" flag (+681). Menus react by resetting the cursor, so the press that caused the switch is dropped.
+- So **the input must come from one npad only**, like on the console. When No1 and Handheld both reported every press, each A on the Mission and Side Story screens swapped the active controller back and forth: the button went 3→2→0→1→3 (reset) instead of 3→4→5 (decided), and the menu never moved on. (Main menu buttons don't care, which is why only those two screens showed it.)
+- A per-frame controller monitor (`main`+`0xDA94A8`, manager +680 on) watches the style-set update events of No1, No2 and Handheld. When one fires (or the controllers no longer match the types it stored at +660/+664), it calls `main`+`0xDA8C1C`, which opens the Controller Support applet (`0x0C`; in-data: common args 0x20, private arg 0x14 with style set 7 = FullKey|Handheld|JoyDual and hold type 1, arg 0x430 with players 0 to 4). Success there (`ShowControllerSupport` returns 0) sets a 10-frame quiet period (+668). The output is `ControllerSupportResultInfo`, exactly 0xC bytes.
+- So the style-set update events must only fire on a real change. Setting the same hold type again must not signal them, or the monitor opens the applet on every controller switch.
+- Story mode doesn't use the applet. Bingo Battle asks for two controllers and shows "You need two controllers and two players" with one.
 
 ## Save files (user save, `fsp-srv` user save data)
 

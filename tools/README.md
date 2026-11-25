@@ -28,3 +28,15 @@ What it checks, and rejects otherwise:
 Output, all git-ignored: `build\dump\exefs\`, `build\dump\romfs\` (with `--romfs`), and `build\dump\verified.json`, which is written only when every check passes.
 
 Exit codes: 0 verified, 1 rejected, 2 bad arguments or missing nstool/keys. XCI files aren't supported yet.
+
+## fetch_openh264.py
+
+Gets the movie decoder: Cisco's prebuilt OpenH264 DLL (`openh264-2.4.1-win64.dll`, the version the runtime's headers are for).
+
+```powershell
+python tools\fetch_openh264.py
+```
+
+It downloads the DLL from Cisco's own server (`ciscobinary.openh264.org`), checks it against the MD5 Cisco publishes and a pinned SHA-256, and puts it next to the game exe (`build\recomp\`, or `--dest <folder>`). It's never built from source and never committed (`openh264*.dll` is git-ignored). Without it the game runs and skips its movies.
+
+OpenH264 Video Codec provided by Cisco Systems, Inc.

@@ -66,6 +66,17 @@ def setR(n, e):
     return 'c->x[%d]=(u32)(%s);' % (n, e)
 
 
+# Koppile: immediates a patch group can change per site (patch_koppile.c, "imm" lines): the code module exports
+# swr_kimm, one XOR word per instruction of main, all zero unless a patch sets it
+KIMM_BASE, KIMM_N = 0x8005000, 0x440000
+KIMM_MOVT = {0x3D08, 0x3D88, 0x3E88, 0x3E56, 0x3C88, 0xBD08, 0x41F0}   # 1/30, 1/15, 8/30, 2pi/30, 1/60, -1/30, 30.0 (top halves)
+
+
+def kimm(g):
+    i = (g.pc - KIMM_BASE) >> 2
+    return 'swr_kimm[%d]' % i if 0 <= i < KIMM_N else None
+
+
 def wrap(cond, code):
     if not code or COND[cond] is None: return code
     return 'if(%s){ %s }' % (COND[cond], code)
@@ -495,10 +506,11 @@ def vfp_dp(g, w, cond):
     # o == 7: other
     if not op:
         v = vfp_imm((bits(w, 19, 16) << 4) | (w & 15), sz)
-        # Koppile: a single-precision 30.0 immediate becomes swr_k30 (a runtime float, 30 unless a patch group sets it,
-        # e.g. 60 FPS). Pikmin 3 Deluxe builds per-frame rates from 30.0 immediates (frames per second); baked in as a
-        # literal no data patch could reach them
-        if not sz and v == '30.0f' and os.environ.get('SWR_K30', '1') != '0': v = 'swr_k30'
+        # Koppile: a single-precision 30.0 immediate (frames per second, or a conversion that must stay 30) can be
+        # changed one site at a time by a patch group; baked in as a literal no data patch could reach it
+        if not sz and v == '30.0f':
+            k = kimm(g)
+            if k: v = 'a32_kf(0x41F00000u^%s)' % k
         return wrap(cond, '%s=%s;' % (dd, v))
     opc2 = bits(w, 19, 16); t = (w >> 7) & 1
     if opc2 == 0: return wrap(cond, ('%s=%s;' % (dd, mm)) if not t else ('%s=%s(%s);' % (dd, 'fabs' if sz else 'fabsf', mm)))
@@ -700,8 +712,11 @@ def emit(g, w):
                 k = bits(w, 22, 20)
                 if k == 0: return wrap(cond, setR(bits(w, 15, 12), lit((bits(w, 19, 16) << 12) | (w & 0xFFF))))     # movw
                 if k == 4:
-                    rd = bits(w, 15, 12)
-                    return wrap(cond, setR(rd, '(%s&0xFFFF)|%s' % (g.R(rd), lit(((bits(w, 19, 16) << 12) | (w & 0xFFF)) << 16))))
+                    rd = bits(w, 15, 12); hi = (bits(w, 19, 16) << 12) | (w & 0xFFF); v = lit(hi << 16)
+                    if hi in KIMM_MOVT:
+                        k = kimm(g)
+                        if k: v = '(%s^%s)' % (v, k)
+                    return wrap(cond, setR(rd, '(%s&0xFFFF)|%s' % (g.R(rd), v)))
                 if k == 2 and bits(w, 19, 16) == 0: return hint(g, w, cond)
                 if k in (2, 6):                                   # msr apsr, #imm
                     if (w >> 22) & 1: return None

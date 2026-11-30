@@ -29,7 +29,66 @@ static void push(u32 a, u32 v, float r){
   g_c[g_cn].addr=a; g_c[g_cn].val=v; g_c[g_cn].rate=r; g_c[g_cn].hi=0; g_cn++; }
 
 static double g_rlo, g_rhi;   /* mfil range|frange lo hi: keep u32 / float values in [lo,hi] */
+
+/* "params": the game's named tuning values. each is an object with its name pointer at +0x34 and +0x3C, a pointer to
+   itself at +0x48, and value, min, max from +0x54. all of them go to params.txt (local test output, never committed) */
+static int pname(u32 a, char* out, int cap){
+  if(a<0x08000000u || a>=0x10000000u) return 0;
+  int n=0; for(;n<cap-1;n++){ char ch=*(char*)GP(a+n); if(!ch) break; if(ch<32||ch>126) return 0; out[n]=ch; }
+  out[n]=0; return n>=2; }
+static void params_dump(void){
+  FILE* f=fopen("params.txt","w"); if(!f) return; int n=0;
+  for(u64 a=0x08000000u; a<0xC0000000ull; ){ MemBlock mb; mem_query(a,&mb); if(!mb.size) break;
+    if(mb.state!=MS_FREE && mb.state!=MS_IO && (mb.perm&PERM_W))
+      for(u64 p=mb.addr; p+0x40<=mb.addr+mb.size; p+=4){
+        u32 nm=gr32(p); if(nm<0x09000000u || nm>=0x0A000000u || gr32(p+8)!=nm || gr32(p+0x14)!=(u32)(p-0x34)) continue;
+        char s[80]; if(!pname(nm,s,sizeof s)) continue;
+        u32 o=(u32)p-0x34, v=gr32(o+0x54), lo=gr32(o+0x58), hi=gr32(o+0x5C); float fv,fl,fh; memcpy(&fv,&v,4); memcpy(&fl,&lo,4); memcpy(&fh,&hi,4);
+        fprintf(f,"%08x vt %08x owner %08x value@%08x %08x int %d float %g range int %d..%d float %g..%g  %s\n",o,gr32(o),gr32(o+0x4C),o+0x54,v,(i32)v,fv,(i32)lo,(i32)hi,fl,fh,s); n++; }
+    a=mb.addr+mb.size; }
+  fclose(f); LOG("memscan: %d named values written to params.txt\n",n); }
+
+/* "agents" finds the leaders' and Pikmin's movers (position +0x40 +0x50 +0x60, speed +0x70, dt +0x80);
+   "agrec <ms> <file>" records their positions each frontend frame for that long, with the real time */
+#define AG_MAX 256
+static u32 g_ag[AG_MAX]; static int g_nag; static FILE* g_agf; static u64 g_ag_t0, g_ag_end;
+static void ag_pos(int i, float* v){ u32 b=g_ag[i]; v[0]=*(float*)GP(b+0x40); v[1]=*(float*)GP(b+0x50); v[2]=*(float*)GP(b+0x60); }
+static void agents_find(void){
+  g_nag=0;
+  for(u64 a=0x10000000u; a<0xC0000000ull && g_nag<AG_MAX; ){ MemBlock mb; mem_query(a,&mb); if(!mb.size) break;
+    if(mb.state!=MS_FREE && mb.state!=MS_IO && (mb.perm&PERM_W))
+      for(u64 p=mb.addr; p+0x20<=mb.addr+mb.size && g_nag<AG_MAX; p+=4){
+        if(gr32(p)!=0x3E99999Au) continue; u32 dt=gr32(p+4); if(dt!=0x3D088889u && dt!=0x3C888889u) continue;
+        if((u32)p<0x7C || *(float*)GP(p-0xC)<50.f || *(float*)GP(p-0xC)>1000.f) continue;   /* speed +0x70: leaders and Pikmin */
+        g_ag[g_nag++]=(u32)p-0x7C; }
+    a=mb.addr+mb.size; }
+  LOG("memscan: %d movement records\n",g_nag);
+  for(int i=0;i<g_nag && i<24;i++){ float v[3]; ag_pos(i,v); LOG("memscan:   %08x (%g %g %g) speed %g dt %g\n",g_ag[i],v[0],v[1],v[2],*(float*)GP(g_ag[i]+0x70),*(float*)GP(g_ag[i]+0x80)); } }
+/* "dts": every stored 1/30 or 1/60 in writable memory with the 10 words before and 4 after, to dts.txt (local output) */
+static void dts_dump(void){
+  FILE* f=fopen("dts.txt","w"); if(!f) return; int n=0;
+  for(u64 a=0x10000000u; a<0xC0000000ull; ){ MemBlock mb; mem_query(a,&mb); if(!mb.size) break;
+    if(mb.state!=MS_FREE && mb.state!=MS_IO && (mb.perm&PERM_W))
+      for(u64 p=mb.addr+0x28; p+0x14<=mb.addr+mb.size && n<100000; p+=4){
+        u32 dt=gr32(p); if(dt!=0x3D088889u && dt!=0x3C888889u) continue;
+        fprintf(f,"%08x:",(u32)p);
+        for(int k=-10;k<=4;k++){ u32 w=gr32(p+4*k); float v; memcpy(&v,&w,4); fprintf(f," %08x/%.4g",w,v); }
+        fprintf(f,"\n"); n++; }
+    a=mb.addr+mb.size; }
+  fclose(f); LOG("memscan: %d stored time steps written to dts.txt\n",n); }
+void memscan_tick(void){
+  if(!g_agf) return; u64 now=plat_ns();
+  fprintf(g_agf,"%.4f",(now-g_ag_t0)*1e-9);
+  for(int i=0;i<g_nag;i++){ float v[3]; ag_pos(i,v); fprintf(g_agf,",%.3f,%.3f,%.3f",v[0],v[1],v[2]); }
+  fprintf(g_agf,"\n");
+  if(now>=g_ag_end){ fclose(g_agf); g_agf=NULL; LOG("memscan: recording done\n"); } }
+
 void memscan_cmd(const char* line){
+  if(!strncmp(line,"params",6)){ params_dump(); return; }
+  if(!strncmp(line,"dts",3)){ dts_dump(); return; }
+  if(!strncmp(line,"agents",6)){ agents_find(); return; }
+  if(!strncmp(line,"agrec",5)){ unsigned ms=3000; char fn[100]="agents.csv"; sscanf(line,"%*s %u %99s",&ms,fn); if(g_agf) return;
+    g_agf=fopen(fn,"w"); g_ag_t0=plat_ns(); g_ag_end=g_ag_t0+ms*1000000ull; return; }
   char cmd[16]={0}, op[16]={0};
   if(sscanf(line,"%15s %15s",cmd,op)<1) return;
   if(!strcmp(op,"range")||!strcmp(op,"frange")) sscanf(line,"%*s %*s %lf %lf",&g_rlo,&g_rhi);

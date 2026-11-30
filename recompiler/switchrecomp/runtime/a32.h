@@ -8,9 +8,11 @@
 #ifndef SWR_A32_H
 #define SWR_A32_H
 #include "cpu.h"
-extern float swr_k30;   /* Koppile: what the game's 30.0f VFP immediates read; defined in the code module (module.c),
-                           set by the runtime from a patch group ("k30 60", patch_koppile.c) */
+extern u32 swr_kimm[];   /* Koppile: XOR word per instruction of main for the immediates a patch group may change
+                            (module.c; set by patch_koppile.c from "imm" lines). all zero = the game's own values */
+SWR_INLINE float a32_kf(u32 b){ float f; memcpy(&f,&b,4); return f; }
 #include <math.h>
+#include <string.h>
 
 #define A32R(n) ((u32)c->x[n])
 

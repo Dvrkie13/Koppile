@@ -1,6 +1,6 @@
 # Koppile: 60 FPS for Pikmin 3 Deluxe, update 1.1.3 only. On with fps_mode=60 in Koppile.ini. EXPERIMENTAL.
 # The game counts much of its time per frame. This group presents 60 frames a second, halves the engine's
-# frame-time constants and makes the game's 30.0 immediates read 60 (k30). Findings and what's still off:
+# frame-time constants, literals and the baked-in immediates that really are time. Findings and what's still off:
 # docs/research.md, "Frame rate", and docs/progress.md.
 # Our own patch, no game data: offsets into the game's main module and the 1.1.3 words they replace.
 # Each line: module offset old new. If any old word doesn't match, the group isn't applied.
@@ -8,15 +8,45 @@
 [fps60]
 main 0148BAF0 41F00000 42700000   ; kFrameRate 30.0 -> 60.0 (read through the GOT slot main+1747008, ~110 places)
 main 0148BAF4 3D088889 3C888889   ; kFrameTime 1/30 -> 1/60 (GOT slot main+1747004, ~60 places)
-k30 60                            ; every 30.0f VFP immediate in the game (322 sites: frames per second in rate math,
-                                  ;   e.g. GameTimerMgr's step 1/(minutes*60*30) for the mission timer and the day
-                                  ;   clock) reads 60. Needs a code DLL recompiled with a32.py's swr_k30 (2026-11-25).
-                                  ;   Without k30 the timer alone can be fixed by turning the 60.0 literals at
-                                  ;   main+E0C600 and main+E0C4CC (42700000) into 120.0 (42F00000).
+; Immediates baked into the recompiled code (a32.py, swr_kimm; needs a code DLL recompiled on 2026-11-30 or later).
+; Chosen site by site: most of the game's 30.0 immediates are distances and heights, and some convert a per-frame tuning
+; value to units per second (main+C005DC and main+BF7E20 set the Pikmin's speed): those must stay 30.
+imm 00E0C3F8 41F00000 42700000   ; GameTimerMgr step 1/(minutes*60*30): mission timer, day clock
+imm 00E0C5D4 41F00000 42700000   ; the same step, other setter
+imm 00CE5634 41F00000 42700000   ; minutes to frames
+imm 00CE59BC 41F00000 42700000   ; frame index / 30 to seconds
+imm 004A0F0C 41F00000 42700000   ; frames / 30 to whole seconds
+imm 00BB2A00 41F00000 42700000   ; seconds * 30 against a frame counter
+imm 00BBC760 41F00000 42700000   ; step 1/(seconds*30)
+imm 00BBCE94 41F00000 42700000   ; step 1/(seconds*30)
+imm 00BBD054 41F00000 42700000   ; step 1/(seconds*30)
+imm 00BBD4D4 41F00000 42700000   ; step 1/(seconds*30)
+imm 00B675C0 41F00000 42700000   ; step 1/(seconds*30)
+imm 00CB52BC 41F00000 42700000   ; step 1/(seconds*30)
+imm 001F0250 41F00000 42700000   ; seconds to frames
+imm 001F0584 41F00000 42700000   ; seconds to frames
+imm 001F0CE8 41F00000 42700000   ; seconds to frames
+imm 00612F24 41F00000 42700000   ; seconds to frames
+imm 00E7F23C 41F00000 42700000   ; velocity = (position - last position) * 30
+imm 00C62864 41F00000 42700000   ; velocity = (target - position) * 30
+imm 00C62D1C 41F00000 42700000   ; velocity = (target - position) * 30
+imm 00C62140 41F00000 42700000   ; velocity = (target - position) * 30
+imm 00C1E2E0 41F00000 42700000   ; distance * 30 against a speed
+imm 00C654C4 41F00000 42700000   ; velocity = delta / frames * 30
+imm 00C65CB0 41F00000 42700000   ; frames for a jump (goes with C654C4)
+imm 00BB17C4 41F00000 42700000   ; velocity / 30 = move this frame
+imm 00BB235C 41F00000 42700000   ; velocity / 30 = move this frame
+imm 00C596E8 41F00000 42700000   ; velocity / 30 = move this frame
+imm 00B1B354 3D080000 3C880000   ; 1/30 stored by a mover constructor
+imm 00B1B444 3D080000 3C880000   ; 1/30 stored by a mover constructor
+imm 00B1B624 3D080000 3C880000   ; 1/30 stored by a mover constructor
+imm 00B1BC54 3D080000 3C880000   ; 1/30 stored by a mover constructor
+imm 00E93448 3D080000 3C880000   ; the physics world's time step ([world+230], read by its integrators)
+main 00E94448 3D088889 3C888889   ; body sleep timer: t += 1/30 (main+E94280)
 ; 1/30 timestep literals read through literal pools (data, so patchable), each checked in the generated code:
-; per-frame time accumulators (t += 1/30) or velocity * 1/30. Together they make thrown Pikmin fly at the right
-; speed at 60 (they landed in half the time before). Left alone on purpose: main+E9E734 and main+F96E48 divide
-; seconds by 1/30 into an integer keyframe index (data authored at 30), and main+A6B2D4, B65478, E94448 (unclear).
+; per-frame time accumulators (t += 1/30) or velocity * 1/30. Thrown Pikmin land later with them
+; (as measured by eye only). Left alone on purpose: main+E9E734 and main+F96E48 divide
+; seconds by 1/30 into an integer keyframe index (data authored at 30), and main+B65478 (unclear).
 main 0020F4AC 3D088889 3C888889   ; velocities * 1/30 (main+2140E0)
 main 00608290 3D088889 3C888889   ; dt chosen between 1/30 and 1.0 (main+607FBC)
 main 006771F8 3D088889 3C888889   ; t += 1/30 (main+677008)
@@ -39,4 +69,58 @@ main 00C56A44 3D088889 3C888889   ; vector * 1/30 (main+C565D0)
 main 00C6B368 3D088889 3C888889   ; t += 1/30 (main+C6B1C0)
 main 00C6B844 3D088889 3C888889   ; vector * 1/30 (main+C6B390)
 main 00D1C960 3D088889 3C888889   ; 1/30 handed to an update call (main+D1C954)
+; countdowns: t += -1/30 each frame, every one checked in the disassembly
+main 0004A07C BD088889 BC888889
+main 000DD054 BD088889 BC888889
+main 00467C30 BD088889 BC888889
+main 0096FB84 BD088889 BC888889
+main 009BA9A4 BD088889 BC888889
+main 009BBFB4 BD088889 BC888889
+main 009BCDDC BD088889 BC888889
+main 009BD6F0 BD088889 BC888889
+main 00A677FC BD088889 BC888889
+main 00A6B2DC BD088889 BC888889
+main 00A6B68C BD088889 BC888889
+main 00A6D904 BD088889 BC888889
+main 00AD5C98 BD088889 BC888889
+main 00B67154 BD088889 BC888889
+main 00B677AC BD088889 BC888889
+main 00BB2C84 BD088889 BC888889
+main 00BB2EC0 BD088889 BC888889
+main 00BB3A28 BD088889 BC888889
+main 00BB4A48 BD088889 BC888889
+main 00BBDC40 BD088889 BC888889
+main 00BFFE08 BD088889 BC888889
+main 00C01430 BD088889 BC888889
+main 00C01A38 BD088889 BC888889
+main 00C1E148 BD088889 BC888889
+main 00C1EB38 BD088889 BC888889
+main 00C1FC24 BD088889 BC888889
+main 00C2398C BD088889 BC888889
+main 00C27AF4 BD088889 BC888889
+main 00C2E3B4 BD088889 BC888889
+main 00C32ED8 BD088889 BC888889
+main 00C41244 BD088889 BC888889
+main 00C49C8C BD088889 BC888889
+main 00C5725C BD088889 BC888889
+main 00C59D94 BD088889 BC888889
+main 00C5AEC4 BD088889 BC888889
+main 00C5FD08 BD088889 BC888889
+main 00C5FFB8 BD088889 BC888889
+main 00C68A1C BD088889 BC888889
+main 00C693C0 BD088889 BC888889
+main 00C69B90 BD088889 BC888889
+main 00C8AA74 BD088889 BC888889
+main 00DC9E44 BD088889 BC888889
+; other per-frame steps
+main 00A6B2D4 3D088889 3C888889   ; speed * 1/30 and t += 1/30 in the stuck check (main+A6AFAC)
+main 00A65320 3D888889 3D088889   ; x += 1/15
+main 00C23528 3D888889 3D088889   ; x += 1/15
+main 00C23544 3D888889 3D088889   ; x += 1/15
+main 00C272F0 3D888889 3D088889   ; x += 1/15
+main 00C27318 3D888889 3D088889   ; x += 1/15
+main 00C2AA70 3D888889 3D088889   ; x += 1/15
+main 009BBC4C 3E567750 3DD67750   ; sway angle += 12 degrees
+main 00CF1BE0 3E567750 3DD67750   ; sway angle += 12 degrees
+main 00CF1BD8 3F567750 3ED67750   ; sway angle += 48 degrees
 swap 1                            ; present every vsync instead of every 2nd

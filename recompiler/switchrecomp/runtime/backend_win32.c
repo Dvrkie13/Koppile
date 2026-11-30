@@ -34,6 +34,7 @@ static void ctrl_poll(u64* mask, long* mdx, long* mdy){
   static const char* path; static int init; static u64 next;
   if(!init){ init=1; path=getenv("SWR_CTRL"); }
   if(!path) return;
+  { extern void memscan_tick(void); memscan_tick(); }
   u64 now=g_sclock;
   if(now>=next){ next=now+100000000ull;
     FILE* f=fopen(path,"rb");
@@ -50,7 +51,7 @@ static void ctrl_poll(u64* mask, long* mdx, long* mdy){
         else if(!strcmp(cmd,"press2") && sscanf(line,"%*s %llx %llu",&a,&ms)>=1){ g_ctrl2_mask=a; g_ctrl2_until=now+ms*1000000ull; }   /* player 2 (No2) holds buttons */
         else if(!strcmp(cmd,"threads")){ extern void kernel_dump_threads_stall(void); kernel_dump_threads_stall(); }
         else if(!strcmp(cmd,"watch")||!strcmp(cmd,"unwatch")||!strcmp(cmd,"trace")){ extern void watch_cmd(const char*); watch_cmd(line); }
-        else if(!strcmp(cmd,"msnap")||!strcmp(cmd,"mfil")||!strcmp(cmd,"mlist")){ extern void memscan_cmd(const char*); memscan_cmd(line); }
+        else if(!strcmp(cmd,"msnap")||!strcmp(cmd,"mfil")||!strcmp(cmd,"mlist")||!strcmp(cmd,"params")||!strcmp(cmd,"agents")||!strcmp(cmd,"dts")||!strcmp(cmd,"agrec")){ extern void memscan_cmd(const char*); memscan_cmd(line); }
         else if(!strcmp(cmd,"swap")){ extern volatile int g_swap_force; g_swap_force=atoi(line+5); LOG("ctrl: swap interval forced to %d\n",g_swap_force); }
         else if(!strcmp(cmd,"scan") && sscanf(line,"%*s %llx",&a)==1){ /* every writable guest word equal to a [lo hi] */
           unsigned long long slo=0x1000, shi=0xFFFFF000ull; sscanf(line,"%*s %*llx %llx %llx",&slo,&shi);

@@ -1,0 +1,231 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=1280">
+<title>Koppile Settings (F1)</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600;700&family=Nunito:wght@600;700;800&display=swap" rel="stylesheet">
+<!-- Koppile in-game settings mockup. Original design; not affiliated with Nintendo. -->
+<style>
+:root{--ac:#3ad8ff;--ac2:color-mix(in oklab,var(--ac) 55%,#fff);--acDim:color-mix(in oklab,var(--ac) 30%,transparent);--acGlow:color-mix(in oklab,var(--ac) 60%,transparent);--trim:color-mix(in oklab,var(--ac) 80%,#1a2a4a)}
+html,body{margin:0;height:100%;background:#000}
+body{display:flex;align-items:center;justify-content:center;font-family:Nunito,system-ui,sans-serif;color:#fff;overflow:hidden}
+#stage{position:relative;width:1280px;height:720px;overflow:hidden;transform-origin:center;background:
+ radial-gradient(ellipse at 50% 40%,#5d9a4a 0%,#2e6a34 45%,#0f2a16 100%)}
+/* fake paused game behind */
+#game{position:absolute;inset:0;filter:blur(6px) saturate(.8);opacity:.9}
+#game i{position:absolute;border-radius:50% 50% 50% 50%/60% 60% 40% 40%;background:#3f8a3c}
+#pausedHint{position:absolute;left:24px;bottom:20px;font-weight:800;font-size:15px;color:#e8f6dc;background:rgba(0,0,0,.45);padding:8px 14px;border-radius:12px}
+#pausedHint kbd{font-family:inherit;background:#fff;color:#123;border-radius:6px;padding:1px 7px;margin:0 2px}
+#dim{position:absolute;inset:0;background:rgba(4,10,20,.55);opacity:0;transition:opacity .3s}
+#dim.on{opacity:1}
+
+/* device */
+#device{position:absolute;left:50%;top:50%;width:1120px;height:640px;margin:-320px 0 0 -560px;border-radius:120px 120px 110px 110px/150px 150px 130px 130px;
+ background:linear-gradient(180deg,#fbf3dc 0%,#efe2bf 55%,#d9c79c 100%);
+ box-shadow:inset 0 6px 0 #fffaea,inset 0 -10px 0 #c4ae80,0 24px 60px rgba(0,0,0,.55);
+ transform:translateY(40px) scale(.94);opacity:0;transition:transform .35s cubic-bezier(.2,.8,.3,1.15),opacity .25s;pointer-events:none}
+#device.on{transform:none;opacity:1;pointer-events:auto}
+#trim{position:absolute;inset:26px 30px 30px 30px;border-radius:96px 96px 88px 88px/124px 124px 108px 108px;background:linear-gradient(180deg,var(--trim),color-mix(in oklab,var(--trim) 70%,#000));box-shadow:inset 0 4px 0 color-mix(in oklab,var(--ac) 50%,#fff),inset 0 -6px 0 rgba(0,0,0,.3)}
+#bezel{position:absolute;inset:44px 50px 50px 50px;border-radius:78px 78px 70px 70px/100px 100px 86px 86px;background:#0b1424;box-shadow:inset 0 0 0 3px rgba(255,255,255,.06)}
+/* little device details (original): LED, grille, lanyard notch */
+#led{position:absolute;left:96px;top:10px;width:12px;height:12px;border-radius:6px;background:var(--ac);box-shadow:0 0 10px var(--ac)}
+#grille{position:absolute;right:120px;top:10px;display:flex;gap:6px}
+#grille b{width:6px;height:6px;border-radius:3px;background:#bba878}
+#notch{position:absolute;left:50%;bottom:8px;width:90px;height:10px;margin-left:-45px;border-radius:5px;background:#cdb98a;box-shadow:inset 0 2px 0 rgba(0,0,0,.15)}
+
+/* screen */
+#screen{position:absolute;inset:58px 64px 64px 64px;border-radius:66px 66px 58px 58px/86px 86px 72px 72px;overflow:hidden;
+ background:radial-gradient(ellipse at 50% 35%,#16305a 0%,#0c1c38 60%,#08122a 100%)}
+#screen::before{content:"";position:absolute;inset:0;background-image:linear-gradient(var(--acDim) 1px,transparent 1px),linear-gradient(90deg,var(--acDim) 1px,transparent 1px);background-size:26px 26px;opacity:.22;pointer-events:none}
+#screen::after{content:"";position:absolute;inset:0;background:repeating-linear-gradient(0deg,rgba(0,0,0,.12) 0 1px,transparent 1px 3px);pointer-events:none;mix-blend-mode:multiply}
+#content{position:absolute;inset:0;display:flex;flex-direction:column;padding:22px 46px 26px;box-sizing:border-box;transform-origin:center}
+
+/* CRT boot */
+#crt{position:absolute;inset:0;pointer-events:none;display:flex;align-items:center;justify-content:center;z-index:5}
+#crt .line{width:100%;height:4px;background:var(--ac2);box-shadow:0 0 14px var(--ac),0 0 40px var(--ac);opacity:0}
+#crt .dot{position:absolute;width:140px;height:26px;border-radius:50%;background:radial-gradient(ellipse,#fff 0%,var(--ac2) 40%,transparent 72%);opacity:0}
+#screen.boot #content{animation:crtOpen .55s cubic-bezier(.2,.8,.3,1) both}
+#screen.boot #crt .line{animation:crtLine .55s ease-out both}
+#screen.boot #crt .dot{animation:crtDot .55s ease-out both}
+@keyframes crtOpen{0%{transform:scale(1,.004);filter:brightness(4)}35%{transform:scale(1,.004);filter:brightness(4)}75%{transform:scale(1,1.04);filter:brightness(1.6)}100%{transform:none;filter:none}}
+@keyframes crtLine{0%{opacity:0;transform:scaleX(.05)}18%{opacity:1;transform:scaleX(1)}45%{opacity:1}70%{opacity:0}100%{opacity:0}}
+@keyframes crtDot{0%{opacity:0}12%{opacity:1}50%{opacity:.9}80%{opacity:0}100%{opacity:0}}
+#screen.shut #content{animation:crtShut .4s ease-in both}
+#screen.shut #crt .line{animation:crtLineOff .4s ease-in both}
+@keyframes crtShut{0%{transform:none}55%{transform:scale(1,.004);filter:brightness(3)}100%{transform:scale(0,.004);filter:brightness(3)}}
+@keyframes crtLineOff{0%{opacity:0}50%{opacity:1;transform:scaleX(1)}100%{opacity:0;transform:scaleX(0)}}
+
+/* header banner */
+.banner{align-self:center;position:relative;display:flex;align-items:center;gap:10px;margin-bottom:12px}
+.banner .bx{width:18px;height:34px;position:relative}
+.banner .bx::before,.banner .bx::after{content:"";position:absolute;width:12px;height:12px;border:3px solid var(--ac);border-width:0 0 3px 3px;transform:rotate(45deg);left:4px;top:9px;filter:drop-shadow(0 0 4px var(--ac))}
+.banner .bx::after{left:10px;opacity:.5}
+.banner .bx.r{transform:scaleX(-1)}
+.banner h1{margin:0;font-family:Fredoka,Nunito,sans-serif;font-weight:600;font-size:24px;letter-spacing:1px;padding:5px 30px;border:2.5px solid var(--ac);border-radius:12px;background:rgba(8,20,40,.7);box-shadow:0 0 12px var(--acGlow),inset 0 0 10px var(--acDim);text-shadow:0 0 8px var(--acGlow)}
+
+/* tabs */
+#tabs{display:flex;gap:8px;justify-content:center;position:relative;z-index:2}
+.tab{display:flex;align-items:center;gap:8px;font-family:Fredoka,Nunito,sans-serif;font-size:17px;font-weight:600;color:#cfe8f8;background:rgba(10,24,48,.85);border:2px solid var(--acDim);border-bottom:0;border-radius:14px 14px 0 0;padding:9px 16px 11px;cursor:pointer;min-height:44px;box-sizing:border-box}
+.tab svg{width:20px;height:20px;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.tab:hover{color:#fff;border-color:var(--acGlow)}
+.tab[aria-selected=true]{color:#fff;background:#0e2244;border-color:var(--ac);box-shadow:0 -4px 14px var(--acDim);transform:translateY(2px)}
+.tab:focus-visible,.seg button:focus-visible,.ctl:focus-visible,.bigbtn:focus-visible,.swatch:focus-visible,.pbtn:focus-visible{outline:3px solid #fff;outline-offset:2px}
+
+/* panel */
+#panel{flex:1;min-height:0;position:relative;border:2.5px solid var(--ac);border-radius:28px;background:rgba(8,20,42,.78);box-shadow:0 0 18px var(--acDim),inset 0 0 24px rgba(0,0,0,.35);display:flex;flex-direction:column;overflow:hidden}
+#rows{flex:1;overflow-y:auto;padding:16px 26px 18px;display:flex;flex-direction:column;gap:6px;scrollbar-width:thin;scrollbar-color:var(--ac) transparent}
+.row{display:flex;align-items:center;gap:16px;min-height:48px;padding:4px 14px;border-radius:14px}
+.row:hover{background:rgba(255,255,255,.04)}
+.row label,.row .lbl{flex:1;font-size:17px;font-weight:800;color:#eaf6ff}
+.seg{display:flex;border:2px solid var(--acDim);border-radius:12px;overflow:hidden}
+.seg button{font:inherit;font-weight:800;font-size:15px;color:#bcd6ea;background:transparent;border:0;padding:0 14px;min-height:38px;cursor:pointer;border-left:1.5px solid var(--acDim)}
+.seg button:first-child{border-left:0}
+.seg button[aria-pressed=true]{background:var(--ac);color:#06162c;text-shadow:none}
+.ctl{font:inherit;font-weight:800;font-size:15px;color:#eaf6ff;background:rgba(10,30,60,.9);border:2px solid var(--acDim);border-radius:12px;padding:0 12px;min-height:40px;min-width:240px}
+.sw{position:relative;width:58px;height:32px;flex:none}
+.sw input{position:absolute;inset:0;margin:0;opacity:0;cursor:pointer}
+.sw span{position:absolute;inset:0;border-radius:16px;border:2px solid var(--acDim);background:rgba(10,30,60,.9);transition:background .2s;pointer-events:none}
+.sw span::after{content:"";position:absolute;left:3px;top:3px;width:22px;height:22px;border-radius:11px;background:#9fb6c8;transition:transform .2s,background .2s}
+.sw input:checked+span{background:color-mix(in oklab,var(--ac) 35%,#0a1e3c);border-color:var(--ac)}
+.sw input:checked+span::after{transform:translateX(26px);background:var(--ac);box-shadow:0 0 8px var(--ac)}
+.sw input:focus-visible+span{outline:3px solid #fff;outline-offset:2px}
+.sld{display:flex;align-items:center;gap:12px}
+.sld input{width:240px;accent-color:var(--ac)}
+.sld output{width:56px;text-align:right;font-weight:800;color:var(--ac2)}
+.pbtn{font:inherit;font-weight:800;font-size:15px;color:#fff;background:transparent;border:2px solid var(--ac);border-radius:14px;padding:0 16px;min-height:40px;cursor:pointer;box-shadow:inset 0 0 10px var(--acDim)}
+.pbtn:hover{background:var(--acDim)}
+.btns{display:flex;gap:8px}
+.warn{display:flex;align-items:center;gap:14px;margin:2px 0 8px;padding:12px 16px;border-radius:16px;border:2px solid #ffb347;background:rgba(255,170,60,.1);color:#ffe2b8;font-weight:800}
+.warn svg{flex:none}
+.warn span{flex:1}
+.caps{display:flex;gap:10px}
+.cap{display:flex;flex-direction:column;align-items:center;gap:4px;font-size:12px;font-weight:800;color:#bcd6ea}
+.cap input{width:44px;height:36px;border:2px solid var(--acDim);border-radius:10px;background:none;padding:2px;cursor:pointer}
+.sep{height:1px;background:var(--acDim);margin:6px 14px}
+/* extras */
+.grid{flex:1;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:22px;padding:30px 34px}
+.bigbtn{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;border:2.5px solid var(--acDim);border-radius:24px;background:rgba(10,28,56,.7);color:#9fb6c8;font-family:Fredoka,Nunito,sans-serif;font-size:22px;font-weight:600;cursor:not-allowed}
+.bigbtn svg{width:96px;height:96px;stroke:color-mix(in oklab,var(--ac) 55%,#5a6a80);fill:none;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round;opacity:.7}
+.bigbtn em{font-style:normal;font-family:Nunito,sans-serif;font-size:13px;font-weight:800;letter-spacing:1.5px;text-transform:uppercase;color:#06162c;background:color-mix(in oklab,var(--ac) 70%,#8aa);padding:4px 12px;border-radius:999px}
+/* footer */
+#foot{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:12px}
+#theme{display:flex;align-items:center;gap:10px;font-weight:800;font-size:14px;color:#bcd6ea}
+.swatch{width:28px;height:28px;border-radius:14px;border:2px solid rgba(255,255,255,.5);cursor:pointer;padding:0}
+.swatch[aria-pressed=true]{border-color:#fff;box-shadow:0 0 0 2px var(--ac),0 0 10px var(--ac)}
+#customColor{width:40px;height:30px;border:2px solid rgba(255,255,255,.5);border-radius:8px;background:none;padding:1px;cursor:pointer}
+#keys{display:flex;gap:14px;font-size:13px;font-weight:800;color:#bcd6ea}
+#keys b{display:inline-flex;align-items:center;justify-content:center;min-width:22px;height:22px;padding:0 5px;border-radius:11px;background:#e8f2fa;color:#0b1a30;margin-right:5px;font-size:12px}
+#toast{position:absolute;left:50%;bottom:86px;transform:translateX(-50%);background:var(--ac);color:#06162c;font-weight:800;padding:8px 16px;border-radius:12px;opacity:0;transition:opacity .2s;pointer-events:none;z-index:6}
+#toast.on{opacity:1}
+@media (prefers-reduced-motion:reduce){#screen.boot #content,#screen.boot #crt .line,#screen.boot #crt .dot,#screen.shut #content,#screen.shut #crt .line{animation:none}#device{transition:none}}
+</style>
+</head>
+<body>
+<div id="stage">
+ <div id="game" aria-hidden="true"></div>
+ <p id="pausedHint">Press <kbd>F1</kbd> to open settings</p>
+ <div id="dim"></div>
+ <div id="device" role="dialog" aria-modal="true" aria-label="Koppile settings" aria-hidden="true">
+  <div id="led"></div><div id="grille"><b></b><b></b><b></b><b></b><b></b></div><div id="notch"></div>
+  <div id="trim"></div><div id="bezel"></div>
+  <div id="screen">
+   <div id="crt"><div class="line"></div><div class="dot"></div></div>
+   <div id="content">
+    <div class="banner"><span class="bx"></span><h1>Settings</h1><span class="bx r"></span></div>
+    <div id="tabs" role="tablist" aria-label="Settings sections"></div>
+    <div id="panel" role="tabpanel"></div>
+    <div id="foot">
+     <div id="theme"><span>Accent</span><span id="swatches"></span><input type="color" id="customColor" value="#3ad8ff" aria-label="Custom accent color"></div>
+     <div id="keys"><span><b>F1</b>Close</span><span><b>Q</b><b>E</b>Change tab</span><span><b>Esc</b>Back</span></div>
+    </div>
+   </div>
+   <div id="toast" role="status"></div>
+  </div>
+ </div>
+</div>
+<script>
+const TABS=[["Display", "display", [["seg", "Window mode", ["Windowed", "Borderless", "Fullscreen"], 1], ["sel", "Resolution", ["Native (match monitor)", "1280 \u00d7 720", "1600 \u00d7 900", "1920 \u00d7 1080", "2560 \u00d7 1440", "3840 \u00d7 2160"], 0], ["sel", "Monitor", ["Monitor 1 (primary)", "Monitor 2"], 0], ["seg", "Frame rate", ["30", "60", "Uncapped"], 1], ["tog", "VSync", true], ["seg", "Aspect ratio", ["16:9", "Stretch", "Ultrawide"], 0], ["sld", "Brightness", 0, 100, 50, ""], ["tog", "Show FPS counter", false]]], ["Graphics", "graphics", [["seg", "Render scale", ["1x", "1.5x", "2x", "3x", "4x", "Window"], 2], ["sel", "Anti-aliasing", ["Off", "FXAA", "SMAA", "MSAA 2x", "MSAA 4x"], 2], ["sel", "Texture filtering", ["Default", "Anisotropic 2x", "Anisotropic 4x", "Anisotropic 8x", "Anisotropic 16x"], 4], ["seg", "Shadow quality", ["Default", "High"], 1], ["seg", "Draw distance", ["Default", "Extended"], 1], ["tog", "Depth of field", true], ["tog", "Bloom", true], ["sel", "Graphics backend", ["Vulkan"], 0], ["tog", "Texture packs", true]]], ["Gameplay", "gameplay", [["seg", "Text speed", ["Slow", "Normal", "Fast"], 1], ["tog", "Subtitles", true], ["sel", "Language", ["English", "Fran\u00e7ais", "Espa\u00f1ol", "Deutsch", "Italiano", "Nederlands", "\u65e5\u672c\u8a9e"], 0], ["tog", "Skip seen cutscenes", false], ["tog", "Show timer", true], ["tog", "Show radar", true], ["tog", "Show squad count", true], ["tog", "Pause when window loses focus", true], ["sld", "Pikmin limit", 100, 250, 100, ""]]], ["Controls", "controls", [["seg", "Control scheme", ["Controller", "Keyboard + mouse"], 1], ["btn", "Remap buttons", ["Controller\u2026", "Keyboard\u2026", "Reset to defaults"]], ["sld", "Mouse aim sensitivity", 1, 20, 10, ""], ["sld", "Camera sensitivity X", 1, 20, 10, ""], ["sld", "Camera sensitivity Y", 1, 20, 10, ""], ["tog", "Invert camera X", false], ["tog", "Invert camera Y", false], ["sld", "Left stick dead zone", 0, 40, 12, "%"], ["sld", "Right stick dead zone", 0, 40, 12, "%"], ["tog", "Vibration", true], ["sld", "Vibration strength", 0, 100, 70, "%"], ["sel", "Button prompts", ["Xbox", "PlayStation", "Nintendo", "Keyboard"], 0], ["sel", "Player 1 device", ["Keyboard + mouse", "Gamepad 1"], 0]]], ["Cheats", "cheats", [["warn", "Cheats can affect your save. Back up first.", "Open save manager"], ["seg", "Day length", ["Normal", "1.5x", "2x", "3x", "Endless"], 0], ["tog", "Immortal Pikmin", false], ["seg", "Walk speed", ["1x", "1.25x", "1.5x", "2x"], 0], ["tog", "Faster plucking", false], ["tog", "Faster carrying", false], ["tog", "Infinite juice", false], ["tog", "Infinite sprays", false], ["tog", "Captains can't be knocked out", false], ["btn", "Unlock all areas / missions", ["Unlock for this file\u2026"]]]], ["Silly", "silly", [["seg", "Pikmin size", ["Tiny", "Small", "Normal", "Big", "Huge"], 2], ["seg", "Captain size", ["Tiny", "Small", "Normal", "Big"], 2], ["seg", "Enemy size", ["Normal", "Big", "HUGE"], 0], ["caps", "Captain suit colors", [["Alph", "#3f7ed8"], ["Brittany", "#e06aa0"], ["Charlie", "#e0b020"], ["Olimar", "#e85040"], ["Louie", "#3fa060"]]], ["tog", "Pikmin color shuffle", false], ["tog", "Giant fruit", false], ["tog", "Big head mode", false], ["tog", "Squeaky voices", false], ["tog", "Low gravity throws", false], ["tog", "Rainbow leaves", false]]], ["Extras", "extras", []]];
+const ICONS={
+ display:'<svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>',
+ graphics:'<svg viewBox="0 0 24 24"><path d="M12 3l2.5 5 5.5.8-4 3.9.9 5.5L12 15.6 7.1 18.2 8 12.7 4 8.8 9.5 8z"/></svg>',
+ gameplay:'<svg viewBox="0 0 24 24"><path d="M12 21c0-6 0-9 0-13"/><path d="M12 13c-3 0-6-2-7-5 3 0 6 2 7 5zM12 9c3 0 6-2 7-5-3 0-6 2-7 5z"/></svg>',
+ controls:'<svg viewBox="0 0 24 24"><path d="M6 8h12a4 4 0 0 1 4 4v1a3 3 0 0 1-5.4 1.8L15 13H9l-1.6 1.8A3 3 0 0 1 2 13v-1a4 4 0 0 1 4-4z"/><path d="M7 10.5v3M5.5 12h3"/><circle cx="16" cy="11" r=".6"/><circle cx="18" cy="13" r=".6"/></svg>',
+ cheats:'<svg viewBox="0 0 24 24"><path d="M12 3l7 3v5c0 5-3 8-7 10-4-2-7-5-7-10V6z"/><path d="M9 12l2 2 4-4"/></svg>',
+ silly:'<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M8 14c1.2 1.6 2.5 2.4 4 2.4s2.8-.8 4-2.4"/><circle cx="9" cy="10" r=".7"/><circle cx="15" cy="10" r=".7"/></svg>',
+ extras:'<svg viewBox="0 0 24 24"><rect x="3" y="3" width="8" height="8" rx="2"/><rect x="13" y="3" width="8" height="8" rx="2"/><rect x="3" y="13" width="8" height="8" rx="2"/><path d="M17 13v8M13 17h8"/></svg>'};
+const EXTRAS=[
+ ["Multiplayer",'<svg viewBox="0 0 96 96"><circle cx="34" cy="34" r="12"/><circle cx="64" cy="38" r="10"/><path d="M12 76c2-14 11-22 22-22s20 8 22 22M50 76c1-11 7-18 14-18s13 7 14 18"/></svg>'],
+ ["3D Gallery",'<svg viewBox="0 0 96 96"><path d="M48 14l30 16v36L48 82 18 66V30z"/><path d="M18 30l30 16 30-16M48 46v36"/><path d="M30 86c6 4 12 5 18 5s12-1 18-5" opacity=".6"/></svg>'],
+ ["VR Mode",'<svg viewBox="0 0 96 96"><path d="M14 34h68a6 6 0 0 1 6 6v18a6 6 0 0 1-6 6H62l-8-10h-12l-8 10H14a6 6 0 0 1-6-6V40a6 6 0 0 1 6-6z"/><circle cx="30" cy="49" r="7"/><circle cx="66" cy="49" r="7"/></svg>']];
+const PRESETS=["#3ad8ff","#4cf08a","#ffb347","#ff5c8a","#b98cff","#ffe14a"];
+const WARN='<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#ffb347" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l10 18H2z"/><path d="M12 10v5M12 18v.5"/></svg>';
+const st=(k,d)=>{try{const v=JSON.parse(localStorage.getItem('koppile.settings')||'{}');return k in v?v[k]:d}catch(e){return d}};
+const save=(k,v)=>{try{const o=JSON.parse(localStorage.getItem('koppile.settings')||'{}');o[k]=v;localStorage.setItem('koppile.settings',JSON.stringify(o))}catch(e){}};
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const $=id=>document.getElementById(id);
+const tabsEl=$('tabs'),panel=$('panel');let cur=st('tab',0);let uid=0;
+
+function rowHTML(r,tk){
+ const t=r[0],key=tk+'.'+r[1],id='c'+(uid++);
+ if(t==='seg'){const v=st(key,r[2][r[3]]);return `<div class="row"><span class="lbl" id="${id}">${esc(r[1])}</span><div class="seg" role="group" aria-labelledby="${id}">${r[2].map(o=>`<button type="button" data-k="${esc(key)}" data-v="${esc(o)}" aria-pressed="${o===v}">${esc(o)}</button>`).join('')}</div></div>`}
+ if(t==='sel'){const v=st(key,r[2][r[3]]);return `<div class="row"><label for="${id}">${esc(r[1])}</label><select class="ctl" id="${id}" data-k="${esc(key)}">${r[2].map(o=>`<option ${o===v?'selected':''}>${esc(o)}</option>`).join('')}</select></div>`}
+ if(t==='tog'){const v=st(key,r[2]);return `<div class="row"><label for="${id}">${esc(r[1])}</label><span class="sw"><input type="checkbox" role="switch" id="${id}" data-k="${esc(key)}" ${v?'checked':''}><span></span></span></div>`}
+ if(t==='sld'){const v=st(key,r[4]);return `<div class="row"><label for="${id}">${esc(r[1])}</label><span class="sld"><input type="range" id="${id}" data-k="${esc(key)}" min="${r[2]}" max="${r[3]}" value="${v}" data-u="${r[5]}"><output for="${id}">${v}${r[5]}</output></span></div>`}
+ if(t==='btn')return `<div class="row"><span class="lbl">${esc(r[1])}</span><span class="btns">${r[2].map(b=>`<button type="button" class="pbtn" data-toast="${esc(b.replace('…',''))}: opens in the real build">${esc(b)}</button>`).join('')}</span></div>`;
+ if(t==='warn')return `<div class="warn">${WARN}<span>${esc(r[1])}</span><button type="button" class="pbtn" data-toast="Opens the save manager">${esc(r[2])}</button></div>`;
+ if(t==='caps')return `<div class="row"><span class="lbl">${esc(r[1])}</span><span class="caps">${r[2].map(([n,c])=>{const k=key+'.'+n;return `<label class="cap">${esc(n)}<input type="color" data-k="${esc(k)}" value="${st(k,c)}" aria-label="${esc(n)} suit color"></label>`}).join('')}</span></div>`;
+ return '';
+}
+function render(){
+ tabsEl.innerHTML=TABS.map((t,i)=>`<button type="button" class="tab" role="tab" id="tab${i}" aria-selected="${i===cur}" tabindex="${i===cur?0:-1}">${ICONS[t[1]]}${t[0]}</button>`).join('');
+ panel.setAttribute('aria-labelledby','tab'+cur);
+ const t=TABS[cur];
+ if(t[1]==='extras'){panel.innerHTML=`<div class="grid">${EXTRAS.map(([n,s])=>`<button type="button" class="bigbtn" aria-disabled="true" data-toast="${n} is coming soon">${s}<span>${n}</span><em>Coming soon</em></button>`).join('')}</div>`;return}
+ panel.innerHTML=`<div id="rows">${t[2].map(r=>rowHTML(r,t[1])).join('')}</div>`;
+}
+function pick(i){cur=(i+TABS.length)%TABS.length;save('tab',cur);render();$('tab'+cur).focus()}
+tabsEl.addEventListener('click',e=>{const b=e.target.closest('.tab');if(b)pick(+b.id.slice(3))});
+tabsEl.addEventListener('keydown',e=>{if(e.key==='ArrowRight')pick(cur+1);if(e.key==='ArrowLeft')pick(cur-1)});
+panel.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;
+ if(b.dataset.k){b.parentElement.querySelectorAll('button').forEach(x=>x.setAttribute('aria-pressed',x===b));save(b.dataset.k,b.dataset.v);}
+ if(b.dataset.toast)toast(b.dataset.toast)});
+panel.addEventListener('input',e=>{const el=e.target,k=el.dataset.k;if(!k)return;
+ if(el.type==='checkbox')save(k,el.checked);else{save(k,el.value);if(el.type==='range')el.nextElementSibling.textContent=el.value+(el.dataset.u||'')}});
+let tt;function toast(m){const t=$('toast');t.textContent=m;t.classList.add('on');clearTimeout(tt);tt=setTimeout(()=>t.classList.remove('on'),1600)}
+
+// accent color
+function setAccent(c){document.documentElement.style.setProperty('--ac',c);save('accent',c);$('customColor').value=c;
+ document.querySelectorAll('.swatch').forEach(s=>s.setAttribute('aria-pressed',s.dataset.c.toLowerCase()===c.toLowerCase()))}
+$('swatches').innerHTML=PRESETS.map(c=>`<button type="button" class="swatch" data-c="${c}" style="background:${c}" aria-label="Accent ${c}"></button>`).join('');
+$('swatches').addEventListener('click',e=>{const s=e.target.closest('.swatch');if(s)setAccent(s.dataset.c)});
+$('customColor').addEventListener('input',e=>setAccent(e.target.value));
+$('swatches').style.display='inline-flex';$('swatches').style.gap='8px';
+
+// open/close with CRT animation
+const device=$('device'),screen=$('screen'),dim=$('dim');let open=false,busy=false,lastFocus=null;
+function openMenu(){if(open||busy)return;open=true;lastFocus=document.activeElement;device.classList.add('on');dim.classList.add('on');device.setAttribute('aria-hidden','false');
+ screen.classList.remove('shut');void screen.offsetWidth;screen.classList.add('boot');setTimeout(()=>{const t=$('tab'+cur);t&&t.focus()},300)}
+function closeMenu(){if(!open||busy)return;busy=true;screen.classList.remove('boot');void screen.offsetWidth;screen.classList.add('shut');
+ setTimeout(()=>{device.classList.remove('on');dim.classList.remove('on');device.setAttribute('aria-hidden','true');screen.classList.remove('shut');open=false;busy=false;lastFocus&&lastFocus.focus&&lastFocus.focus()},matchMedia('(prefers-reduced-motion: reduce)').matches?0:380)}
+addEventListener('keydown',e=>{
+ if(e.key==='F1'){e.preventDefault();open?closeMenu():openMenu();return}
+ if(!open)return;
+ if(e.key==='Escape'){e.preventDefault();closeMenu()}
+ const tag=(e.target.tagName||'');if(tag==='INPUT'&&e.target.type!=='checkbox'&&e.target.type!=='range')return;
+ if(e.key==='q'||e.key==='Q')pick(cur-1);if(e.key==='e'||e.key==='E')pick(cur+1);
+});
+$('pausedHint').addEventListener('click',openMenu);
+// focus trap
+device.addEventListener('keydown',e=>{if(e.key!=='Tab')return;const f=[...device.querySelectorAll('button,select,input')].filter(x=>!x.disabled&&x.offsetParent);if(!f.length)return;
+ if(e.shiftKey&&document.activeElement===f[0]){e.preventDefault();f[f.length-1].focus()}else if(!e.shiftKey&&document.activeElement===f[f.length-1]){e.preventDefault();f[0].focus()}});
+// scale to window
+const stage=$('stage');function fit(){stage.style.transform='scale('+Math.min(innerWidth/1280,innerHeight/720,1.5)+')'}addEventListener('resize',fit);fit();
+// placeholder paused-game blobs
+(()=>{const g=$('game');let s=7;const r=()=>(s=(s*9301+49297)%233280)/233280;for(let i=0;i<26;i++){const el=document.createElement('i');const w=120+r()*260;el.style.cssText=`left:${r()*1280-100}px;top:${r()*720-100}px;width:${w}px;height:${w*0.45}px;transform:rotate(${r()*360}deg);background:${['#3f8a3c','#6fb446','#2a6a30','#9ed06a'][i%4]}`;g.appendChild(el)}})();
+setAccent(st('accent',PRESETS[0]));render();
+if(location.hash==='#open')openMenu();
+</script>
+</body>
+</html>

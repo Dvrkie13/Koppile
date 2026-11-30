@@ -81,7 +81,8 @@ KSCALE = {0xDE3D00, 0xDE3D18,             # the rate in the animation frame calc
           0x671908, 0x762580, 0x784EF8,
           # reads of the global frame time (1/30) that only go to per-frame units and back
           0x5E73C, 0x28E7E8, 0x291EAC, 0x304208, 0x3CB484, 0x3CB638,
-          0x643654, 0x6C1F9C, 0x7C46DC, 0x81C5C8, 0x9793B0, 0x979704, 0x978038}
+          0x643654, 0x6C1F9C, 0x7C46DC, 0x81C5C8, 0x9793B0, 0x979704, 0x978038,
+          0x367B88}                       # one creature's acceleration per frame
 
 
 def kimm(g):
@@ -760,7 +761,13 @@ def emit(g, w):
 _cache = {}
 
 
+KHOOK = 0x109A8       # main: the constructor of the game's named tuning values; the runtime can note each one (swr_khook)
+
+
 def emit_static(w, pc):
+    if pc - KIMM_BASE == KHOOK:
+        res = emit(Ctx(pc), w); assert isinstance(res, str)
+        return 'if(swr_khook) swr_khook(c); ' + res
     if pc - KIMM_BASE in KSCALE:
         g = Ctx(pc); res = emit(g, w); d = (bits(w, 15, 12) << 1) | ((w >> 22) & 1)
         assert isinstance(res, str) and bits(w, 11, 8) == 10, 'not a single-precision load at %X' % pc

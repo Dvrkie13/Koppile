@@ -8,6 +8,7 @@
 #ifndef SWR_A32_H
 #define SWR_A32_H
 #include "cpu.h"
+extern void (*swr_khook)(CPU*);   /* Koppile: called when a named tuning value is built (frames_koppile.c), or NULL */
 extern u32 swr_kimm[];   /* Koppile: XOR word per instruction of main for the immediates a patch group may change
                             (module.c; set by patch_koppile.c from "imm" lines). all zero = the game's own values */
 SWR_INLINE float a32_kf(u32 b){ float f; memcpy(&f,&b,4); return f; }

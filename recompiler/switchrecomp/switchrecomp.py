@@ -149,6 +149,7 @@ def gen_module(prog, mods, npdm, outdir, title, chunk_instrs, say, cg=codegen):
     L.append('static SwrModule MOD;')
     # Koppile: per-site immediates (a32.py, kimm); the runtime sets them from a patch group ("imm" lines)
     L.append('SWR_EXPORT u32 swr_kimm[0x440000];')
+    L.append('SWR_EXPORT void (*swr_khook)(CPU*);')
     L.append('SWR_EXPORT const SwrModule* swr_module(void){')
     L.append(' for(u32 i=0;i<%d;i++){ ENT_ADDR[i]=0x%XULL+ENT_OFF[i]; ENT_PTR[i]=FNS[ENT_FN[i]]; }' % (len(ents), nxloader.CODE_BASE))
     L.append(' swr_interp_entry=swr_interp;')
@@ -290,7 +291,7 @@ def build_runtime(cc, out, target_win, backend, say, opt='2'):
     # (tools/fetch_openh264.py). Nothing of OpenH264 is built or linked
     if not h264 and target_win and backend == 'win32' and not os.environ.get('SWR_NO_OH264_DLL'):
         h264 = True; h264_libs = []; srcs += [os.path.join(RT, 'oh264_koppile.c')]
-    srcs += [os.path.join(RT, 'host1x.c'), os.path.join(RT, 'snxvk_glue.c'), os.path.join(RT, 'patch_koppile.c')]
+    srcs += [os.path.join(RT, 'host1x.c'), os.path.join(RT, 'snxvk_glue.c'), os.path.join(RT, 'patch_koppile.c'), os.path.join(RT, 'frames_koppile.c')]
     # renderer=vulkan_native (v190 test): ScarletNX's GPU front end + Vulkan renderer (GPL-3.0), prebuilt in runtime/snxvk
     snxvk = os.path.join(RT, 'snxvk', 'libsnxvk.a')
     snxvk = snxvk if os.path.isfile(snxvk) and target_win and backend == 'win32' and not os.environ.get('SWR_NO_SNXVK') else None

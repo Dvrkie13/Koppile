@@ -4,6 +4,7 @@
    Patch files (patches/*.txt next to the exe, copied from the repo's patches/ folder) hold groups:
      [fps60]
      main 0148BAF4 3D088889 3C888889   ; module, offset in the module, the 1.1.3 word, the new word
+     frames 2                          ; multiply the named values that count frames (frames_koppile.c)
      swap 1                            ; present interval to use instead of the game's
      imm 00C005DC 41F00000 42700000    ; an immediate baked into the code: offset in main of the vmov.f32 #30.0 or
                                        ; of the movt, the old value, the new one (movt: only the top half changes),
@@ -42,6 +43,7 @@ static int imm_ok(u32 w, u32 old){
   if((w&0x0FF00000u)==0x03400000u) return (((w>>4)&0xF000u)|(w&0xFFFu))==old>>16;   /* movt */
   if(old==0x3F800000u) return (w&0x0F300F00u)==0x0D100A00u || (w&0x0FBF0FFFu)==0x0EB70A00u;   /* a scaled site (a32.py KSCALE): vldr sd / vmov.f32 sd, #1.0 */
   return 0; }
+static int g_grp_frames;
 static void apply_group(const char* file, const char* group, PLine* pl, int n, int swap, const char* modname, u64 base){
   int mine=0; for(int i=0;i<n;i++) if(!strcmp(pl[i].mod,modname)) mine++;
   if(!mine && !swap) return;
@@ -54,6 +56,7 @@ static void apply_group(const char* file, const char* group, PLine* pl, int n, i
     if(!pl[i].imm) memcpy(GP(base+pl[i].off),&pl[i].neu,4);
     else if(tab && pl[i].off/4<0x440000u) tab[pl[i].off/4]=pl[i].old^pl[i].neu; }
   if(mine) LOG("patch [%s]: %d words and %d immediates in %s\n",group,mine-nimm,tab?nimm:0,modname);
+  if(g_grp_frames>1 && !strcmp(modname,"main")){ extern void koppile_frames_start(int,u64); koppile_frames_start(g_grp_frames,base); }
   if(swap && !strcmp(modname,"main")){ extern volatile int g_swap_force; g_swap_force=swap; LOG("patch [%s]: present interval %d\n",group,swap); } }
 
 static void apply_file(const char* path, const char* modname, u64 base){
@@ -65,9 +68,10 @@ static void apply_file(const char* path, const char* modname, u64 base){
     if(!got || line[0]=='['){
       if(group[0] && group_on(group)) apply_group(path,group,pl,n,swap,modname,base);
       if(!got) break;
-      char* e=strchr(line,']'); if(e) *e=0; snprintf(group,sizeof group,"%s",line+1); n=0; swap=0; continue; }
+      char* e=strchr(line,']'); if(e) *e=0; snprintf(group,sizeof group,"%s",line+1); n=0; swap=0; g_grp_frames=0; continue; }
     char m[16]; unsigned off, old, neu; int s;
     if(sscanf(line," swap %d",&s)==1) swap=s;
+    else if(sscanf(line," frames %d",&s)==1) g_grp_frames=s;
     else if(sscanf(line," imm %x %x %x",&off,&old,&neu)==3 && n<PL_MAX){ strcpy(pl[n].mod,"main"); pl[n].off=off; pl[n].old=old; pl[n].neu=neu; pl[n].imm=1; n++; }
     else if(sscanf(line," %15s %x %x %x",m,&off,&old,&neu)==4 && n<PL_MAX){ pl[n].imm=0; snprintf(pl[n].mod,sizeof pl[n].mod,"%s",m); pl[n].off=off; pl[n].old=old; pl[n].neu=neu; n++; }
   }

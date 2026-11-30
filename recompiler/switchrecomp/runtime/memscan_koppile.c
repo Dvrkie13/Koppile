@@ -48,22 +48,36 @@ static void params_dump(void){
     a=mb.addr+mb.size; }
   fclose(f); LOG("memscan: %d named values written to params.txt\n",n); }
 
+/* "pset <name> <value>": sets every named tuning value with that name (its vtable says int or float: an int value is
+   taken as float when the current one looks like one). a test of what a value does, not a patch */
+static void param_set(const char* line){
+  char name[80]; double val; if(sscanf(line,"%*s %79s %lf",name,&val)!=2) return; int n=0;
+  for(u64 a=0x08000000u; a<0xC0000000ull; ){ MemBlock mb; mem_query(a,&mb); if(!mb.size) break;
+    if(mb.state!=MS_FREE && mb.state!=MS_IO && (mb.perm&PERM_W))
+      for(u64 p=mb.addr; p+0x40<=mb.addr+mb.size; p+=4){
+        u32 nm=gr32(p); if(nm<0x09000000u || nm>=0x0A000000u || gr32(p+8)!=nm || gr32(p+0x14)!=(u32)(p-0x34)) continue;
+        char s[80]; if(!pname(nm,s,sizeof s) || strcmp(s,name)) continue;
+        u32 o=(u32)p-0x34, v=gr32(o+0x54); int isf= v>=0x3A000000u || v==0; u32 w; if(isf && v){ float f=(float)val; memcpy(&w,&f,4); } else w=(u32)(i32)val;
+        memcpy(GP(o+0x54),&w,4); n++; LOG("memscan: %s at %08x: %08x -> %08x\n",name,o,v,w); }
+    a=mb.addr+mb.size; }
+  LOG("memscan: %s set in %d places\n",name,n); }
 /* "agents" finds the leaders' and Pikmin's movers (position +0x40 +0x50 +0x60, speed +0x70, dt +0x80);
    "agrec <ms> <file>" records their positions each frontend frame for that long, with the real time */
-#define AG_MAX 256
-static u32 g_ag[AG_MAX]; static int g_nag; static FILE* g_agf; static u64 g_ag_t0, g_ag_end;
+#define AG_MAX 1024
+static u32 g_ag[AG_MAX]; static int g_nag; static FILE* g_agf; static u64 g_ag_t0, g_ag_end, g_ag_f0;
 static void ag_pos(int i, float* v){ u32 b=g_ag[i]; v[0]=*(float*)GP(b+0x40); v[1]=*(float*)GP(b+0x50); v[2]=*(float*)GP(b+0x60); }
-static void agents_find(void){
+static void agents_find(const char* line){
   g_nag=0;
   for(u64 a=0x10000000u; a<0xC0000000ull && g_nag<AG_MAX; ){ MemBlock mb; mem_query(a,&mb); if(!mb.size) break;
     if(mb.state!=MS_FREE && mb.state!=MS_IO && (mb.perm&PERM_W))
       for(u64 p=mb.addr; p+0x20<=mb.addr+mb.size && g_nag<AG_MAX; p+=4){
         if(gr32(p)!=0x3E99999Au) continue; u32 dt=gr32(p+4); if(dt!=0x3D088889u && dt!=0x3C888889u) continue;
-        if((u32)p<0x7C || *(float*)GP(p-0xC)<50.f || *(float*)GP(p-0xC)>1000.f) continue;   /* speed +0x70: leaders and Pikmin */
+        if((u32)p<0x7C || *(float*)GP(p-0xC)<1.f || *(float*)GP(p-0xC)>1000.f) continue;   /* speed +0x70 (Pikmin 120-170; others keep the default 2) */
         g_ag[g_nag++]=(u32)p-0x7C; }
     a=mb.addr+mb.size; }
   LOG("memscan: %d movement records\n",g_nag);
-  for(int i=0;i<g_nag && i<24;i++){ float v[3]; ag_pos(i,v); LOG("memscan:   %08x (%g %g %g) speed %g dt %g\n",g_ag[i],v[0],v[1],v[2],*(float*)GP(g_ag[i]+0x70),*(float*)GP(g_ag[i]+0x80)); } }
+  int only=-1; const char* sp=strchr(line,' '); if(sp) only=atoi(sp);   /* "agents N": just mover N, with its body */
+  for(int i=0;i<g_nag && (i<24 || only>=0);i++){ if(only>=0 && i!=only) continue; float v[3]; ag_pos(i,v); u32 bd=gr32(g_ag[i]+0x98); if(only>=0 && bd) LOG("memscan:   body %08x velocity@%08x (%g %g %g)\n",bd,bd+0x11C,*(float*)GP(bd+0x11C),*(float*)GP(bd+0x120),*(float*)GP(bd+0x124)); LOG("memscan:   %08x (%g %g %g) speed %g dt %g\n",g_ag[i],v[0],v[1],v[2],*(float*)GP(g_ag[i]+0x70),*(float*)GP(g_ag[i]+0x80)); } }
 /* "dts": every stored 1/30 or 1/60 in writable memory with the 10 words before and 4 after, to dts.txt (local output) */
 static void dts_dump(void){
   FILE* f=fopen("dts.txt","w"); if(!f) return; int n=0;
@@ -76,19 +90,41 @@ static void dts_dump(void){
         fprintf(f,"\n"); n++; }
     a=mb.addr+mb.size; }
   fclose(f); LOG("memscan: %d stored time steps written to dts.txt\n",n); }
+/* "anih": floats that advance by exactly 0.5 or 1.0 per presented frame (animation positions are in 30 FPS frames: 1.0 a
+   frame at 30, so they should be 0.5 at 60). lists the first ones of each */
+static u8* g_ah; static Reg g_ahr[4096]; static int g_nahr; static u64 g_ah_f;
+static void anih_start(const char* line){
+  unsigned long long lo=0x3F000000, hi=0x56000000; sscanf(line,"%*s %llx %llx",&lo,&hi); u64 tot=0; g_nahr=0;
+  for(u64 a=lo; a<hi && g_nahr<4096; ){ MemBlock mb; mem_query(a,&mb); if(!mb.size) break; u64 e=mb.addr+mb.size>hi? hi : mb.addr+mb.size, st=mb.addr<lo? lo : mb.addr;
+    if(mb.state!=MS_FREE && mb.state!=MS_IO && (mb.perm&PERM_W) && e>st){ g_ahr[g_nahr].addr=st; g_ahr[g_nahr].size=e-st; g_ahr[g_nahr].off=tot; tot+=e-st; g_nahr++; }
+    a=mb.addr+mb.size; }
+  g_ah=malloc(tot? tot : 1); if(!g_ah) return; g_ah_f=g_present_n;
+  for(int i=0;i<g_nahr;i++) memcpy(g_ah+g_ahr[i].off,GP(g_ahr[i].addr),g_ahr[i].size);
+  LOG("memscan: anih %d regions, %llu MB, taken over %llu frames\n",g_nahr,(unsigned long long)(tot>>20),(unsigned long long)(g_present_n-g_ah_f)); }
+static void anih_tick(void){
+  if(!g_ah || g_present_n<g_ah_f+16) return; u64 fr=g_present_n-g_ah_f; int nh=0, n1=0; u32 ex[2][40];
+  for(int r=0;r<g_nahr;r++) for(u64 o=0;o+4<=g_ahr[r].size;o+=4){ float p, c; memcpy(&p,g_ah+g_ahr[r].off+o,4); memcpy(&c,GP(g_ahr[r].addr+o),4);
+    if(!(p>=0.f && p<1000.f && c>p && c<1000.f)) continue; float d=(c-p)/(float)fr; u32 a=(u32)(g_ahr[r].addr+o);
+    if(fabsf(d-0.5f)<0.04f){ if(nh<40) ex[0][nh]=a; nh++; } else if(fabsf(d-1.0f)<0.07f){ if(n1<40) ex[1][n1]=a; n1++; } }
+  LOG("memscan: anih over %llu frames: %d values at 0.5 per frame, %d at 1.0\n",(unsigned long long)fr,nh,n1);
+  for(int k=0;k<2;k++) for(int i=0;i<40 && i<(k?n1:nh);i++) LOG("memscan:   %s %08x %g\n",k?"1.0":"0.5",ex[k][i],*(float*)GP(ex[k][i]));
+  free(g_ah); g_ah=NULL; }
 void memscan_tick(void){
+  anih_tick();
   if(!g_agf) return; u64 now=plat_ns();
   fprintf(g_agf,"%.4f",(now-g_ag_t0)*1e-9);
   for(int i=0;i<g_nag;i++){ float v[3]; ag_pos(i,v); fprintf(g_agf,",%.3f,%.3f,%.3f",v[0],v[1],v[2]); }
   fprintf(g_agf,"\n");
-  if(now>=g_ag_end){ fclose(g_agf); g_agf=NULL; LOG("memscan: recording done\n"); } }
+  if(now>=g_ag_end){ fclose(g_agf); g_agf=NULL; LOG("memscan: recording done, %.1f frames a second presented\n",(double)(g_present_n-g_ag_f0)/((now-g_ag_t0)*1e-9)); } }
 
 void memscan_cmd(const char* line){
   if(!strncmp(line,"params",6)){ params_dump(); return; }
+  if(!strncmp(line,"pset",4)){ param_set(line); return; }
+  if(!strncmp(line,"anih",4)){ anih_start(line); return; }
   if(!strncmp(line,"dts",3)){ dts_dump(); return; }
-  if(!strncmp(line,"agents",6)){ agents_find(); return; }
+  if(!strncmp(line,"agents",6)){ agents_find(line); return; }
   if(!strncmp(line,"agrec",5)){ unsigned ms=3000; char fn[100]="agents.csv"; sscanf(line,"%*s %u %99s",&ms,fn); if(g_agf) return;
-    g_agf=fopen(fn,"w"); g_ag_t0=plat_ns(); g_ag_end=g_ag_t0+ms*1000000ull; return; }
+    g_ag_f0=g_present_n; g_agf=fopen(fn,"w"); g_ag_t0=plat_ns(); g_ag_end=g_ag_t0+ms*1000000ull; return; }
   char cmd[16]={0}, op[16]={0};
   if(sscanf(line,"%15s %15s",cmd,op)<1) return;
   if(!strcmp(op,"range")||!strcmp(op,"frange")) sscanf(line,"%*s %*s %lf %lf",&g_rlo,&g_rhi);

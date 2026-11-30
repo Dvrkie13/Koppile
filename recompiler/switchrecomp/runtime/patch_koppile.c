@@ -6,7 +6,8 @@
      main 0148BAF4 3D088889 3C888889   ; module, offset in the module, the 1.1.3 word, the new word
      swap 1                            ; present interval to use instead of the game's
      imm 00C005DC 41F00000 42700000    ; an immediate baked into the code: offset in main of the vmov.f32 #30.0 or
-                                       ; of the movt, the old value, the new one (movt: only the top half changes)
+                                       ; of the movt, the old value, the new one (movt: only the top half changes),
+                                       ; or 3F800000 and a factor for the sites in a32.py's KSCALE
    A group is on when the .ini turns it on (fps_mode=60 -> [fps60]). Every line checks the old word first: if it
    doesn't match (not 1.1.3), nothing from that group is applied and the log says why. */
 #include "rt.h"
@@ -39,6 +40,7 @@ static int group_on(const char* g){
 static int imm_ok(u32 w, u32 old){
   if((w&0x0FBF0FFFu)==0x0EB30A0Eu) return old==0x41F00000u;                        /* vmov.f32 sd, #30.0 */
   if((w&0x0FF00000u)==0x03400000u) return (((w>>4)&0xF000u)|(w&0xFFFu))==old>>16;   /* movt */
+  if(old==0x3F800000u) return (w&0x0F300F00u)==0x0D100A00u || (w&0x0FBF0FFFu)==0x0EB70A00u;   /* a scaled site (a32.py KSCALE): vldr sd / vmov.f32 sd, #1.0 */
   return 0; }
 static void apply_group(const char* file, const char* group, PLine* pl, int n, int swap, const char* modname, u64 base){
   int mine=0; for(int i=0;i<n;i++) if(!strcmp(pl[i].mod,modname)) mine++;

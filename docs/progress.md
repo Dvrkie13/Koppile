@@ -2,6 +2,16 @@
 
 Read this at the start of every session; update it at the end (what changed, what's broken, next step). `docs/HANDOFF.md` is the source of truth.
 
+## 2026-11-30: 60 FPS, third pass (owner: keep digging)
+
+**State: movement, throws, timers and animations are right at 60 in what was measured; some enemies and waits aren't. Default still 30.** Numbers and addresses: `docs/research.md`, "Frame rate".
+
+- **Root causes found:** 1/30 hidden in `movw`/`movt` immediates (movers, physics world); the old blanket `k30` doubled distances and the Pikmin's own speed; 42 countdown literals of -1/30; animations advance one frame per frame with no time step; the global frame rate mostly converts tuning values and must stay 30.
+- **Correction:** the second pass said thrown Pikmin fly at the right speed at 60. That was wrong, it rested on single screenshots. Everything here is measured with a per-frame position recorder.
+- **Recompiler changes (note for the owner, as asked):** in the vendored SwitchRECOMP tree `a32.py` (per-site immediates `KIMM_*` and factors `KSCALE`, replacing `swr_k30`), `switchrecomp.py` (exports `swr_kimm`), `runtime/a32.h` (extern). `backend_win32.c` got the new test commands. The rest is in our `*_koppile.c` files. **The game's code DLL must be regenerated and recompiled once** (about 10 minutes); an older DLL skips the `imm` lines and says so. All factors default to the game's own values, so 30 FPS is unchanged (Mission and Story recorded at 30 with the new DLL).
+- **Not done:** per-enemy accelerations, integer frame counts, the whistle circle. Story at 2560x1440 holds only 47-48 FPS on this PC, and the game slows down when it can't hold 60: a lower `resolution` is worth trying there. Bosses, caves, Bingo and Side Stories weren't tried at 60 with this pass. The black-screen boot at 60 was not seen again in about 20 boots.
+- **Next step:** owner plays at `fps_mode=60` and says what still feels off; then patch those enemies and the frame-count waits.
+
 ## Summary (2026-11-25, after the overnight run)
 
 **Done tonight** (details in the last entry below; all committed locally, nothing pushed)
@@ -290,7 +300,7 @@ Owner's list, in order: 60 FPS, resolution and image quality, one settings file,
 
 ### 1b. 60 FPS, second pass (owner: keep digging)
 
-- **Throw physics fixed for 60:** 22 of the 27 `1/30` literal-pool words are per-frame timesteps; patched to 1/60 in `patches/fps60.txt` (commit d50ccbf). Thrown Pikmin now fly at the right speed at 60 (screenshots `build/shots/fps60b/`: `th30a` at 30, `th60a` at 60 before, `le_th`/`lf_th2` at 60 after). The stage intro and the mission timer are unchanged.
+- **Throw physics fixed for 60:** 22 of the 27 `1/30` literal-pool words are per-frame timesteps; patched to 1/60 in `patches/fps60.txt` (commit d50ccbf). Thrown Pikmin now fly at the right speed at 60 (screenshots `build/shots/fps60b/`: `th30a` at 30, `th60a` at 60 before, `le_th`/`lf_th2` at 60 after). The stage intro and the mission timer are unchanged. **(Wrong: see 2026-11-30.)**
 - **Still running fast at 60:** the whistle (it ends in about half the time) and the Pikmin's reaction and run to the leader. They don't go through any of the 1/30 values, so they count frames in their own code. Next: find the whistle's update (its parameters are named, e.g. `mWhistleRadius`, `mWhistleCount`) and the Pikmin follow state (`PikminFSM`), one system at a time.
 - One boot at 60 sat on a black screen (game running at ~32 FPS, no title); the retry booted normally. Not seen at 30. Worth watching.
 

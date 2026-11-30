@@ -72,6 +72,18 @@ KIMM_BASE, KIMM_N = 0x8005000, 0x440000
 KIMM_MOVT = {0x3D08, 0x3D88, 0x3E88, 0x3E56, 0x3C88, 0xBD08, 0x41F0}   # 1/30, 1/15, 8/30, 2pi/30, 1/60, -1/30, 30.0 (top halves)
 
 
+# single-precision loads/immediates whose result is multiplied by a patchable factor (1.0 unless a patch sets it): the
+# game advances animations by "frame += rate" with no time step a patch could change. 1.1.3 main offsets
+KSCALE = {0xDE3D00, 0xDE3D18,             # the rate in the animation frame calc (main+DE3CE0)
+          0xE2DE70, 0xE2DEB8,             # the rate / the step in the UI layout animation (main+E2DE5C)
+          # reads of the global frame rate (30.0) that multiply a position delta, not a tuning value
+          0xE88EC8, 0xE88FF8, 0xE890B4, 0xBA8320, 0xD7C010, 0x4551F8,
+          0x671908, 0x762580, 0x784EF8,
+          # reads of the global frame time (1/30) that only go to per-frame units and back
+          0x5E73C, 0x28E7E8, 0x291EAC, 0x304208, 0x3CB484, 0x3CB638,
+          0x643654, 0x6C1F9C, 0x7C46DC, 0x81C5C8, 0x9793B0, 0x979704, 0x978038}
+
+
 def kimm(g):
     i = (g.pc - KIMM_BASE) >> 2
     return 'swr_kimm[%d]' % i if 0 <= i < KIMM_N else None
@@ -749,6 +761,10 @@ _cache = {}
 
 
 def emit_static(w, pc):
+    if pc - KIMM_BASE in KSCALE:
+        g = Ctx(pc); res = emit(g, w); d = (bits(w, 15, 12) << 1) | ((w >> 22) & 1)
+        assert isinstance(res, str) and bits(w, 11, 8) == 10, 'not a single-precision load at %X' % pc
+        return res + ' %s=%s*a32_kf(0x3F800000u^%s);' % (S(d), S(d), kimm(g))
     r = _cache.get(w)
     if r is not None: return r[0]
     g = Ctx(pc)

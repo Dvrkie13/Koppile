@@ -6,8 +6,32 @@
 # Each line: module offset old new. If any old word doesn't match, the group isn't applied.
 
 [fps60]
-main 0148BAF0 41F00000 42700000   ; kFrameRate 30.0 -> 60.0 (read through the GOT slot main+1747008, ~110 places)
-main 0148BAF4 3D088889 3C888889   ; kFrameTime 1/30 -> 1/60 (GOT slot main+1747004, ~60 places)
+; the global frame rate (main+148BAF0, 30.0, 93 reads) stays 30: nearly all of them turn a per-frame tuning value into
+; units per second. Only the reads that multiply a position delta are doubled (a32.py KSCALE):
+imm 00E88EC8 3F800000 40000000
+imm 00E88FF8 3F800000 40000000
+imm 00E890B4 3F800000 40000000
+imm 00BA8320 3F800000 40000000
+imm 00D7C010 3F800000 40000000
+imm 004551F8 3F800000 40000000
+imm 00671908 3F800000 40000000
+imm 00762580 3F800000 40000000
+imm 00784EF8 3F800000 40000000
+; reads of the frame time that go to per-frame units and back (v * dt, blend toward a per-frame value, * 30) keep 1/30:
+imm 0005E73C 3F800000 40000000
+imm 0028E7E8 3F800000 40000000
+imm 00291EAC 3F800000 40000000
+imm 00304208 3F800000 40000000
+imm 003CB484 3F800000 40000000
+imm 003CB638 3F800000 40000000
+imm 00643654 3F800000 40000000
+imm 006C1F9C 3F800000 40000000
+imm 007C46DC 3F800000 40000000
+imm 0081C5C8 3F800000 40000000
+imm 009793B0 3F800000 40000000
+imm 00979704 3F800000 40000000
+imm 00978038 3F800000 40000000
+main 0148BAF4 3D088889 3C888889   ; kFrameTime 1/30 -> 1/60 (GOT slot main+1747004, 71 reads)
 ; Immediates baked into the recompiled code (a32.py, swr_kimm; needs a code DLL recompiled on 2026-11-30 or later).
 ; Chosen site by site: most of the game's 30.0 immediates are distances and heights, and some convert a per-frame tuning
 ; value to units per second (main+C005DC and main+BF7E20 set the Pikmin's speed): those must stay 30.
@@ -123,4 +147,14 @@ main 00C2AA70 3D888889 3D088889   ; x += 1/15
 main 009BBC4C 3E567750 3DD67750   ; sway angle += 12 degrees
 main 00CF1BE0 3E567750 3DD67750   ; sway angle += 12 degrees
 main 00CF1BD8 3F567750 3ED67750   ; sway angle += 48 degrees
+; animations advance "frame += rate" once a frame: half the rate (a32.py KSCALE; code DLL from 2026-11-30 or later)
+imm 00DE3D00 3F800000 3F000000   ; every model animation (main+DE3CE0)
+imm 00DE3D18 3F800000 3F000000   ; the same, animations with a set length
+imm 00E2DE70 3F800000 3F000000   ; UI layout animations
+imm 00E2DEB8 3F800000 3F000000   ; UI layout animations, looping
+; thrown Pikmin: share of half the distance flown each frame (main+C61EF4), by type and past the top
+main 00C62304 3D99999A 3D19999A   ; 0.075
+main 00C62308 3DCCCCCD 3D4CCCCD   ; 0.1
+main 00C6290C 3CF5C28F 3C75C28F   ; 0.03
+main 00C62EB4 3CF5C28F 3C75C28F   ; 0.03
 swap 1                            ; present every vsync instead of every 2nd

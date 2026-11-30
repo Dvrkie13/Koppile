@@ -56,6 +56,7 @@ static LONG CALLBACK veh(PEXCEPTION_POINTERS ep){
    log its arguments and its return value (r0). Direct calls between recompiled functions don't go through it */
 #define TR_MAX 16
 static struct { u64 a; GuestFn f; u32 n; } g_tr[TR_MAX]; static int g_ntr;
+static u32 g_tr_r0;   /* tracevt: only log calls on this object */
 static void tr_fn(CPU* RESTRICT c, u64 entry){
   GuestFn f=NULL; int k; for(k=0;k<g_ntr;k++) if(g_tr[k].a==entry){ f=g_tr[k].f; break; }
   if(!f){ c->pc=c->x[14]; return; }
@@ -63,7 +64,8 @@ static void tr_fn(CPU* RESTRICT c, u64 entry){
   u32 r4=(u32)c->x[4], r5=(u32)c->x[5], r6=(u32)c->x[6], r7=(u32)c->x[7];   /* the caller's saved registers */
   u32 m1[4]={0}; if(a1>=0x08000000u && a1<0xFFFFFFF0u){ MemBlock mb; mem_query(a1,&mb); if(mb.size && mb.state!=MS_FREE && mb.state!=MS_IO) memcpy(m1,GP(a1),16); }
   f(c,entry);
-  if(g_tr[k].n++<40){ extern u64 g_code_lo, g_code_hi;
+  if(g_tr_r0 && a0!=g_tr_r0) return; if(g_tr_r0){ static u32 seen[64]; static int ns; int q; for(q=0;q<ns;q++) if(seen[q]==lr) break; if(q<ns) return; if(ns<64) seen[ns++]=lr; }
+  if(g_tr[k].n++<(g_tr_r0? 4u : 40u)){ extern u64 g_code_lo, g_code_hi;
     KThread* kt=(KThread*)tls_thread;
     LOG("trace: %08llx(%08x, %08x, %08x, %08x) from %08x returned %08x (thread %llu); caller r4-r7 %08x %08x %08x %08x; [r1] %08x %08x %08x %08x\n",(unsigned long long)entry,a0,a1,a2,a3,lr,(u32)c->x[0],(unsigned long long)(kt? kt->id : 0),r4,r5,r6,r7,m1[0],m1[1],m1[2],m1[3]);
     /* rough backtrace: words on the guest stack that look like code addresses (saved return addresses) */
@@ -73,6 +75,10 @@ static void tr_fn(CPU* RESTRICT c, u64 entry){
     LOG("trace:   stack code words from %08x:%s\n",sp,b); } }
 
 void watch_cmd(const char* line){
+  { unsigned ob, o1, o2;   /* "tracevt <object> <first> <last>": trace its virtual functions from table offset first to last (hex) */
+    if(sscanf(line,"tracevt %x %x %x",&ob,&o1,&o2)==3){ extern GuestFn* g_disp; extern u64 g_code_lo, g_code_hi; g_tr_r0=ob; u32 vt=gr32(ob);
+      for(u32 o=o1;o<=o2 && g_ntr<TR_MAX;o+=4){ u64 fa=gr32(vt+o); if(fa<g_code_lo || fa>=g_code_hi) continue; GuestFn* d=&g_disp[(fa-g_code_lo)/4]; if(!*d || *d==tr_fn) continue;
+        g_tr[g_ntr].a=fa; g_tr[g_ntr].f=*d; g_tr[g_ntr].n=0; g_ntr++; *d=tr_fn; LOG("trace: vt+%x = %08llx\n",o,(unsigned long long)fa); } return; } }
   unsigned long long ta=0;
   if(sscanf(line,"trace %llx",&ta)==1){ extern GuestFn* g_disp; extern u64 g_code_lo, g_code_hi;
     if(ta<g_code_lo || ta>=g_code_hi || g_ntr>=TR_MAX){ LOG("trace: can't trace %08llx\n",ta); return; }

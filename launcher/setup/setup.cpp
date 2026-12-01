@@ -260,7 +260,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     if (!from.empty()) { g_dir = from; Sleep(700); return uninstall_main(how); }
     wchar_t t[MAX_PATH]; GetTempPathW(MAX_PATH, t); fs::path c = fs::path(t) / L"KoppileUninstall.exe"; CopyFileW(self().c_str(), c.c_str(), FALSE);
     std::wstring cmd = L"\"" + c.wstring() + L"\" --from \"" + self().parent_path().wstring() + L"\"" + (g_silent ? L" --silent --remove " + how : L"");
-    STARTUPINFOW si{sizeof si}; PROCESS_INFORMATION pi{}; CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, 0, t, &si, &pi); return 0;
+    STARTUPINFOW si{sizeof si}; PROCESS_INFORMATION pi{}; CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, t, &si, &pi); return 0;
   }
   if (g_silent) {
     if (g_dir.empty()) return 2; std::wstring p = problem(g_dir);

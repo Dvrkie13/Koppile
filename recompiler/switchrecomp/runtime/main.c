@@ -178,7 +178,7 @@ static void ini_apply(const char* k, const char* v){
     else if(!strcmp(k,"audio_slowdown")) g_opt_audio_slowdown=atoi(v)!=0;
     else if(!strcmp(k,"smooth_recording")) g_opt_rec_smooth=atoi(v);
     else if(!strcmp(k,"recording_fps")){ g_opt_rec_fps=atoi(v); if(g_opt_rec_fps<15) g_opt_rec_fps=15; if(g_opt_rec_fps>60) g_opt_rec_fps=60; }
-    else if(!strcmp(k,"fps_mode")){ extern int g_fps_mode; g_fps_mode= atoi(v)==60? 60 : 30; }   /* Koppile: patches/fps60.txt */
+    else if(!strcmp(k,"fps_mode")){ extern int g_fps_mode; int m=atoi(v); g_fps_mode= m==60 || m==120? m : 30; }   /* Koppile: patches/fps60.txt */
     else if(!strcmp(k,"fps_limit")){ g_opt_fps=atoi(v); if(g_opt_fps!=30 && g_opt_fps<60 && g_opt_fps!=0) g_opt_fps=60; }
     else if(!strcmp(k,"resolution")){ g_opt_resf=(float)atof(v); if(g_opt_resf<0.25f) g_opt_resf=0.25f; if(g_opt_resf>4) g_opt_resf=4; }
     else if(!strcmp(k,"shadows")) g_opt_shadows=atoi(v);
@@ -246,7 +246,7 @@ static const IniOpt INI_GRAPHICS[]={
   {NULL,NULL,NULL}};
 
 static const IniOpt INI_PERF[]={
-  {"fps_mode","30","30 = the game's own frame rate, everything at the right speed (default).\n;   60 = experimental (patches/fps60.txt): 60 frames a second, timers, movement and Pikmin right, but\n;   some enemies and waits may still run fast. Applies on restart"},
+  {"fps_mode","30","30 = the game's own frame rate, everything at the right speed (default).\n;   60 or 120 = experimental (patches/fps60.txt): that many real frames a second, timers, movement and Pikmin right, but\n;   some enemies and waits may still run fast. Applies on restart"},
   {"fps_target","60","Experimental: 30 or 20 = draw only every 2nd / 3rd frame, the game keeps its normal speed (less GPU work,\n;   effects updated on skipped frames can flicker). 120 = frame generation x2 (needs Lossless.dll, see lsfg). 60 = normal"},
   {"fps_limit","1","1 = 60 FPS, 30 = cap displayed frames at 30 while the game keeps its 60 Hz update rate, 0 = unlimited. F4 toggles between 60 and unlimited"},
   {"forced_vsync","0","1 = always wait for vsync (can lower FPS a lot on slow PCs)"},
@@ -490,6 +490,7 @@ int swr_main(int argc, char** argv){
       /* the first dump after 6 s: people close a frozen game before 15 */
       else if(++still==60*(dumps? 15 : 6) && dumps<4){ int sec= dumps? 15 : 6; dumps++; still=0; extern void kernel_dump_threads_stall(void);
         LOG("warning: %d s without a new image (frames=%d, GPU submits=%llu)\n",sec,g_frames,(unsigned long long)g_gpu_submits); kernel_dump_threads_stall(); } }
+    { extern int g_fps_mode; if(g_fps_mode==120){ u64 h=next+8333333ull, n=plat_ns(); if(h>n) plat_sleep_ns((i64)(h-n)); video_poll(); hid_update(); } }   /* koppile: input at 120 Hz */
     next+=16666667ull; u64 now=plat_ns(); if(next>now) plat_sleep_ns((i64)(next-now)); else if(now-next>100000000ull) next=now;
   }
   save_hints(); { extern void gpu_gl_rec_finish(void); gpu_gl_rec_finish(); } { extern void snxvk_exit(void); snxvk_exit(); } LOG("Exit.\n"); fflush(NULL);

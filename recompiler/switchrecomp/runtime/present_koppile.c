@@ -31,6 +31,7 @@ int vp_on(void){
   return g_vpon && !g_vt_on && !g_rec_active; }
 
 void vp_push(const VpJob* j){
+  { extern void memscan_frame(void); memscan_frame(); }
   pm_lock(&g_vplk); while(g_vph-g_vpt>=VP_N) pc_wait(&g_vpdone,&g_vplk,-1);
   g_vpq[g_vph%VP_N]=*j; g_vph++; pc_signal(&g_vpcv); pm_unlock(&g_vplk); }
 

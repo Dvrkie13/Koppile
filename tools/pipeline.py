@@ -92,9 +92,16 @@ PREBUILT = os.path.join(RECOMP, 'bin', 'runtime_win64_win32.exe')
 def packaged(): return os.path.isfile(PACKAGE)
 
 
+def pgo():
+    """(flags, id) of the profile-guided build (tools/pgo.py), empty without its data."""
+    d = os.path.join(ROOT, 'build', 'pgo', 'koppile.profdata')
+    if not os.path.isfile(d): return '', ''
+    return ('-fprofile-use=%s -Wno-profile-instr-unprofiled -Wno-profile-instr-out-of-date -Wno-backend-plugin' % d.replace('\\', '/') if ' ' not in d else ''), verify_dump.sha256_file(d)
+
+
 def runtime_id():
     if packaged(): return 'package ' + verify_dump.sha256_file(PREBUILT)
-    return digest(runtime_sources())
+    return digest(runtime_sources(), pgo()[1])
 
 
 def read_json(p):
@@ -349,7 +356,8 @@ def do_runtime(w, cc, bar, rid):
     sdl = os.path.join(ROOT, 'build', 'deps', 'sdl3-mingw', 'libSDL3.a')
     if not os.path.isfile(sdl) and not os.environ.get('SWR_SDL3_LIB'):
         raise Fail('SDL3 is not built yet, so controllers would not work. Run tools/build_sdl3.py once (it is in tools/README.md).')
-    lib = os.path.join(RT, 'snxvk', 'libsnxvk.a'); libstamp = os.path.join(RT, 'snxvk', 'obj_win', 'lib.json'); vid = digest(vulkan_sources())
+    os.environ['KOPPILE_PGO_FLAGS'] = pgo()[0]
+    lib = os.path.join(RT, 'snxvk', 'libsnxvk.a'); libstamp = os.path.join(RT, 'snxvk', 'obj_win', 'lib.json'); vid = digest(vulkan_sources(), pgo()[1])
     if not os.path.isfile(lib) or read_json(libstamp).get('src') != vid:
         if not os.path.isdir(os.path.join(RT, 'snxvk', 'deps')):
             raise Fail("The Vulkan renderer's libraries are missing. Follow the Vulkan part of recompiler/README.md once.")

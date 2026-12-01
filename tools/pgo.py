@@ -14,7 +14,7 @@ import pipeline
 
 
 def flags():
-    return '-fprofile-use=%s -Wno-profile-instr-unprofiled -Wno-profile-instr-out-of-date -Wno-backend-plugin' % DATA.replace('\\', '/') if os.path.isfile(DATA) else ''
+    return pipeline.pgo()[0]
 
 
 def build(f):

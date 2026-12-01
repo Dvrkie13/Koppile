@@ -101,7 +101,7 @@ def main():
     # the runtime, built by the pipeline (it only builds what changed)
     class Wk: tmp = os.path.join(ROOT, 'build', 'tmp')
     os.makedirs(Wk.tmp, exist_ok=True)
-    rt = pipeline.do_runtime(Wk, cc, pipeline.Bar(), pipeline.digest(pipeline.runtime_sources()))
+    rt = pipeline.do_runtime(Wk, cc, pipeline.Bar(), pipeline.runtime_id())
     p.add(rt, REC + '/bin/runtime_win64_win32.exe')
     lo = os.path.join(ROOT, 'build', 'package', 'launcher'); build_launcher.build(lo, None)
     p.add(os.path.join(lo, 'KoppileLauncher.exe'), 'KoppileLauncher.exe')

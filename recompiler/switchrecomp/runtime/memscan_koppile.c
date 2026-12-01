@@ -106,7 +106,7 @@ static void agents_find(const char* line){
   for(u64 a=0x10000000u; a<0xC0000000ull && g_nag<AG_MAX; ){ MemBlock mb; mem_query(a,&mb); if(!mb.size) break;
     if(mb.state!=MS_FREE && mb.state!=MS_IO && (mb.perm&PERM_W))
       for(u64 p=mb.addr; p+0x20<=mb.addr+mb.size && g_nag<AG_MAX; p+=4){
-        if(gr32(p)!=0x3E99999Au) continue; u32 dt=gr32(p+4); if(dt!=0x3D088889u && dt!=0x3C888889u) continue;
+        if(gr32(p)!=0x3E99999Au) continue; u32 dt=gr32(p+4); if(dt!=0x3D088889u && dt!=0x3C888889u && dt!=0x3C088889u) continue;
         if((u32)p<0x7C || *(float*)GP(p-0xC)<1.f || *(float*)GP(p-0xC)>1000.f) continue;   /* speed +0x70 (Pikmin 120-170; others keep the default 2) */
         g_ag[g_nag++]=(u32)p-0x7C; }
     a=mb.addr+mb.size; }
@@ -151,9 +151,11 @@ static void pgo_tick(void){ static u64 t; u64 n=plat_ns(); if(!t) t=n; if(n-t>15
 #define pgo_tick() ((void)0)
 #endif
 void memscan_tick(void){ pgo_tick();
-  anih_tick();
+  anih_tick(); }
+/* one line per game frame, on the game's own thread as it hands the frame over (present_koppile.c) */
+void memscan_frame(void){
   if(!g_agf) return; u64 now=plat_ns();
-  fprintf(g_agf,"%.4f",(now-g_ag_t0)*1e-9);
+  fprintf(g_agf,"%.5f",(now-g_ag_t0)*1e-9);
   for(int i=0;i<g_nag;i++){ float v[3]; ag_pos(i,v); fprintf(g_agf,",%.3f,%.3f,%.3f",v[0],v[1],v[2]); }
   fprintf(g_agf,"\n");
   if(now>=g_ag_end){ fclose(g_agf); g_agf=NULL; LOG("memscan: recording done, %.1f frames a second presented\n",(double)(g_present_n-g_ag_f0)/((now-g_ag_t0)*1e-9)); } }

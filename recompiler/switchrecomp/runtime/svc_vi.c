@@ -131,8 +131,8 @@ static int binder_transact(u32 id, u32 code, PR* in, PW* out){
         if(async){ extern int kmenu_paused(void); if(kmenu_paused()){   /* the game waits here; its last frame is shown again under the menu */
           vp_drain(); while(kmenu_paused() && vp_on()){ vi_job_show_again(&vj); plat_sleep_ns(8000000); } } }
         static u64 last; u64 now=plat_ns();
-        if(on && swapi>=1 && swapi<=4){ u64 want=last+swapi*16666667ull; if(last && now<want){ plat_sleep_ns((i64)(want-now)); now=want; }
-          else if(async && last && now-want<swapi*8333333ull) now=want; }   /* a little late: the next frame makes it up */
+        if(on && swapi>=1 && swapi<=4){ extern int g_fps_mode; const u64 vs= g_fps_mode==120? 8333333ull : 16666667ull; u64 want=last+swapi*vs;   /* koppile: 120 paces by half vsyncs */ if(last && now<want){ plat_sleep_ns((i64)(want-now)); now=want; }
+          else if(async && last && now-want<swapi*vs/2) now=want; }   /* a little late: the next frame makes it up */
         last=now; }
       if(ft){ ft_mark(3); ft_frame(); }
       if(!async){ pm_lock(&g_vilock); if(slot>=0 && slot<64) slots[slot].queued=0; pc_broadcast(&g_free_cv); pm_unlock(&g_vilock);

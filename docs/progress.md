@@ -6,6 +6,19 @@ Read this at the start of every session; update it at the end (what changed, wha
 
 **Note before the change, as asked (SwitchRECOMP):** the test controls in the vendored `backend_win32.c` get two additions, nothing else: `press2` takes the stick bits (40..47, as `press` does) and queues, and `pad2 0|1` plugs the fake second controller in and out while the game runs (`svc_hid.c` reads one new variable for it). They only act with `SWR_CTRL` set. Also, in the vendored `svc_core.c`: the Controller Support answer first calls our new `pads_koppile.c` when the game asks for more controllers than are connected (it now keeps the minimum the game asked for next to the maximum), and `switchrecomp.py` builds that file. And one line in `main.c`: the ini is read once more after it was written out at the start, so options the file didn't have yet show their default in the menu instead of 0. The Vulkan renderer is untouched.
 
+**State: two-player Story, Mission and Bingo Battle play in split screen at 30 FPS, both players fully independent.** Side Stories' co-op menu opens; a co-op day in it wasn't played.
+
+- **Already worked, now checked:** Story Day 35 with two players (player 2 walks, whistles, turns the camera), Mission stage 1 (player 2 whistled 7 and threw 3, player 1 whistled and threw separately), Bingo Battle loads.
+- **Fixed: too few controllers.** Choosing "Two" with one controller did nothing at all, and pulling out player 2's controller let the day run on without them. Now the game waits (sound too) and the menu asks: plug in a second gamepad, "Keyboard for P1" (player 1 gets keyboard and mouse, the one gamepad becomes player 2's; it sets `player1_device` and, if needed, `control_scheme`), or Cancel. It goes on by itself when a controller appears. New `pads_koppile.c`.
+- **Fixed: menu options showing 0 or nothing** the first time the game starts with a new or older ini (camera sensitivity, control scheme and others). They show their real defaults now.
+- **Tested** in `build/sandbox` with a copy of the saves: plug in, cancel and keyboard at the title; unplug, replug and cancel in the field; single-player Story and Mission unchanged. Player 2 was a simulated controller (one real gamepad on this PC); the real gamepad was player 1, and became player 2 with "Keyboard for P1". Screenshots in `build/shots/coop`.
+- **Not right: two-player Story at `fps_mode=60` runs at about 40 FPS on this PC, so the game is in slow motion.** Same at 1x resolution, so it's the processor's side (25 ms a frame), not the picture size. At 30 it's a steady 30. Not measured: Mission and Bingo at 60 with two players.
+- **Not tested:** two real gamepads, unplugging a real one, two players through the end of a day or a save, co-op Side Stories, mouse aim with player 2 playing, vibration for player 2, cheats with two players.
+
+**Please test:** 1. Two gamepads: choose Two, play a Story day to its end, pull one out and plug it in again. 2. One gamepad: choose Two, "Keyboard for P1". 3. Leave 60 off for co-op.
+
+**Next step:** Story co-op speed at 60 (owner's call), then the rest of Milestone 12's polish and the legal side.
+
 ## 2026-12-01: one-file setup (owner: nothing to download besides the NSP/XCI and prod.keys)
 
 **State: `build\package\KoppileSetup.exe` (70 MB) installs everything; a player only brings the game, update 1.1.3 and `prod.keys`.** Made by `tools/make_package.py`; what's inside and how it behaves is in `launcher/README.md`. Local only: nothing was published.

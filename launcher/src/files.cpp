@@ -159,8 +159,8 @@ void saves_backup() {
 }
 // The current save is moved whole into the backups and the chosen one copied in its place: nothing is deleted or overwritten.
 void saves_restore(const std::string& id) {
-  if (game_running()) { tell("Close the game first, then restore the save."); return; }
   work([=] {
+    if (game_running()) { tell("Close the game first, then restore the save."); return; }
     std::wstring n = wide(id); std::error_code e; fs::path from = backup_dir() / n;
     if (!plain(n) || !count_files(from)) { tell("That backup isn't there any more."); saves_show(); return; }
     fs::path fresh = save_dir(); fresh += L".new";
@@ -240,8 +240,8 @@ void settings_send() {
   });
 }
 void settings_set(const std::string& key, const std::string& value) {
-  if (game_running()) { tell("The game is running: change settings there with F1."); settings_send(); return; }
   work([=] {
+    if (game_running()) { tell("The game is running: change settings there with F1."); settings_send(); return; }
     const char* sec = nullptr; for (auto& k : KEYS) if (key == k[0]) sec = k[1];
     if (!sec || value.size() > 40 || value.find_first_of("\r\n") != std::string::npos) return;
     auto v = ini_lines(); bool done = false;

@@ -1,6 +1,7 @@
 // Koppile launcher: the main button (select the dump, verify, build, play). The steps themselves are tools/pipeline.py.
 // Part of Koppile (AGPL-3.0).
 #include "app.h"
+#include <tlhelp32.h>
 
 // ---------------------------------------------------------------- remembered paths (paths only, never key values)
 
@@ -144,10 +145,16 @@ static HANDLE g_gproc;
 
 bool game_running() {
   { std::lock_guard<std::mutex> l(g_m); if (g_gproc) return true; }
-  fs::path exe = g_game / L"Koppile.exe"; std::error_code e; if (!fs::exists(exe, e)) return false;
-  HANDLE h = CreateFileW(exe.c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr);
-  if (h == INVALID_HANDLE_VALUE) return GetLastError() == ERROR_SHARING_VIOLATION || GetLastError() == ERROR_USER_MAPPED_FILE || GetLastError() == ERROR_ACCESS_DENIED;
-  CloseHandle(h); return false;
+  fs::path exe = g_game / L"Koppile.exe"; bool yes = false;       // started some other way: look at the processes
+  HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0); if (snap == INVALID_HANDLE_VALUE) return false;
+  PROCESSENTRY32W p{sizeof p};
+  for (BOOL ok = Process32FirstW(snap, &p); ok && !yes; ok = Process32NextW(snap, &p)) {
+    if (_wcsicmp(p.szExeFile, L"Koppile.exe")) continue;
+    HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, p.th32ProcessID); if (!h) { yes = true; break; }
+    wchar_t b[2048]; DWORD n = 2048; std::error_code e; if (QueryFullProcessImageNameW(h, 0, b, &n)) yes = fs::equivalent(b, exe, e);
+    CloseHandle(h);
+  }
+  CloseHandle(snap); return yes;
 }
 
 struct Find { DWORD pid; bool found; };

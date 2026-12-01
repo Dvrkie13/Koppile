@@ -66,11 +66,19 @@ static u32 rhash(u32 parent, const char* s){ u32 h=parent^123456789u; for(;*s;s+
 
 static u32 hcount(u32 n){ if(n<3) return 3; if(n<19) return n|1; u32 c=n; while(!(c%2)||!(c%3)||!(c%5)||!(c%7)||!(c%11)||!(c%13)||!(c%17)) c++; return c; }
 
+#if defined(_WIN32)
+#include "mods_koppile.h"   /* koppile: mod folders over the RomFS */
+#else
+#define mods_apply() ((void)0)
+#define mods_rel(p) ((p)+g_romdir_len)
+#endif
+
 static int rf_cmp(const void* a, const void* b){ const RFile* x=a,*y=b; return x->off<y->off? -1 : x->off>y->off; }
 
 static void romfs_build(const char* dir){
   add_dir("",0); dn[0].parent=0; g_romdir_len=strlen(dir);
   scan(dir,0);
+  mods_apply();   /* koppile */
   /* table offsets */
   u32 doff=0; for(int i=0;i<ndn;i++){ dn[i].off=doff; doff+=0x18+((strlen(dn[i].name)+3)&~3u); }
   u32 foff=0; for(int i=0;i<nfn;i++){ fn[i].off=foff; foff+=0x20+((strlen(fn[i].name)+3)&~3u); }
@@ -151,8 +159,8 @@ int romfs_read(u64 off, void* dst, u64 size){
 #ifdef SWR_HAVE_VP9
     { extern void vp9_note_file(const char* path); vp9_note_file(f->path); }
 #endif
-    if(!f->logged){ f->logged=1; LOG("romfs: %s (%.1f KB)\n",f->path+g_romdir_len,(double)f->size/1024.0);
-      extern void (*g_romfs_hook)(const char*); if(g_romfs_hook) g_romfs_hook(f->path+g_romdir_len); }
+    if(!f->logged){ f->logged=1; LOG("romfs: %s (%.1f KB)\n",mods_rel(f->path),(double)f->size/1024.0);
+      extern void (*g_romfs_hook)(const char*); if(g_romfs_hook) g_romfs_hook(mods_rel(f->path)); }
     FILE* fp=rf_open(f->path);
     if(!fp || plat_pread(fp,d,n,off-f->off)<(int)n){ memset(d,0,n); }
     d+=n; off+=n; size-=n;

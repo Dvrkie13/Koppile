@@ -537,7 +537,6 @@ body{display:flex;align-items:center;justify-content:center;font-family:'Nunito'
     hello(m){document.getElementById('ver').textContent='v'+m.version;},
     state(m){if(step!=='launching')showState(m.v,m.paths);},
     cancelled(){showState('none');},
-    identifying(){set('verifying','Checking…','Looking at your files…',true);},
     verifying(){set('verifying','Verifying…','Checking title ID 0100F4C009322000…',true);},
     stage(m){stageText.textContent=m.v;},
     progress(m){progress(+m.v);},

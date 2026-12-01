@@ -109,27 +109,6 @@ std::wstring pick(const wchar_t* title, bool folder, const COMDLG_FILTERSPEC* ty
   PWSTR s = nullptr; if (SUCCEEDED(it->GetDisplayName(SIGDN_FILESYSPATH, &s)) && s) { out = s; CoTaskMemFree(s); }
   return out;
 }
-// Any number of files.
-std::vector<std::wstring> pick_many(const wchar_t* title, const COMDLG_FILTERSPEC* types, UINT ntypes, const std::wstring& last) {
-  std::vector<std::wstring> out;
-  if (!g_test.empty()) {                                  // test mode: one line, files separated by |
-    std::wstring a = test_answer("pick.txt", L""), f; test_log("pick: " + utf8(title) + " -> " + utf8(a));
-    std::wistringstream in(a); while (std::getline(in, f, L'|')) if (!f.empty()) out.push_back(f);
-    return out;
-  }
-  ComPtr<IFileOpenDialog> d;
-  if (FAILED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&d)))) return out;
-  DWORD o = 0; d->GetOptions(&o); d->SetOptions(o | FOS_FORCEFILESYSTEM | FOS_FILEMUSTEXIST | FOS_ALLOWMULTISELECT | FOS_DONTADDTORECENT);
-  d->SetTitle(title); d->SetFileTypes(ntypes, types);
-  ComPtr<IShellItem> dir; if (!last.empty() && SUCCEEDED(SHCreateItemFromParsingName(fs::path(last).parent_path().c_str(), nullptr, IID_PPV_ARGS(&dir)))) d->SetFolder(dir.Get());
-  if (FAILED(d->Show(g_hwnd))) return out;
-  ComPtr<IShellItemArray> items; DWORD n = 0; if (FAILED(d->GetResults(&items)) || FAILED(items->GetCount(&n))) return out;
-  for (DWORD i = 0; i < n; i++) {
-    ComPtr<IShellItem> it; PWSTR s = nullptr;
-    if (SUCCEEDED(items->GetItemAt(i, &it)) && SUCCEEDED(it->GetDisplayName(SIGDN_FILESYSPATH, &s)) && s) { out.push_back(s); CoTaskMemFree(s); }
-  }
-  return out;
-}
 void open_folder(const fs::path& p) {
   std::error_code e; fs::create_directories(p, e);
   if (!g_test.empty()) { test_log("open: " + utf8(p.wstring())); return; }

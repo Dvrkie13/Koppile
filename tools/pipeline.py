@@ -2,7 +2,6 @@
 
   python tools/pipeline.py status [--work <folder>]
   python tools/pipeline.py verify --base <nsp|xci> --update <nsp|xci> --keys <prod.keys> [--nstool <exe>] [--work <folder>]
-  python tools/pipeline.py identify --pick <file> [--pick <file> ...] [--keys <prod.keys>]
   python tools/pipeline.py build  (same arguments) [--work <folder>]
 
 The work folder (default build/, git-ignored) gets dump/ (the verified game files), recomp/ (the game folder with
@@ -13,11 +12,10 @@ only passed to nstool as a file path: they're never read here, printed, logged o
 
 Lines for the launcher start with '@':
   @state <none|dump|stale|ready>     @stage <text>     @progress <0-100>     @error <text>     @note <text>     @done
-  @found <base|update|keys> <path>
 Everything else is the log. Exit code 0 = fine, 1 = failed (an @error line says why).
 """
 
-import argparse, errno, glob, hashlib, json, os, re, shutil, struct, subprocess, sys, threading, time, traceback
+import argparse, errno, glob, hashlib, json, os, re, shutil, subprocess, sys, threading, time, traceback
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 RECOMP = os.path.join(ROOT, 'recompiler', 'switchrecomp')
@@ -247,76 +245,6 @@ def do_verify(a, w):
     shutil.rmtree(dest, ignore_errors=True)
 
 
-# ---------------------------------------------------------------- which file is which
-
-DUMPS = ('.nsp', '.xci')
-TITLE, PATCH = '%016x' % verify_dump.TITLE_ID, '%016x' % verify_dump.PATCH_ID
-
-
-def is_keys(p):
-    """prod.keys by its name. The file is never opened here."""
-    n = os.path.basename(p).lower()
-    return n == 'prod.keys' or (n.endswith('.keys') and 'title' not in n and 'dev' not in n)
-
-
-def siblings(files):
-    """Dumps and keys lying next to what was picked (or in a folder there), so picking one file is usually enough."""
-    r, seen = [], set()
-    for d in dict.fromkeys(os.path.dirname(f) for f in files):
-        try:
-            with os.scandir(d) as it: items = list(it)
-            for e in [e for e in items if e.is_dir()][:40]:
-                try:
-                    with os.scandir(e.path) as sub: items += list(sub)
-                except OSError: pass
-        except OSError: continue
-        for e in items:
-            n = e.name.lower()
-            if (n.endswith(DUMPS) or n == 'prod.keys') and e.path not in seen and len(r) < 60 and e.is_file(): seen.add(e.path); r.append(e.path)
-    return r
-
-
-def do_identify(a, w):
-    """@found lines for the base game, the update and prod.keys. Picked files win over ones found next to them."""
-    os.makedirs(w.tmp, exist_ok=True)
-    picked = [os.path.abspath(p) for p in a.pick or [] if os.path.isfile(p)]
-    near = [p for p in siblings(picked) if os.path.normcase(p) not in {os.path.normcase(x) for x in picked}]
-    keys = next((p for p in picked + [a.keys or ''] + near + [os.path.join(os.path.expanduser('~'), '.switch', 'prod.keys')]
-                 if p and is_keys(p) and os.path.isfile(p)), None)
-    if keys: out('@found keys ' + keys)
-    nst = find_nstool(a.nstool)
-    if not nst: raise Fail('nstool was not found. ' + ('Run KoppileSetup.exe again.' if packaged() else 'Put nstool.exe in the toolchain folder or set KOPPILE_NSTOOL.'))
-    if not keys: return                                  # without keys nothing can be told apart
-    tool = verify_dump.Nstool(verify_dump.Path(nst), verify_dump.Path(keys))
-    work = verify_dump.Path(w.tmp) / 'identify'
-    base = update = None; other = None; first_error = None
-    for p in picked + near:
-        if not p.lower().endswith(DUMPS): continue
-        low = os.path.basename(p).lower()
-        # another game lying around: skip it when its name says so
-        if p not in picked and re.search(r'\b01[0-9a-f]{14}\b', low) and TITLE not in low and PATCH not in low: continue
-        try:
-            metas = verify_dump.read_metas(tool, verify_dump.Path(p), work)
-        except (verify_dump.Rejected, OSError, ValueError, struct.error) as e:
-            if p in picked: first_error = first_error or str(e)
-            continue
-        finally:
-            shutil.rmtree(work, ignore_errors=True)
-        for m in metas:
-            if m['title_id'] == verify_dump.TITLE_ID and m['type'] == verify_dump.META_TYPE_APPLICATION: base = base or p
-            elif m['title_id'] == verify_dump.PATCH_ID and m['version'] == verify_dump.PATCH_VERSION: update = update or p
-            elif m['title_id'] == verify_dump.PATCH_ID or p in picked: other = other or (p, m)
-        if base and update: break
-    if base: out('@found base ' + base)
-    if update: out('@found update ' + update); return
-    if other and other[1]['title_id'] == verify_dump.PATCH_ID:
-        raise Fail('That update is not 1.1.3 (its version number is %d, 1.1.3 is %d). Koppile needs exactly update 1.1.3; the Switch 2 '
-                   'update does not work.' % (other[1]['version'], verify_dump.PATCH_VERSION))
-    if not base:
-        if first_error: raise Fail(first_error.split('\n')[0])
-        if other: raise Fail('%s is not Pikmin 3 Deluxe (title %016X).' % (os.path.basename(other[0]), other[1]['title_id']))
-
-
 # ---------------------------------------------------------------- build
 
 def need_space(path, gib, what):
@@ -499,13 +427,11 @@ def main():
     try: sys.stdout.reconfigure(encoding='utf-8')
     except AttributeError: pass
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument('what', choices=['status', 'identify', 'verify', 'build'])
+    ap.add_argument('what', choices=['status', 'verify', 'build'])
     for n in ('base', 'update', 'keys', 'nstool', 'work'): ap.add_argument('--' + n)
-    ap.add_argument('--pick', action='append')
     a = ap.parse_args(); w = Work(a)
     try:
         if a.what == 'status': out('@state ' + state(w)); return 0
-        if a.what == 'identify': do_identify(a, w); out('@done'); return 0
         if a.what == 'verify': do_verify(a, w)
         else: do_build(a, w)
         out('@state ' + state(w)); out('@done'); return 0

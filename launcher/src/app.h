@@ -31,7 +31,6 @@ void post_text(const char* type, const std::string& v);
 int ask(const std::wstring& text, UINT flags);           // window thread only
 void tell(const std::string& text);                      // any thread
 void work(std::function<void()>);
-std::vector<std::wstring> pick_many(const wchar_t* title, const COMDLG_FILTERSPEC* types, UINT ntypes, const std::wstring& last);
 std::wstring pick(const wchar_t* title, bool folder, const COMDLG_FILTERSPEC* types, UINT ntypes, const std::wstring& last);
 
 // flow.cpp: the main button

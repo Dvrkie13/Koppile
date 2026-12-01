@@ -31,7 +31,7 @@ python tools\make_package.py --nstool <nstool.exe>
 
 Makes `build\package\KoppileSetup.exe` (about 70 MB). It installs without admin rights, adds a Start menu and a desktop shortcut and an uninstaller, and starts the launcher. Inside: the launcher, the recompiler, the runtime already built, a trimmed llvm-mingw (only what compiling and linking the game needs), the small Python that llvm-mingw carries, nstool, all licenses, and Koppile's own source (`source\koppile-source.zip`, as the AGPL and GPL ask). Never game data, keys or OpenH264: the script stops if it finds any. A player brings the game, update 1.1.3 and `prod.keys`; the only download is Cisco's OpenH264 DLL, made by the Build step itself.
 
-- **Picking files:** one dialog takes everything at once, any mix of NSP, XCI and `prod.keys`. `pipeline.py identify` tells them apart by their content, looks in the same folder (and folders in it) for the rest and for `prod.keys` in `%USERPROFILE%\.switch`, and only what's still missing is asked for.
+- **Picking files:** three dialogs, always in this order: base game, update file, `prod.keys`. The player gives all three; nothing is looked for on the PC.
 - **Updating:** run the newer setup over the old one. `build\` (game, saves, mods, settings) is never touched by the setup.
 - **Uninstalling** offers to keep or remove the built game. Saves, backups, mods and settings always stay.
 - Needs about 22 GB free while building. The folder's name must be plain letters (the game's file functions don't take accents).

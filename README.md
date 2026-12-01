@@ -28,7 +28,7 @@ The launcher does this for you, with XCI dumps too.
 
 ## Installing
 
-`KoppileSetup.exe` is one file with everything in it: run it, select your game, update 1.1.3 and `prod.keys` (picking the game is usually enough, it finds the others next to it), press Build once, then Play. Nothing else to install. It ships no game data and downloads nothing from Nintendo; the only download is Cisco's OpenH264 decoder, made for you while building.
+`KoppileSetup.exe` is one file with everything in it: run it, select your base game, the update file (1.1.3) and `prod.keys`, in that order, press Build once, then Play. Nothing else to install. It ships no game data and downloads nothing from Nintendo; the only download is Cisco's OpenH264 decoder, made for you while building.
 
 There is no public release yet. To make the setup yourself: `python tools\make_package.py`, see [launcher/README.md](launcher/README.md).
 

@@ -9,14 +9,10 @@ from where it is.
 import argparse, glob, os, struct, subprocess, sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-ap = argparse.ArgumentParser()
-ap.add_argument('--webview2', default=os.environ.get('KOPPILE_WEBVIEW2'))
-ap.add_argument('--out', default=os.path.join(ROOT, 'build', 'launcher'))
-a = ap.parse_args()
 
 
-def sdk():
-    c = [a.webview2, os.path.join(ROOT, 'build', 'deps', 'webview2')]
+def sdk(given):
+    c = [given or os.environ.get('KOPPILE_WEBVIEW2'), os.path.join(ROOT, 'build', 'deps', 'webview2')]
     c += sorted(glob.glob(os.path.join(ROOT, 'build', 'deps', 'webview2', '*')) + glob.glob(r'D:\Tools\webview2\*'), reverse=True)
     for d in c:
         if d and os.path.isfile(os.path.join(d, 'build', 'native', 'include', 'WebView2.h')): return os.path.join(d, 'build', 'native')
@@ -35,11 +31,14 @@ def vs_env():
     return dict(l.split('=', 1) for l in r.stdout.splitlines() if '=' in l)
 
 
-def main():
-    out = os.path.abspath(a.out); os.makedirs(out, exist_ok=True); wv = sdk()
+def icon(out):
     png = open(os.path.join(ROOT, 'art', 'icon-256.png'), 'rb').read()      # our own icon, as an .ico holding the PNG
     with open(os.path.join(out, 'icon.ico'), 'wb') as f: f.write(struct.pack('<HHHBBBBHHII', 0, 1, 1, 0, 0, 0, 0, 1, 32, len(png), 22) + png)
     with open(os.path.join(out, 'launcher.rc'), 'w') as f: f.write('1 ICON "icon.ico"\n')
+
+
+def build(out, webview2):
+    out = os.path.abspath(out); os.makedirs(out, exist_ok=True); wv = sdk(webview2); icon(out)
     env = vs_env(); tmp = os.path.join(out, 'tmp'); os.makedirs(tmp, exist_ok=True); env['TMP'] = env['TEMP'] = tmp
     src = [os.path.join(ROOT, 'launcher', 'src', n) for n in ('main.cpp', 'flow.cpp', 'files.cpp')]
     def run(cmd):
@@ -53,4 +52,9 @@ def main():
     print('Built', os.path.join(out, 'KoppileLauncher.exe'), os.path.getsize(os.path.join(out, 'KoppileLauncher.exe')) // 1024, 'KB')
 
 
-main()
+if __name__ == '__main__':
+    ap = argparse.ArgumentParser()
+    ap.add_argument('--webview2')
+    ap.add_argument('--out', default=os.path.join(ROOT, 'build', 'launcher'))
+    a = ap.parse_args()
+    build(a.out, a.webview2)

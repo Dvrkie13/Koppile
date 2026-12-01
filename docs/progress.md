@@ -2,6 +2,10 @@
 
 Read this at the start of every session; update it at the end (what changed, what's broken, next step). `docs/HANDOFF.md` is the source of truth.
 
+## 2026-12-01: Milestone 11, the launcher
+
+**Note before the change, as asked (SwitchRECOMP):** mods need one hook in the vendored `runtime/svc_fs.c`: an include of our new `runtime/mods_koppile.h`, one call after the game's romfs folder is listed (`mods_apply`), and the two places that print or report a file's path use `mods_rel`, because a mod's file isn't under the romfs folder. With no `mods/mods.txt` nothing changes. The Vulkan renderer is untouched.
+
 ## 2026-11-30: 60 FPS, third pass (owner: keep digging)
 
 **State: movement, throws, timers and animations are right at 60 in what was measured; some enemies and waits aren't. Default still 30.** Numbers and addresses: `docs/research.md`, "Frame rate".

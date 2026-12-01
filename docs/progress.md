@@ -35,10 +35,17 @@ Read this at the start of every session; update it at the end (what changed, wha
 - *SMAA, MSAA, High shadows, texture packs:* the renderer has none. *Draw distance, bloom:* no switch found in the game.
 - *Text speed, subtitles, skip seen cutscenes, show / hide timer, radar, squad count:* no switch found; not searched exhaustively. *Pikmin limit:* the game makes exactly 105 slots (100 Pikmin and 5 captains) even with its own limit set to 150, so 100 is the cap and there's no slider.
 - *Button prompts:* the game's own textures. *Motion options:* left out as asked. The mouse still aims through the game's pointer mode under the hood (`mouse_aim=gyro` in the ini), as before.
-- *Immortal Pikmin, faster plucking, infinite juice and sprays:* not found. *Unlock all areas:* it would edit the save; not attempted.
+- *Immortal Pikmin, infinite juice and sprays:* found in a second pass and added (below). *Faster plucking:* the `Nuku` state was found but not its animation speed. *Unlock all areas:* it would edit the save; not attempted.
 - *Giant fruit:* three attempts, the scale found doesn't reach fruit. *Suit colors, color shuffle, big heads, squeaky voices, rainbow leaves:* these need material, bone or sound work in the game that wasn't found.
 
 **Not tested:** a real gamepad (menu, remap page, vibration), a second monitor, an OpenGL run (F1 shows the old page there), bosses with size or safety cheats, two players, Minus + Plus on hardware. Enemy sizes were checked on two kinds only; a bigger enemy may also reach further.
+
+**Second pass (same day): immortal Pikmin, infinite juice, infinite sprays.** All three work, found through the code that writes the save (it names every field) and the Pikmin's named states.
+- *Immortal Pikmin:* the game's removal function is wrapped; when a deadly state or an enemy asks, the Pikmin goes back to its everyday state instead. Drowning: field stays at 50 (44 without), all 7 came back, could be whistled and thrown. Eaten by a Bulborb: 50 (45 without); they beat it and carried its fruit. Not tested: crushing, burning, sinking into the abyss, bosses, going into an Onion or the end of a day with it on (both should pass through).
+- *Infinite sprays:* count stays at 4 over three uses, at 1 from zero. The HUD number catches up at the next use. Mission tested; Story and Bingo use their own counts, not tested.
+- *Infinite juice:* at the end of a day 64 stays 64 (63 without); the day's report shows 63, counted before the bottle comes back. Tested in `build/sandbox`, a copy with its own save, so the real save copy wasn't written (175 of 175 files identical to the backup).
+- *Captains can't be knocked out* now refills to the game's own maximum (object +0x3AC).
+- The remap page uses the game's own names for what buttons do.
 
 **Please test:** 1. F1 in a mission and in Story, with your pad too. 2. Remap a button. 3. Back up your save from Cheats, then try a cheat. 4. HUGE enemies against a boss.
 

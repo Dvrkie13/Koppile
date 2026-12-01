@@ -222,7 +222,7 @@ void kin_ini_write(FILE* f){
   for(int i=0;i<T_MOVE_UP;i++) fprintf(f,"pad_%s=%s\n",t_names[i],g_padmap[i]<0? "none" : pad_names[g_padmap[i]]); }
 /* ---- the menu's remap pages */
 int kin_actions(void){ return T_N; }
-const char* kin_action(int i){ static const char* const n[T_N]={"A button","B button","X button","Y button","Left stick press","Right stick press","L button","R button","ZL button","ZR button","Plus button","Minus button","D-pad left","D-pad up","D-pad right","D-pad down","Move up","Move down","Move left","Move right","Camera up","Camera down","Camera left","Camera right","Mouse aim: to the middle"}; return i>=0&&i<T_N? n[i] : ""; }
+const char* kin_action(int i){ static const char* const n[T_N]={"Throw / confirm (A)","Whistle / back (B)","Charge (X)","Switch leader / use item (Y)","Left stick press","Right stick press","Pick what to throw, previous (L)","Pick what to throw, next (R)","Reset camera (ZL)","Lock on (ZR)","Pause (Plus)","KopPad (Minus)","Dodge left","Hints (D-pad up)","Dodge right","D-pad down","Move up","Move down","Move left","Move right","Camera up","Camera down","Camera left","Camera right","Mouse aim: to the middle"}; return i>=0&&i<T_N? n[i] : ""; }
 const char* kin_action_key(int i){ static char o[200]; int n=0; o[0]=0; char b[4]; for(int k=0;k<MAXK&&g_bind[i][k];k++) n+=snprintf(o+n,sizeof o-n,"%s%s",k?", ":"",key_name(g_bind[i][k],b)); return o[0]? o : "none"; }
 const char* kin_action_pad(int i){ return i<T_MOVE_UP && g_padmap[i]>=0? pad_names[g_padmap[i]] : "none"; }
 const char* kin_action_name(int i){ return t_names[i]; }

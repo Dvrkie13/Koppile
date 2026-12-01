@@ -53,9 +53,19 @@ static u32 g_ag[1024]; static int g_nag;
 static void movers_dump(void){ FILE* f=fopen("movers.txt","w"); if(!f) return; extern u64 g_code_lo;
   for(int i=0;i<g_nag;i++){ u32 m=g_ag[i], b=gr32(m+0x98), ow=0, vt=0; if(b){ MemBlock q; mem_query(b+0x160,&q); if(q.state!=MS_FREE && q.state!=MS_IO) ow=gr32(b+0x160); }
     if(ow){ MemBlock q; mem_query(ow,&q); if(q.state!=MS_FREE && q.state!=MS_IO && q.size) vt=gr32(ow); }
+    if(vt==0x8005000+0x16E3160){ u32 fs=gr32(ow+0x6C0), st=0, sv=0; MemBlock q; mem_query(fs,&q); if(fs && q.state!=MS_FREE && q.state!=MS_IO && q.size){ st=gr32(fs+0x44); mem_query(st,&q); if(st && q.state!=MS_FREE && q.state!=MS_IO && q.size) sv=gr32(st)-0x8005000; } fprintf(f,"P%d fsm %08x state %08x table %x life %g stick %08x flags %08x %08x\n",i,fs,st,sv,*(float*)GP(ow+0x3A8),gr32(ow+0x294),gr32(ow+0x8F8),gr32(ow+0x820));
+      if(i<14){ for(int o=0x10;o<0xE30;o+=4){ u32 pp=gr32(ow+o); MemBlock z; if(pp<0x10000000u || (pp&3)) continue; mem_query(pp,&z); if(!z.size || z.state==MS_FREE || z.state==MS_IO || pp+0x80>z.addr+z.size) continue; u32 v=gr32(pp)-0x8005000; if(v<0x16E3000 || v>=0x16F4000) continue; fprintf(f,"   +%x -> %08x table %x", o, pp, v); for(int k=0x20;k<0x70;k+=4){ u32 w=gr32(pp+k); if(w==ow) fprintf(f," [%x]=me",k); else if(w>0x10000000u && !(w&3)){ mem_query(w,&z); if(z.size && z.state!=MS_FREE && z.state!=MS_IO && w+0x60<z.addr+z.size){ u32 u=gr32(w)-0x8005000; if(u>=0x16E3000 && u<0x16F4000) fprintf(f," [%x]->%x",k,u); } } } fprintf(f,"\n"); } } }
     fprintf(f,"%d mover %08x vt %x body %08x owner %08x ovt %x rel %x scale %g %g speed %g pos %.0f %.0f %.0f\n",i,m,gr32(m)-0x8005000,b,ow,vt?vt-0x8005000:0,m-ow,*(float*)GP(m+0x64),*(float*)GP(m+0x68),*(float*)GP(m+0x70),*(float*)GP(m+0x40),*(float*)GP(m+0x50),*(float*)GP(m+0x60)); }
   fclose(f); LOG("memscan: movers.txt written\n"); }
 
+/* "sgp": the game's progress objects (SingleGameParams): 49 fruit kinds in the order found, at +0x658, all different */
+static void sgp_find(void){ int n=0;
+  for(u64 a=0x08000000u; a<0xC0000000ull; ){ MemBlock mb; mem_query(a,&mb); if(!mb.size) break;
+    if(mb.state!=MS_FREE && mb.state!=MS_IO && (mb.perm&PERM_W))
+      for(u64 p=mb.addr+0x658; p+196<=mb.addr+mb.size && n<24; p+=4){ u64 seen=0; int k, ok=0; for(k=0;k<49;k++){ u32 w=gr32(p+k*4); if(w==0xFFFFFFFFu) continue; if(w>=64 || (seen>>w&1)) break; seen|=1ull<<w; ok++; }
+        if(k<49 || ok<8) continue; u32 o=(u32)p-0x658; if((u64)o+0x1600>mb.addr+mb.size || gr32(o+0x588)>999 || gr32(o+0x58C)>999 || gr32(o+0x15E8)>200 || gr32(o+0x57C)>20) continue; LOG("memscan: progress object %08x: area %d, DopingNum %d, TsuyuNum %d, energy %g, fridge %d, open areas %02x seen %02x, fruit kinds %d, [0] %08x\n",o,(i32)gr32(o+0x57C),(i32)gr32(o+0x588),(i32)gr32(o+0x58C),*(float*)GP(o+0x590),(i32)gr32(o+0x15E8),*(u8*)GP(o+0x8F9),*(u8*)GP(o+0x8FA),ok,gr32(o)); n++; p+=196; }
+    a=mb.addr+mb.size; }
+  LOG("memscan: %d progress objects\n",n); }
 /* "pown <name>": every named value with that name, and the strings its owner's fields point at. "mem <addr> <n>": words */
 static void pown(const char* line){
   char name[80]; if(sscanf(line,"%*s %79s",name)!=1) return; FILE* f=fopen("pown.txt","w"); if(!f) return;
@@ -148,6 +158,7 @@ void memscan_cmd(const char* line){
   if(!strncmp(line,"anih",4)){ anih_start(line); return; }
   if(!strncmp(line,"dts",3)){ dts_dump(); return; }
   if(!strncmp(line,"agents",6)){ agents_find(line); return; }
+  if(!strncmp(line,"sgp",3)){ sgp_find(); return; }
   if(!strncmp(line,"game",4)){ extern void game_report(void); game_report(); return; }
   if(!strncmp(line,"movers",6)){ movers_dump(); return; }
   if(!strncmp(line,"pown",4)){ pown(line); return; } if(!strncmp(line,"mem ",4)){ memdump(line); return; }

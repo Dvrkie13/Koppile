@@ -245,7 +245,7 @@ static const IniOpt INI_GRAPHICS[]={
   {NULL,NULL,NULL}};
 
 static const IniOpt INI_PERF[]={
-  {"fps_mode","30","30 = the game's own frame rate, everything at the right speed (default).\n;   60 = experimental (patches/fps60.txt): 60 frames a second, timers and movement right, but Pikmin and\n;   other per-frame systems run up to twice as fast. Applies on restart"},
+  {"fps_mode","30","30 = the game's own frame rate, everything at the right speed (default).\n;   60 = experimental (patches/fps60.txt): 60 frames a second, timers, movement and Pikmin right, but\n;   some enemies and waits may still run fast. Applies on restart"},
   {"fps_target","60","Experimental: 30 or 20 = draw only every 2nd / 3rd frame, the game keeps its normal speed (less GPU work,\n;   effects updated on skipped frames can flicker). 120 = frame generation x2 (needs Lossless.dll, see lsfg). 60 = normal"},
   {"fps_limit","1","1 = 60 FPS, 30 = cap displayed frames at 30 while the game keeps its 60 Hz update rate, 0 = unlimited. F4 toggles between 60 and unlimited"},
   {"forced_vsync","0","1 = always wait for vsync (can lower FPS a lot on slow PCs)"},
@@ -365,6 +365,7 @@ void vi_show_buffer(u32 nvmap_id, u32 offset, u32 w, u32 h, u32 pitch, u32 layou
     if(last_g && g<next && next-g<per*2){ while(g<next && plat_ns()-t0<1000000000ull){ plat_sleep_ns(500000); g=guest_ns(); } }
     g=guest_ns(); last_g= (last_g && g-last_g<2*per)? next : g; g_last_present=plat_ns(); return; }
   /* while recording keep at least the 60 cap, uncapped + per frame logic = sped up video */
+  { extern volatile int g_vp_async; if(g_vp_async) return; }   /* Koppile: shown by its own thread (present_koppile.c), QueueBuffer paces */
   if(g_opt_fps || g_rec_active){ u64 per= g_opt_fps>=60 && g_opt_fps<=240? 1000000000ull/(u64)g_opt_fps : 16666667ull;
     if(g_opt_fps>=10 && g_opt_fps<60 && g_opt_fps!=30){ static int said; if(!said){ said=1; WARN("fps_limit=%d would run the game at %d%% speed (one game step per image): using 60\n",g_opt_fps,g_opt_fps*100/60); } }
     u64 now=plat_ns(); u64 next=g_last_present+per;

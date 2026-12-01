@@ -3,6 +3,7 @@
    Forks and derived works have to keep the credit to SwitchRecomp by MZ Labs and the startup screen. */
 /* vi + the nvnflinger buffer queue. QueueBuffer presents right away, there's no compositor */
 #include "rt.h"
+#include "present_koppile.h"
 
 typedef struct { int used; u32 afmt; u32 nvmap_id; u32 w, h, stride, fmt, layout, bhl, pitch, offset; u64 size; u8 raw[0x16C]; u32 rawsize; int queued; } Slot;
 
@@ -44,14 +45,34 @@ static void present_slot(int i){
   g_present_count++;
 }
 
+/* Koppile, on the presenter thread: the frame is shown and its buffer is free again */
+void vi_job_show(const VpJob* j){
+  extern volatile i32 g_vi_crop[4]; extern volatile u32 g_vi_transform;
+  for(int i=0;i<4;i++) g_vi_crop[i]=j->crop[i]; g_vi_transform=j->transform;
+  extern void vi_show_buffer(u32 nvmap_id, u32 offset, u32 w, u32 h, u32 pitch, u32 layout, u32 bhl, u32 fmt);
+  vi_show_buffer(j->nvmap_id,j->offset,j->w,j->h,j->pitch,j->layout,j->bhl,j->fmt); g_present_count++;
+  pm_lock(&g_vilock); slots[j->slot].queued=0; pc_broadcast(&g_free_cv); pm_unlock(&g_vilock);
+  kevent_signal(g_bufavail_ev); }
+
+/* SWR_FRAMETIME=1: where each frame's time goes, averaged and logged every 10 s (Koppile) */
+static int ft_on(void){ static int on=-1; if(on<0) on=getenv("SWR_FRAMETIME")!=NULL; return on; }
+static u64 ft_ns[8], ft_max[8], ft_t; static u32 ft_n, ft_late;
+static u64 ft_mark(int k){ u64 now=plat_ns(), d=now-ft_t; if(ft_t){ ft_ns[k]+=d; if(d>ft_max[k]) ft_max[k]=d; } ft_t=now; return d; }
+static void ft_frame(void){
+  static u64 t0; u64 now=plat_ns(); static u64 lf; if(lf && now-lf>18000000ull) ft_late++; lf=now; ft_n++; if(!t0) t0=now;
+  if(now-t0<10000000000ull) return;
+  LOG("frametime: %u frames, %u over 18 ms; avg/max ms: game %.2f/%.1f, gpu fence %.2f/%.1f, present+limit %.2f/%.1f, pace %.2f/%.1f\n",ft_n,ft_late,
+    ft_ns[0]/1e6/ft_n,ft_max[0]/1e6,ft_ns[1]/1e6/ft_n,ft_max[1]/1e6,ft_ns[2]/1e6/ft_n,ft_max[2]/1e6,ft_ns[3]/1e6/ft_n,ft_max[3]/1e6);
+  memset(ft_ns,0,sizeof ft_ns); memset(ft_max,0,sizeof ft_max); ft_n=ft_late=0; t0=now; }
+
 static int binder_transact(u32 id, u32 code, PR* in, PW* out){
   (void)id;
   switch(code){
     case 10: { /* CONNECT */
       g_connected=1; u32 qo[4]={(u32)g_width,(u32)g_height,0,0}; pw_bytes(out,qo,16); pw_u32(out,0); return 0; }
-    case 11: g_connected=0; pw_u32(out,0); return 0;
+    case 11: vp_drain(); g_connected=0; pw_u32(out,0); return 0;
     case 14: { /* SET_PREALLOCATED_BUFFER */
-      i32 slot=(i32)pr_u32(in); u32 has=pr_u32(in);
+      i32 slot=(i32)pr_u32(in); u32 has=pr_u32(in); vp_drain();
       if(slot>=0 && slot<64){ Slot* s=&slots[slot]; memset(s,0,sizeof *s);
         if(has){ u32 len=pr_u32(in); pr_u32(in); u8* g=in->d+in->pos;
           if(g_verbose>=2){ LOG("graphicbuffer len=%x:",len); for(int k=0;k<0x60;k+=4){ u32 q; memcpy(&q,g+k,4); LOG(" %x",q);} LOG("\n"); } if(len>sizeof s->raw) len=sizeof s->raw; memcpy(s->raw,g,len); s->rawsize=len;
@@ -72,7 +93,8 @@ static int binder_transact(u32 id, u32 code, PR* in, PW* out){
       pm_lock(&g_vilock);
       int k=-1;
       for(;;){ for(int i=0;i<64;i++) if(slots[i].used && !slots[i].queued){ k=i; break; } if(k>=0) break;
-        pc_wait(&g_free_cv,&g_vilock,16000000); /* we release on present */
+        if(vp_on()){ if(!pc_wait(&g_free_cv,&g_vilock,2000000000)) continue; WARN("vi: no buffer came free in 2 s\n"); }   /* the presenter thread frees them */
+        else pc_wait(&g_free_cv,&g_vilock,16000000); /* we release on present */
         for(int i=0;i<64;i++) slots[i].queued=0; }
       slots[k].queued=1;
       pm_unlock(&g_vilock);
@@ -80,19 +102,23 @@ static int binder_transact(u32 id, u32 code, PR* in, PW* out){
       u32 fence[9]; memset(fence,0,sizeof fence); fence[1]=0xFFFFFFFFu; for(int i=1;i<4;i++) fence[1+i*2]=0xFFFFFFFFu;
       pw_flat(out,fence,0x24); pw_u32(out,0); return 0; }
     case 7: { /* QUEUE_BUFFER */
-      i32 slot=(i32)pr_u32(in);
+      i32 slot=(i32)pr_u32(in); int ft=ft_on(); if(ft) ft_mark(0);
+      int async=vp_on() && slot>=0 && slot<64 && slots[slot].used; VpJob vj; memset(&vj,0,sizeof vj); if(!async) vp_drain();
       /* wait on the frame's fence if the GPU isn't done with it yet */
       u32 len=pr_u32(in); pr_u32(in); u8* qi=in->d+in->pos;
       if(len>=0x54){ u32 nf; memcpy(&nf,qi+0x30,4); if(nf>4) nf=4;
-        for(u32 i=0;i<nf;i++){ u32 id,val; memcpy(&id,qi+0x34+i*8,4); memcpy(&val,qi+0x38+i*8,4); if(id!=0xFFFFFFFFu) syncpt_wait(id,val,100000000); } }
-      if(len>=0x28){ extern volatile i32 g_vi_crop[4]; extern volatile u32 g_vi_transform; i32 cr[4]; memcpy(cr,qi+0x0C,16); for(int i=0;i<4;i++) g_vi_crop[i]=cr[i]; memcpy((void*)&g_vi_transform,qi+0x20,4);
-        { static u32 lt=0xFFFFFFFFu; static i32 lc[4]; if(lt!=g_vi_transform || memcmp(lc,cr,16)){ lt=g_vi_transform; memcpy(lc,cr,16); LOG("vi: crop (%d,%d)-(%d,%d) transform %x\n",cr[0],cr[1],cr[2],cr[3],lt); } } }
+        for(u32 i=0;i<nf;i++){ u32 id,val; memcpy(&id,qi+0x34+i*8,4); memcpy(&val,qi+0x38+i*8,4); if(async){ vj.id[i]=id; vj.val[i]=val; vj.nf=i+1; } else if(id!=0xFFFFFFFFu) syncpt_wait(id,val,100000000); } }
+      if(len>=0x28){ extern volatile i32 g_vi_crop[4]; extern volatile u32 g_vi_transform; i32 cr[4]; memcpy(cr,qi+0x0C,16); memcpy(vj.crop,cr,16); memcpy(&vj.transform,qi+0x20,4); if(!async){ for(int i=0;i<4;i++) g_vi_crop[i]=cr[i]; g_vi_transform=vj.transform; }
+        { static u32 lt=0xFFFFFFFFu; static i32 lc[4]; if(lt!=vj.transform || memcmp(lc,cr,16)){ lt=vj.transform; memcpy(lc,cr,16); LOG("vi: crop (%d,%d)-(%d,%d) transform %x\n",cr[0],cr[1],cr[2],cr[3],lt); } } }
+      if(ft) ft_mark(1);
       g_present_n++;
       { static u64 t0; static u32 n; u64 now=plat_ns(); n++; if(!t0) t0=now;
         if(now-t0>=10000000000ull){ LOG("vi: %.1f presents a second\n",n*1e9/(double)(now-t0)); n=0; t0=now; } }
       u32 swapi=1;
       if(len>=0x30){ memcpy(&swapi,qi+0x2C,4); static u32 lsi=0xFFFFFFFFu; if(swapi!=lsi){ lsi=swapi; LOG("vi: swap interval %u\n",swapi); } }
-      if(slot>=0 && slot<64) present_slot(slot);
+      if(async){ Slot* s=&slots[slot]; vj.slot=slot; vj.nvmap_id=s->nvmap_id; vj.offset=s->offset; vj.w=s->w; vj.h=s->h; vj.pitch=s->pitch; vj.layout=s->layout; vj.bhl=s->bhl; vj.fmt=s->afmt; }
+      else if(slot>=0 && slot<64) present_slot(slot);
+      if(ft) ft_mark(2);
       { /* hold each frame for its swap interval (x 1/60 s) like the console does. Pikmin 3 Deluxe asks for 2 and
            steps its logic once per frame, so without this it ran up to twice as fast (docs/research.md).
            g_swap_force (60 FPS patch, SWR_SWAP_FORCE) replaces the game's interval; SWR_SWAP_INTERVAL=0 turns
@@ -100,11 +126,14 @@ static int binder_transact(u32 id, u32 code, PR* in, PW* out){
         static int on=-1; if(on<0){ const char* e=getenv("SWR_SWAP_INTERVAL"); on= !(e && *e=='0');
           const char* f=getenv("SWR_SWAP_FORCE"); if(f) g_swap_force=atoi(f); }
         if(g_swap_force>=1 && g_swap_force<=4) swapi=(u32)g_swap_force;
+        g_vp_async= async && on && swapi>=1 && swapi<=4; if(async) vp_push(&vj);   /* before the pacing: shown as soon as it's done */
         static u64 last; u64 now=plat_ns();
-        if(on && swapi>=1 && swapi<=4){ u64 want=last+swapi*16666667ull; if(last && now<want){ plat_sleep_ns((i64)(want-now)); now=want; } }
+        if(on && swapi>=1 && swapi<=4){ u64 want=last+swapi*16666667ull; if(last && now<want){ plat_sleep_ns((i64)(want-now)); now=want; }
+          else if(async && last && now-want<swapi*8333333ull) now=want; }   /* a little late: the next frame makes it up */
         last=now; }
-      pm_lock(&g_vilock); if(slot>=0 && slot<64) slots[slot].queued=0; pc_broadcast(&g_free_cv); pm_unlock(&g_vilock);
-      kevent_signal(g_bufavail_ev);
+      if(ft){ ft_mark(3); ft_frame(); }
+      if(!async){ pm_lock(&g_vilock); if(slot>=0 && slot<64) slots[slot].queued=0; pc_broadcast(&g_free_cv); pm_unlock(&g_vilock);
+      kevent_signal(g_bufavail_ev); }
       u32 qo[4]={(u32)g_width,(u32)g_height,0,0}; pw_bytes(out,qo,16); pw_u32(out,0); return 0; }
     case 8: { i32 slot=(i32)pr_u32(in); pm_lock(&g_vilock); if(slot>=0&&slot<64) slots[slot].queued=0; pc_broadcast(&g_free_cv); pm_unlock(&g_vilock); pw_u32(out,0); return 0; }
     case 9: { u32 what=pr_u32(in); u32 v= what==0? (u32)g_width : what==1? (u32)g_height : what==2? 1 : what==3? 1 : 0; pw_u32(out,v); pw_u32(out,0); return 0; }

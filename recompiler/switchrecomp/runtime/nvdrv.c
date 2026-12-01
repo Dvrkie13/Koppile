@@ -94,7 +94,13 @@ u32 syncpt_read(u32 id){ return __atomic_load_n(&syncpt[id&255],__ATOMIC_SEQ_CST
 void syncpt_incr(u32 id){ pm_lock(&g_sync_lk); syncpt[id&255]++; pc_broadcast(&g_sync_cv); pm_unlock(&g_sync_lk); snxvk_kick();
   extern void nv_events_check(void); nv_events_check(); }
 
-int syncpt_wait(u32 id, u32 thresh, i64 timeout){
+static int syncpt_wait_(u32 id, u32 thresh, i64 timeout);
+int syncpt_wait(u32 id, u32 thresh, i64 timeout){   /* SWR_FRAMETIME: how long each thread waits for the GPU */
+  static int on=-1; if(on<0) on=getenv("SWR_FRAMETIME")!=NULL; if(!on || !timeout) return syncpt_wait_(id,thresh,timeout);
+  static __thread u64 sum, t0; static __thread u32 n; u64 a=plat_ns(); int r=syncpt_wait_(id,thresh,timeout); u64 b=plat_ns(); sum+=b-a; n++; if(!t0) t0=b;
+  if(b-t0>10000000000ull){ LOG("frametime: thread %p waited for the GPU %u times, %.1f ms a second (syncpoint %u)\n",(void*)&sum,n,sum/1e6/((b-t0)/1e9),id); sum=0; n=0; t0=b; }
+  return r; }
+static int syncpt_wait_(u32 id, u32 thresh, i64 timeout){
   pm_lock(&g_sync_lk); u64 end=plat_ns()+(u64)(timeout<0?0:timeout);
   while((i32)(syncpt[id&255]-thresh)<0){
     if(timeout==0){ pm_unlock(&g_sync_lk); return 0; }

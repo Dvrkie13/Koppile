@@ -109,7 +109,12 @@ static const char g_default_bindings[]=
 
 enum { AIM_OFF, AIM_GYRO, AIM_STICK };
 static int g_aim=AIM_GYRO, g_invert_y, g_layout_label;
-static double g_sens=1.0, g_deadzone=0.15;
+static double g_sens=1.0, g_deadzone=0.15, g_deadzone_r=0.15, g_cam_x=1.0, g_cam_y=1.0;
+static int g_cam_ix, g_cam_iy, g_scheme_pad, g_p1_kb, g_rumble=1, g_rumble_pct=70;   /* the Controls tab */
+/* which of the pad's own buttons (hid bits, by position) each Switch button listens to */
+static int g_padmap[T_MOVE_UP]; static int g_padmap_done;
+static const char* const pad_names[T_MOVE_UP]={"East","South","North","West","LStick","RStick","LB","RB","LT","RT","Start","Back","Left","Up","Right","Down"};
+static void padmap_default(void){ for(int i=0;i<T_MOVE_UP;i++) g_padmap[i]=i; g_padmap_done=1; }
 
 static void trim(char* s){ char* e=s+strlen(s); while(e>s && isspace((unsigned char)e[-1])) *--e=0; char* b=s; while(isspace((unsigned char)*b)) b++; if(b!=s) memmove(s,b,strlen(b)+1); }
 
@@ -139,10 +144,20 @@ static void parse_bindings(const char* text){
 /* the controls live in Koppile.ini ([Keys], [Mouse aim], [Gamepad], written by kin_ini_write). defaults first, then
    whatever the ini names (kin_ini, also live when the file is edited) */
 static int g_defaults_done, g_from_ini;
-static void ensure_defaults(void){ if(!g_defaults_done){ g_defaults_done=1; parse_bindings(g_default_bindings); } }
+static void ensure_defaults(void){ if(!g_defaults_done){ g_defaults_done=1; parse_bindings(g_default_bindings); padmap_default(); } }
 static void set1(const char* sect, const char* k, const char* v){ char line[700]; snprintf(line,sizeof line,"[%s]\n%s=%s\n",sect,k,v); parse_bindings(line); }
 
+static const struct { const char* key; const char* help; } k_extra[]={
+  {"control_scheme","keyboard = keyboard, mouse and gamepad all play; controller = the keyboard and mouse are left alone"},
+  {"player1_device","gamepad = the first gamepad is player 1 (with the keyboard and mouse); keyboard = it is player 2"},
+  {"camera_sensitivity_x","Camera (right stick) speed, 1 to 20, 10 = the game's own. Above 10 a stick reaches full speed sooner"},{"camera_sensitivity_y",NULL},
+  {"camera_invert_x","1 = the camera turns the other way"},{"camera_invert_y",NULL},
+  {"deadzone_right","Right stick dead zone, 0 to 0.9"},
+  {"vibration","1 = gamepads vibrate when the game asks"},{"vibration_strength","0 to 100"},
+};
 int kin_known(const char* k){
+  for(size_t i=0;i<sizeof k_extra/sizeof k_extra[0];i++) if(!_stricmp(k,k_extra[i].key)) return 1;
+  if(!_strnicmp(k,"pad_",4)) for(int i=0;i<T_MOVE_UP;i++) if(!_stricmp(k+4,t_names[i])) return 1;
   for(int i=0;i<T_N;i++) if(!_stricmp(k,t_names[i])) return 1;
   return !_stricmp(k,"mouse_aim") || !_stricmp(k,"mouse_aim_sensitivity") || !_stricmp(k,"mouse_aim_invert_y") ||
          !_stricmp(k,"gamepad_layout") || !_stricmp(k,"gamepad_deadzone"); }
@@ -150,6 +165,17 @@ int kin_known(const char* k){
 int kin_ini(const char* k, const char* v){
   ensure_defaults();
   for(int i=0;i<T_N;i++) if(!_stricmp(k,t_names[i])){ set1("keys",t_names[i],v); g_from_ini=1; return 1; }
+  if(!_strnicmp(k,"pad_",4)) for(int i=0;i<T_MOVE_UP;i++) if(!_stricmp(k+4,t_names[i])){ for(int p=0;p<T_MOVE_UP;p++) if(!_stricmp(v,pad_names[p])) g_padmap[i]=p; if(!_stricmp(v,"none")) g_padmap[i]=-1; return 1; }
+  int iv=atoi(v);
+  if(!_stricmp(k,"control_scheme")){ g_scheme_pad=!_stricmp(v,"controller"); return 1; }
+  if(!_stricmp(k,"player1_device")){ g_p1_kb=!_stricmp(v,"keyboard"); return 1; }
+  if(!_stricmp(k,"camera_sensitivity_x")){ if(iv<1) iv=1; if(iv>20) iv=20; g_cam_x=iv/10.0; return 1; }
+  if(!_stricmp(k,"camera_sensitivity_y")){ if(iv<1) iv=1; if(iv>20) iv=20; g_cam_y=iv/10.0; return 1; }
+  if(!_stricmp(k,"camera_invert_x")){ g_cam_ix=iv!=0; return 1; }
+  if(!_stricmp(k,"camera_invert_y")){ g_cam_iy=iv!=0; return 1; }
+  if(!_stricmp(k,"deadzone_right")){ double d=atof(v); if(d<0) d=0; if(d>0.9) d=0.9; g_deadzone_r=d; return 1; }
+  if(!_stricmp(k,"vibration")){ g_rumble=iv!=0; return 1; }
+  if(!_stricmp(k,"vibration_strength")){ if(iv<0) iv=0; if(iv>100) iv=100; g_rumble_pct=iv; return 1; }
   if(!_stricmp(k,"mouse_aim")) set1("mouse","aim",v);
   else if(!_stricmp(k,"mouse_aim_sensitivity")) set1("mouse","sensitivity",v);
   else if(!_stricmp(k,"mouse_aim_invert_y")) set1("mouse","invert_y",v);
@@ -189,7 +215,23 @@ void kin_ini_write(FILE* f){
   fprintf(f,"; Gamepads: the first is player 1 (with the keyboard and mouse), the second is player 2.\n");
   fprintf(f,"; position = the bottom face button is Switch B, like a Pro Controller; label = Xbox A is Switch A\n");
   fprintf(f,"gamepad_layout=%s\n",g_layout_label?"label":"position");
-  fprintf(f,"; Stick deadzone, 0 to 0.9\ngamepad_deadzone=%.2f\n",g_deadzone); }
+  fprintf(f,"; Left stick dead zone, 0 to 0.9\ngamepad_deadzone=%.2f\n",g_deadzone);
+  const char* vals[9]; char b[5][16]; vals[0]=g_scheme_pad?"controller":"keyboard"; vals[1]=g_p1_kb?"keyboard":"gamepad"; snprintf(b[0],16,"%d",(int)(g_cam_x*10+.5)); snprintf(b[1],16,"%d",(int)(g_cam_y*10+.5)); vals[2]=b[0]; vals[3]=b[1]; vals[4]=g_cam_ix?"1":"0"; vals[5]=g_cam_iy?"1":"0"; snprintf(b[2],16,"%.2f",g_deadzone_r); vals[6]=b[2]; vals[7]=g_rumble?"1":"0"; snprintf(b[3],16,"%d",g_rumble_pct); vals[8]=b[3];
+  for(int i=0;i<9;i++){ if(k_extra[i].help) fprintf(f,"; %s\n",k_extra[i].help); fprintf(f,"%s=%s\n",k_extra[i].key,vals[i]); }
+  fprintf(f,"\n[Gamepad buttons]\n; Which gamepad button each Switch button listens to: East South North West (the face buttons by place), LB RB LT RT,\n;   LStick RStick (presses), Start Back, Left Up Right Down (D-pad), or none\n");
+  for(int i=0;i<T_MOVE_UP;i++) fprintf(f,"pad_%s=%s\n",t_names[i],g_padmap[i]<0? "none" : pad_names[g_padmap[i]]); }
+/* ---- the menu's remap pages */
+int kin_actions(void){ return T_N; }
+const char* kin_action(int i){ static const char* const n[T_N]={"A button","B button","X button","Y button","Left stick press","Right stick press","L button","R button","ZL button","ZR button","Plus button","Minus button","D-pad left","D-pad up","D-pad right","D-pad down","Move up","Move down","Move left","Move right","Camera up","Camera down","Camera left","Camera right","Mouse aim: to the middle"}; return i>=0&&i<T_N? n[i] : ""; }
+const char* kin_action_key(int i){ static char o[200]; int n=0; o[0]=0; char b[4]; for(int k=0;k<MAXK&&g_bind[i][k];k++) n+=snprintf(o+n,sizeof o-n,"%s%s",k?", ":"",key_name(g_bind[i][k],b)); return o[0]? o : "none"; }
+const char* kin_action_pad(int i){ return i<T_MOVE_UP && g_padmap[i]>=0? pad_names[g_padmap[i]] : "none"; }
+const char* kin_action_name(int i){ return t_names[i]; }
+int kin_key_ok(int vk){ if((vk>='A'&&vk<='Z')||(vk>='0'&&vk<='9')) return 1; for(size_t i=0;i<sizeof k_names/sizeof k_names[0];i++) if(k_names[i].vk==vk) return 1; return 0; }
+void kin_bind_key(int a, int vk){ for(int t=0;t<T_N;t++) if(t!=a){ int w=0; for(int k=0;k<MAXK&&g_bind[t][k];k++) if(g_bind[t][k]!=vk) g_bind[t][w++]=g_bind[t][k]; while(w<MAXK) g_bind[t][w++]=0; }
+  memset(g_bind[a],0,sizeof g_bind[a]); g_bind[a][0]=vk; }
+void kin_bind_pad(int a, int p){ if(a>=T_MOVE_UP) return; for(int t=0;t<T_MOVE_UP;t++) if(t!=a && g_padmap[t]==p) g_padmap[t]=g_padmap[a]; g_padmap[a]=p; }
+void kin_defaults(void){ memset(g_bind,0,sizeof g_bind); int a=g_aim, iy=g_invert_y, ll=g_layout_label; double s=g_sens, d=g_deadzone; parse_bindings(g_default_bindings); g_aim=a; g_invert_y=iy; g_layout_label=ll; g_sens=s; g_deadzone=d; padmap_default(); }
+static u64 pad_remap(u64 b){ u64 o=0; for(int i=0;i<T_MOVE_UP;i++) if(g_padmap[i]>=0 && (b>>g_padmap[i]&1)) o|=1ull<<i; return o; }
 
 static void load_bindings(void){
   ensure_defaults();
@@ -221,7 +263,7 @@ static void scan_pads(void){
     for(int k=0;k<MAXPADS;k++) if(g_pads[k] && SDL_GetGamepadID(g_pads[k])==ids[i]) have=1;
     if(have) continue;
     for(int k=0;k<MAXPADS;k++) if(!g_pads[k]){ g_pad_player[k]=-1; g_pads[k]=SDL_OpenGamepad(ids[i]);
-      if(g_pads[k]){ g_pad_player[k]= !player_taken(0)? 0 : !player_taken(1)? 1 : -1;
+      if(g_pads[k]){ g_pad_player[k]= !player_taken(0) && !g_p1_kb? 0 : !player_taken(1)? 1 : -1;
         if(g_pad_player[k]>=0) LOG("input: gamepad connected: %s (player %d)\n",SDL_GetGamepadName(g_pads[k]),g_pad_player[k]+1);
         else LOG("input: gamepad connected: %s (not used: two players already have one)\n",SDL_GetGamepadName(g_pads[k])); }
       break; } }
@@ -229,8 +271,8 @@ static void scan_pads(void){
   for(int k=0;k<MAXPADS;k++) if(g_pads[k] && !SDL_GamepadConnected(g_pads[k])){
     LOG("input: gamepad disconnected (player %d)\n",g_pad_player[k]+1); SDL_CloseGamepad(g_pads[k]); g_pads[k]=NULL; g_pad_player[k]=-1; } }
 
-static i32 stick(Sint16 v, int flip){ double d=v/32767.0; if(flip) d=-d; if(d>1) d=1; if(d<-1) d=-1;
-  double a=fabs(d); if(a<g_deadzone) return 0; d=(d>0?1:-1)*(a-g_deadzone)/(1-g_deadzone); return (i32)(d*32767); }
+static i32 stick(Sint16 v, int flip, double dz){ double d=v/32767.0; if(flip) d=-d; if(d>1) d=1; if(d<-1) d=-1;
+  double a=fabs(d); if(a<dz) return 0; d=(d>0?1:-1)*(a-dz)/(1-dz); return (i32)(d*32767); }
 
 /* one pad's buttons (hid bits) and sticks */
 static void read_pad(SDL_Gamepad* g, u64* bp, i32* plx, i32* ply, i32* prx, i32* pry){
@@ -252,19 +294,43 @@ static void read_pad(SDL_Gamepad* g, u64* bp, i32* plx, i32* ply, i32* prx, i32*
   if(SDL_GetGamepadButton(g,SDL_GAMEPAD_BUTTON_DPAD_RIGHT)) b|=1ull<<T_RIGHT;
   if(SDL_GetGamepadButton(g,SDL_GAMEPAD_BUTTON_DPAD_DOWN)) b|=1ull<<T_DOWN;
   *bp|=b;
-  i32 a=stick(SDL_GetGamepadAxis(g,SDL_GAMEPAD_AXIS_LEFTX),0), c=stick(SDL_GetGamepadAxis(g,SDL_GAMEPAD_AXIS_LEFTY),1);
+  i32 a=stick(SDL_GetGamepadAxis(g,SDL_GAMEPAD_AXIS_LEFTX),0,g_deadzone), c=stick(SDL_GetGamepadAxis(g,SDL_GAMEPAD_AXIS_LEFTY),1,g_deadzone);
   if(a||c){ *plx=a; *ply=c; }
-  a=stick(SDL_GetGamepadAxis(g,SDL_GAMEPAD_AXIS_RIGHTX),0); c=stick(SDL_GetGamepadAxis(g,SDL_GAMEPAD_AXIS_RIGHTY),1);
+  a=stick(SDL_GetGamepadAxis(g,SDL_GAMEPAD_AXIS_RIGHTX),0,g_deadzone_r); c=stick(SDL_GetGamepadAxis(g,SDL_GAMEPAD_AXIS_RIGHTY),1,g_deadzone_r);
   if(a||c){ *prx=a; *pry=c; } }
 #endif
 
+/* the menu reads every pad as it is, without the player's own button mapping */
+int kin_menu_pad(u64* b, i32* lx, i32* ly){ *b=0; *lx=*ly=0; int n=0;
+#ifdef SWR_HAVE_SDL3
+  extern int backend_focused(void); if(!g_sdl_ok || !backend_focused()) return 0;
+  for(int k=0;k<MAXPADS;k++) if(g_pads[k]){ i32 rx=0, ry=0; int ll=g_layout_label; read_pad(g_pads[k],b,lx,ly,&rx,&ry); (void)ll; n++; }
+#endif
+  return n; }
+/* the game's vibration, on one player's pad: amplitudes 0 to 1 */
+void kin_rumble(int player, float lo, float hi){
+#ifdef SWR_HAVE_SDL3
+  if(!g_sdl_ok) return; float s=g_rumble? g_rumble_pct/100.f : 0; if(lo>1) lo=1; if(hi>1) hi=1;
+  for(int k=0;k<MAXPADS;k++) if(g_pads[k] && g_pad_player[k]==player) SDL_RumbleGamepad(g_pads[k],(Uint16)(lo*s*65535),(Uint16)(hi*s*65535),200);
+#else
+  (void)player; (void)lo; (void)hi;
+#endif
+}
+/* SendVibrationValue: the handle's bytes are the style, the npad (0 No1, 1 No2, 0x20 handheld) and the side. the two
+   sides are joined: a pad has one strong and one weak motor. sent on when the sum changes, or every 100 ms */
+void hid_rumble(u32 h, const float* v){
+  static float st[2][2][2], sent[2][2]; static u64 t[2]; int np=(h>>8)&0xFF, side=(h>>16)&1, p= np==1? 1 : 0; if(np!=0 && np!=1 && np!=0x20) return;
+  st[p][side][0]=v[0]; st[p][side][1]=v[2]; float lo=st[p][0][0]>st[p][1][0]? st[p][0][0] : st[p][1][0], hi=st[p][0][1]>st[p][1][1]? st[p][0][1] : st[p][1][1];
+  u64 now=plat_ns(); if(lo==sent[p][0] && hi==sent[p][1] && (now-t[p]<100000000ull || (lo<=0 && hi<=0))) return;
+  sent[p][0]=lo; sent[p][1]=hi; t[p]=now; { static int said; if(!said && (lo>0||hi>0)){ said=1; LOG("input: the game vibrates (player %d, %.2f %.2f)\n",p+1,lo,hi); } }
+  kin_rumble(p,lo,hi); }
 /* player 2: the second gamepad only. returns 1 while one is plugged in (its state is idle while the window isn't
    focused). call after kin_poll, which scans the pads */
 int kin_poll2(int focused, u64* buttons, i32* lx, i32* ly, i32* rx, i32* ry){
   *buttons=0; *lx=*ly=*rx=*ry=0;
 #ifdef SWR_HAVE_SDL3
   if(!g_sdl_ok) return 0;
-  for(int k=0;k<MAXPADS;k++) if(g_pads[k] && g_pad_player[k]==1){ if(focused) read_pad(g_pads[k],buttons,lx,ly,rx,ry); return 1; }
+  for(int k=0;k<MAXPADS;k++) if(g_pads[k] && g_pad_player[k]==1){ if(focused){ read_pad(g_pads[k],buttons,lx,ly,rx,ry); *buttons=pad_remap(*buttons); } return 1; }
 #else
   (void)focused;
 #endif
@@ -287,7 +353,7 @@ void kin_init(void){
 #endif
 }
 
-int kin_mouse_aim(void){ return g_aim; }   /* 0 off, 1 gyro, 2 stick */
+int kin_mouse_aim(void){ return g_scheme_pad? AIM_OFF : g_aim; }   /* 0 off, 1 gyro, 2 stick */
 
 static double g_yaw, g_pitch;   /* where the virtual controller points, in revolutions from the centre */
 void kin_recenter(void){ g_yaw=g_pitch=0; }
@@ -309,7 +375,7 @@ void kin_poll(int focused, long dx, long dy, double dt, u64* buttons, i32* lx, i
   int wu=wu_left>0, wd=wd_left>0; if(wu_left>0) wu_left--; if(wd_left>0) wd_left--;
   *recenter=0;
   if(focused){
-    for(int t=0;t<T_N;t++) for(int k=0;k<MAXK && g_bind[t][k];k++) if(key_down(g_bind[t][k],wu,wd)){
+    if(!g_scheme_pad) for(int t=0;t<T_N;t++) for(int k=0;k<MAXK && g_bind[t][k];k++) if(key_down(g_bind[t][k],wu,wd)){
       if(t<=T_DOWN) b|=1ull<<t; else if(t<=T_CAM_RIGHT) axk[t-T_MOVE_UP]=1; else if(t==T_AIM_CENTER) *recenter=1; break; }
   }
   i32 klx=(axk[3]-axk[2])*32767, kly=(axk[0]-axk[1])*32767, krx=(axk[7]-axk[6])*32767, kry=(axk[4]-axk[5])*32767;
@@ -318,17 +384,20 @@ void kin_poll(int focused, long dx, long dy, double dt, u64* buttons, i32* lx, i
   if(g_sdl_ok){
     u64 now=plat_ns(); if(now>=g_next_scan){ g_next_scan=now+1000000000ull; scan_pads(); }
     SDL_UpdateGamepads();
-    if(focused) for(int k=0;k<MAXPADS;k++) if(g_pads[k] && g_pad_player[k]==0) read_pad(g_pads[k],&b,&plx,&ply,&prx,&pry);
+    { static int was=-1; if(was!=g_p1_kb){ was=g_p1_kb; int p=g_p1_kb; for(int k=0;k<MAXPADS;k++) if(g_pads[k]){ g_pad_player[k]= p<2? p : -1; p++; } } }   /* player 1 device: the pads' players move over by one */
+    u64 pb=0; if(focused) for(int k=0;k<MAXPADS;k++) if(g_pads[k] && g_pad_player[k]==0) read_pad(g_pads[k],&pb,&plx,&ply,&prx,&pry);
+    b|=pad_remap(pb);
   }
 #endif
   *lx= plx||ply? plx : klx; *ly= plx||ply? ply : kly;
   *rx= prx||pry? prx : krx; *ry= prx||pry? pry : kry;
+  if(*rx||*ry){ double x=*rx*g_cam_x*(g_cam_ix?-1:1), y=*ry*g_cam_y*(g_cam_iy?-1:1); if(x>32767) x=32767; if(x<-32767) x=-32767; if(y>32767) y=32767; if(y<-32767) y=-32767; *rx=(i32)x; *ry=(i32)y; }
   gyro[0]=gyro[1]=gyro[2]=0;
   if(*recenter) g_yaw=g_pitch=0;
   double yaw=g_yaw, pitch=g_pitch;
   if(dt>0 && (dx||dy)){   /* the backend only collects mouse movement while the window has focus */
     double my= g_invert_y? dy : -dy;   /* screen y grows down: moving the mouse up aims up */
-    if(g_aim==AIM_GYRO){
+    if(g_scheme_pad) (void)my; else if(g_aim==AIM_GYRO){
       /* measured in Pikmin 3 Deluxe's pointer mode (docs/research.md): turning around the six-axis z axis
          moves the cursor right for a positive rate, around x moves it down, around y (roll) does nothing;
          near the middle one degree is about 59 pixels at 1280x720. 1.0 sensitivity: about one pixel per mouse

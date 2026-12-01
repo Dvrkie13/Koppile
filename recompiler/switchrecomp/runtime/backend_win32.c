@@ -48,6 +48,7 @@ static void ctrl_poll(u64* mask, long* mdx, long* mdy){
         else if(!strcmp(cmd,"gyro") && nx!=g_ctrl_head){ float a3[3]={0}; if(sscanf(line,"%*s %f %f %f %llu",&a3[0],&a3[1],&a3[2],&ms)>=3){
             memset(&g_ctrl[g_ctrl_tail],0,sizeof g_ctrl[0]); memcpy(g_ctrl[g_ctrl_tail].w,a3,12); g_ctrl[g_ctrl_tail].ms=ms; g_ctrl_tail=nx; } }
         else if(!strcmp(cmd,"recenter")) g_ctrl_recenter=1;
+        else if(!strcmp(cmd,"menu")){ extern void kmenu_test(const char*); kmenu_test(line); }
         else if(!strcmp(cmd,"press2") && sscanf(line,"%*s %llx %llu",&a,&ms)>=1){ g_ctrl2_mask=a; g_ctrl2_until=now+ms*1000000ull; }   /* player 2 (No2) holds buttons */
         else if(!strcmp(cmd,"threads")){ extern void kernel_dump_threads_stall(void); kernel_dump_threads_stall(); }
         else if(!strcmp(cmd,"watch")||!strcmp(cmd,"unwatch")||!strcmp(cmd,"trace")||!strcmp(cmd,"tracevt")){ extern void watch_cmd(const char*); watch_cmd(line); }
@@ -326,7 +327,13 @@ static u64 keymap(WPARAM k){
     case 'J': return 1ull<<44; case 'I': return 1ull<<45; case 'L': return 1ull<<46; case 'K': return 1ull<<47; }
   return 0; }
 
+int backend_fullscreen(void){ return g_fullscreen; }
+int backend_focused(void){ return g_hwnd && GetForegroundWindow()==g_hwnd; }
+HWND backend_hwnd(void){ return g_hwnd; }
 static LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM w, LPARAM l){
+  { extern int kmenu_wndmsg(void*,unsigned,u64,i64); int r=kmenu_wndmsg(h,m,(u64)w,(i64)l); if(r) return r; }   /* Koppile: the settings menu */
+  if(m==WM_APP+10){ set_fullscreen((int)w); return 0; }
+  if(m==WM_APP+11){ extern void kdisplay_place(HWND,int); kdisplay_place(h,g_fullscreen); return 0; }
   switch(m){
   case WM_CLOSE: LOG("window: closed by the user or the system\n"); g_quit=1; return 0;
   case WM_QUERYENDSESSION: LOG("window: Windows is logging off / shutting down\n"); break;
@@ -466,6 +473,7 @@ static i32 dz(i32 v){ return (v>-7000 && v<7000)? 0 : v; }
 
 void video_poll(void){
   { static u64 last; u64 now=plat_ns(); u64 d= last? now-last : 0; last=now; if(d>50000000ull) d=50000000ull; g_sclock+=d; }
+  { extern int kmenu_open(void); static int was; int o=kmenu_open(); if(o!=was){ was=o; g_controls_open=o; keys_held=0; mouse_capture(); } }
   int focused=GetForegroundWindow()==g_hwnd && !g_controls_open;
   u64 k=focused?keys_held:0;
   u64 sm=0;

@@ -325,7 +325,8 @@ def build_runtime(cc, out, target_win, backend, say, opt='2'):
         sdl_dir = os.environ.get('SWR_SDL3_DIR', os.path.join(deps, 'SDL'))
         sdl_lib = os.environ.get('SWR_SDL3_LIB', os.path.join(deps, 'sdl3-mingw', 'libSDL3.a'))
         cmd += [os.path.join(RT, 'input_koppile.c'), os.path.join(RT, 'memscan_koppile.c'), os.path.join(RT, 'watch_koppile.c'),
-                os.path.join(RT, 'koppile_settings.c')]   # Koppile.ini options and hooks (main.c ini code); win32 only
+                os.path.join(RT, 'koppile_settings.c'), os.path.join(RT, 'menu_koppile.c'),
+                os.path.join(RT, 'menu_draw_koppile.c'), os.path.join(RT, 'menu_rows_koppile.c'), os.path.join(RT, 'game_koppile.c')]   # Koppile.ini options and hooks (main.c ini code); win32 only
         if os.path.isfile(sdl_lib) and os.path.isdir(os.path.join(sdl_dir, 'include')):
             cmd += ['-DSWR_HAVE_SDL3', '-I', os.path.join(sdl_dir, 'include'), sdl_lib,
                     '-lsetupapi', '-lcfgmgr32', '-limm32', '-lversion', '-loleaut32', '-luuid', '-ladvapi32']

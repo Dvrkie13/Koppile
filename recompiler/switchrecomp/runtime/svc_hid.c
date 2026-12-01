@@ -184,6 +184,9 @@ static int hid_disp(SvcObj* o, IpcCtx* c){
     case 129: out32(c,0); return 0;                                                /* GetNpadFullKeyGripColor... */
     case 133: case 134: case 135: case 136: case 137: case 138: out8(c,0); return 0;
     case 200: { u32 h=in32(c,0); u32 dev=(h>>16)&0xFF; out32(c,1); out32(c,dev==0? 1 : 2); return 0; }  /* GetVibrationDeviceInfo: LRA, left/right */
+    case 201: { /* SendVibrationValue: handle, then low amplitude, low frequency, high amplitude, high frequency (Koppile: to the pads) */
+      u32 h=in32(c,0); float v[4]; for(int i=0;i<4;i++){ u32 w=in32(c,4+i*4); memcpy(&v[i],&w,4); } extern void hid_rumble(u32,const float*); hid_rumble(h,v); return 0; }
+    case 206: { u64 ha,hs,va,vs; buf_in(c,0,&ha,&hs); buf_in(c,1,&va,&vs); extern void hid_rumble(u32,const float*); if(ha && va) for(u64 i=0;i<hs/4 && i<vs/16;i++){ u32 h; float v[4]; memcpy(&h,GP(ha+i*4),4); memcpy(v,GP(va+i*16),16); hid_rumble(h,v); } return 0; }
     case 202: { float v[4]={0.f,160.f,0.f,320.f}; outbytes(c,v,16); return 0; }  /* GetActualVibrationValue */
     case 203: out_obj(c,svcobj_new("IActiveVibrationDeviceList",hid_vibration_list,0)); return 0;
     case 205: case 211: out8(c, getenv("SWR_NO_VIBRATION")? 0 : 1); return 0;     /* IsVibrationPermitted / Mounted */
@@ -193,7 +196,7 @@ static int hid_disp(SvcObj* o, IpcCtx* c){
     case 1001: out64(c,g_comm_mode); return 0;
     case 1003: out8(c,0); return 0;
     case 102: case 103: case 104: case 107: case 109: case 122: case 123: case 124: case 125: case 126: case 130: case 131: case 132:
-    case 201: case 204: case 206: case 207: case 209: case 210: case 212:
+    case 204: case 207: case 209: case 210: case 212:
     case 1002: case 1004:
     case 300: case 301: case 302: case 303: case 304: case 305: case 306: case 307: case 308: case 309: case 310: case 311: case 312: case 313: case 314: case 315: case 316: case 317:
     case 60: case 61: case 63: case 64: case 65: case 66: case 67: case 91:

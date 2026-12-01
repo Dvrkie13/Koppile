@@ -422,6 +422,10 @@ static void show(Surf* src, u32 fw, u32 fh, u32 transform, int game) {
                     dh = ch;
                     dw = (u32)((u64)ch * fw / fh);
                 }
+                { /* Koppile: aspect=stretch fills the window */
+                    extern int kopp_stretch;
+                    if (kopp_stretch) dw = cw, dh = ch;
+                }
                 i32 dx = (i32)(cx + (cw - dw) / 2), dy = (i32)(cy + (ch - dh) / 2);
                 VkImageBlit blit = {.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
                                     .srcOffsets = {{(i32)g_last_x, (i32)g_last_y, 0},
@@ -441,6 +445,16 @@ static void show(Surf* src, u32 fw, u32 fh, u32 transform, int game) {
                 PH(7);
                 vk_hdr_resolve(cb, sc_out); /* SWR: the SDR image to the HDR swapchain image, left in PRESENT_SRC */
                 PH(8);
+                extern int g_vk_sc_hdr;
+                if (g_vk_sc_hdr == 0) { /* Koppile: the menu over the finished picture, not through FXAA */
+                    int safe[4] = {(int)cx, (int)cy, (int)cw, (int)ch};
+                    vk_barrier(cb, sc_out, VK_IMAGE_ASPECT_COLOR_BIT, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+                               VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
+                               VK_PIPELINE_STAGE_2_BLIT_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+                    vk_ui_draw(cb, sc_out, safe);
+                    vk_barrier(cb, sc_out, VK_IMAGE_ASPECT_COLOR_BIT, VK_PIPELINE_STAGE_2_BLIT_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                               VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_PIPELINE_STAGE_2_BOTTOM_OF_PIPE_BIT, 0, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
+                }
             } else
                 vk_barrier(cb, sc, VK_IMAGE_ASPECT_COLOR_BIT, VK_PIPELINE_STAGE_2_BLIT_BIT,
                            VK_ACCESS_2_TRANSFER_WRITE_BIT, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,

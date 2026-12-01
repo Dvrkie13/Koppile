@@ -15,6 +15,7 @@ int g_vk_sc_hdr;    /* the swapchain: 0 SDR, 1 scRGB FP16, 2 HDR10 PQ (device.c)
 extern int g_opt_hdr, g_opt_hdr_paper, g_opt_hdr_peak, g_opt_aa, g_opt_sharp;   /* the runtime's .ini (g_opt_aa: FXAA, gpu_gl.c) */
 extern int backend_hdr_peak_nits(void);                  /* the display's peak, 0 if unknown */
 
+extern int kopp_brightness; /* Koppile: 0 to 100, 50 = as the game made it */
 int vk_hdr_wanted(void) { return g_opt_hdr && g_vk_hdr_ext; }
 extern int g_opt_show_fps;                               /* FPS counter (main.c fps_overlay_rects) */
 extern int fps_overlay_rects(int W, int H, int (*r)[5], int max);
@@ -24,7 +25,7 @@ extern u64 plat_ns(void);
 extern int skip_prompt_rgba(u8** px, int* w, int* h, int* tw);   /* gpu_gl.c: the prompt in the game's font */
 static float g_ovl_alpha;
 /* the present pass runs for HDR output, anti-aliasing, the FPS counter or the skip prompt (renderer.c show) */
-int vk_present_pass_wanted(void) { return g_vk_sc_hdr || g_opt_aa || g_opt_sharp > 0 || g_opt_show_fps || g_skip_prompt || g_ovl_alpha > 0; }
+int vk_present_pass_wanted(void) { return g_vk_sc_hdr || g_opt_aa || g_opt_sharp > 0 || kopp_brightness != 50 || g_opt_show_fps || g_skip_prompt || g_ovl_alpha > 0; }
 
 static VkImage g_mid;
 static VmaAllocation g_mid_mem;
@@ -58,7 +59,7 @@ static int layout_make(void) {
                                           .stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT}};
     VkDescriptorSetLayoutCreateInfo dci = {
         .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO, .bindingCount = 2, .pBindings = b};
-    VkPushConstantRange pc = {VK_SHADER_STAGE_FRAGMENT_BIT, 0, 68};
+    VkPushConstantRange pc = {VK_SHADER_STAGE_FRAGMENT_BIT, 0, 72};
     VkPipelineLayoutCreateInfo lci = {.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
                                       .setLayoutCount = 1,
                                       .pSetLayouts = &g_dsl,
@@ -263,7 +264,9 @@ void vk_hdr_resolve(VkCommandBuffer cb, VkImage sc) {
         float paper, peak, mode, aa, out_srgb, knee;
         float ox, oy, ow, oh, oa, hold, bx, by, bw, bh;
         float sharp; /* SWR: 0 off, else 0..1 (ini sharpening / 100) */
+        float bright; /* Koppile: -1 darker .. 1 brighter */
     } pc = {(float)paper, (float)peak, (float)g_vk_sc_hdr, g_opt_aa ? 1.0f : 0.0f, g_vk.sc_srgb ? 1.0f : 0.0f, 0.75f};
+    pc.bright = (float)(kopp_brightness - 50) / 50.0f;
     pc.sharp = g_opt_sharp > 0 ? (float)g_opt_sharp / 100.0f : 0.0f;
     if (g_ovl_state == 1) { /* SWR: first use: the prompt image to the GPU, in this frame's commands */
         VkBuffer sb; u64 so; u64 n = (u64)g_ovl_w * g_ovl_h * 4;

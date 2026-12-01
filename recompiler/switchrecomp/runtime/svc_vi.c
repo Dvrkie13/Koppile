@@ -54,6 +54,7 @@ void vi_job_show(const VpJob* j){
   pm_lock(&g_vilock); slots[j->slot].queued=0; pc_broadcast(&g_free_cv); pm_unlock(&g_vilock);
   kevent_signal(g_bufavail_ev); }
 
+static void vi_job_show_again(const VpJob* j){ extern void vi_show_buffer(u32,u32,u32,u32,u32,u32,u32,u32); vi_show_buffer(j->nvmap_id,j->offset,j->w,j->h,j->pitch,j->layout,j->bhl,j->fmt); }
 /* SWR_FRAMETIME=1: where each frame's time goes, averaged and logged every 10 s (Koppile) */
 static int ft_on(void){ static int on=-1; if(on<0) on=getenv("SWR_FRAMETIME")!=NULL; return on; }
 static u64 ft_ns[8], ft_max[8], ft_t; static u32 ft_n, ft_late;
@@ -127,6 +128,8 @@ static int binder_transact(u32 id, u32 code, PR* in, PW* out){
           const char* f=getenv("SWR_SWAP_FORCE"); if(f) g_swap_force=atoi(f); }
         if(g_swap_force>=1 && g_swap_force<=4) swapi=(u32)g_swap_force;
         g_vp_async= async && on && swapi>=1 && swapi<=4; if(async) vp_push(&vj);   /* before the pacing: shown as soon as it's done */
+        if(async){ extern int kmenu_paused(void); if(kmenu_paused()){   /* the game waits here; its last frame is shown again under the menu */
+          vp_drain(); while(kmenu_paused() && vp_on()){ vi_job_show_again(&vj); plat_sleep_ns(8000000); } } }
         static u64 last; u64 now=plat_ns();
         if(on && swapi>=1 && swapi<=4){ u64 want=last+swapi*16666667ull; if(last && now<want){ plat_sleep_ns((i64)(want-now)); now=want; }
           else if(async && last && now-want<swapi*8333333ull) now=want; }   /* a little late: the next frame makes it up */

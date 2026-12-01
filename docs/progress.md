@@ -14,6 +14,10 @@ Read this at the start of every session; update it at the end (what changed, wha
 - **Not done:** other enemies' accelerations, unnamed counters, the whistle circle. Bosses, caves, Bingo and Side Stories weren't tried at 60. The black-screen boot at 60 was not seen again in about 25 boots.
 - **Next step:** owner plays at `fps_mode=60` and says what still feels off; then patch those enemies and the frame-count waits.
 
+## 2026-11-30: the settings menu (F1)
+
+**Note before the change, as asked (SwitchRECOMP and the Vulkan renderer):** the menu is drawn through the overlay list the renderer already has (`ui.c`, filled by our own `menu_koppile.c` instead of the empty stubs in `snxvk_glue.c`). Three things can't be done without touching the renderer, all small: (1) `renderer.c`: the overlay is skipped while the present pass (FXAA, sharpening) runs, so it's drawn after that pass too; (2) `renderer.c`: "Stretch" leaves out the letterbox, one condition; (3) `hdr.c` / `hdr_out.frag`: one brightness value in the present pass. In SwitchRECOMP: hooks in `backend_win32.c` (window messages, F1), `main.c` (frontend tick, audio waits while the game is paused, one getter), `svc_vi.c` (the game waits while the menu is open), `svc_hid.c` (vibration), `switchrecomp.py` (new files). Everything else is in `*_koppile.c`.
+
 ## Summary (2026-11-25, after the overnight run)
 
 **Done tonight** (details in the last entry below; all committed locally, nothing pushed)

@@ -52,13 +52,10 @@ int plat_ww_scan(u8* p, u64 size, void (*cb)(u8* p, u64 size)){
 
 
 /* no on-screen controls or menu overlay here: an empty list, and a 1x1 clear atlas so the renderer's upload is valid */
-static const u32 g_atlas_px[1]={0};
-const u32* ui_atlas(int* w, int* h, u32* version){ *w=1; *h=1; *version=1; return g_atlas_px; }
-void ui_atlas_done(void){}
+/* ui_atlas, ui_atlas_done and overlay_draw: Koppile's settings menu (menu_koppile.c) */
 static PMutex g_ui_lk; static int g_ui_lk_init;
 void ui_lock(void){ if(!g_ui_lk_init){ pm_init(&g_ui_lk); g_ui_lk_init=1; } pm_lock(&g_ui_lk); }
 void ui_unlock(void){ pm_unlock(&g_ui_lk); }
-void overlay_draw(void* l, int sw, int sh){ (void)l; (void)sw; (void)sh; }
 void vpad_draw(void* l, const int safe[4]){ (void)l; (void)safe; }
 
 
@@ -215,6 +212,9 @@ void snxvk_present(u64 a, u32 w, u32 h, u32 pitch, u32 layout, u32 bhl, u32 fmt)
     if(tr && last_out){ st_n++; st_wait+=t_w-t_in; st_pres+=t1-t0; st_gap+=t_in-last_out;
       if(st_n==600){ LOG("vulkan_native: per frame: game work %.2f ms, deadline wait %.2f ms, present call %.2f ms\n",st_gap/6e8,st_wait/6e8,st_pres/6e8); st_n=st_wait=st_pres=st_gap=0; } }
     last_out=t1; last_in=t1; } }
+/* Koppile menu: vsync and shadows change while running (the other values are only read at the start) */
+void snxvk_live(int shadows, int vsync){ extern float g_opt_resf; if(!g_snxvk_on) return; extern void snxv_swr_settings_set(float,int,int,int,int); extern int snxv_swr_settings_recording_thread(void); snxvk_opt_vsync=vsync;
+  snxv_swr_settings_set(g_opt_resf,shadows,vsync,g_opt_aniso,snxv_swr_settings_recording_thread()); }
 u64 snxvk_screenshot(const char* path){ return g_snxvk_on && snxv_vk_renderer.screenshot? snxv_vk_renderer.screenshot(path) : 0; }
 void snxvk_tick(int tick){   /* frontend loop, 60 Hz */
   if(!g_snxvk_on) return;

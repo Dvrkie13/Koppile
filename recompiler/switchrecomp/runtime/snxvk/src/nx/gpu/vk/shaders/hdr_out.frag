@@ -21,6 +21,7 @@ layout(push_constant) uniform PC {
     float hold;           // hold progress 0..1
     float bx, by, bw, bh; // hold bar rectangle
     float sharp;          // SWR: sharpening 0 off .. 1 (contrast-adaptive, like AMD CAS)
+    float bright;         // Koppile: -1 darker .. 1 brighter (a gamma curve: black and white stay)
 } pc;
 layout(location = 0) out vec4 o;
 
@@ -101,6 +102,7 @@ void main() {
         c = cas(c, texelFetch(img, clamp(q + ivec2(0, -1), ivec2(0), m), 0).rgb, texelFetch(img, clamp(q + ivec2(0, 1), ivec2(0), m), 0).rgb,
                 texelFetch(img, clamp(q + ivec2(1, 0), ivec2(0), m), 0).rgb, texelFetch(img, clamp(q + ivec2(-1, 0), ivec2(0), m), 0).rgb, pc.sharp);
     }
+    if (pc.bright != 0.0) c = pow(max(c, vec3(0.0)), vec3(exp2(-0.8 * pc.bright)));
     if (pc.oa > 0.0) {
         vec2 f = gl_FragCoord.xy;
         if (f.x >= pc.ox && f.y >= pc.oy && f.x < pc.ox + pc.ow && f.y < pc.oy + pc.oh) {

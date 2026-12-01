@@ -159,7 +159,7 @@ static const char* const INI_ALIAS[][2]={
 static const char* ini_norm(const char* k){ for(int i=0;INI_ALIAS[i][0];i++) if(!strcmp(k,INI_ALIAS[i][0])) return INI_ALIAS[i][1]; return k; }
 
 /* everything we read, so the rewrite keeps unknown keys */
-#define INI_MAXK 128
+#define INI_MAXK 256
 static char g_ini_k[INI_MAXK][64], g_ini_v[INI_MAXK][1024]; static int g_ini_n;
 
 static void ini_store(const char* k, const char* v){ for(int i=0;i<g_ini_n;i++) if(!strcmp(g_ini_k[i],k)){ strncpy(g_ini_v[i],v,1023); return; }
@@ -167,6 +167,7 @@ static void ini_store(const char* k, const char* v){ for(int i=0;i<g_ini_n;i++) 
 
 static const char* ini_get(const char* k, const char* def){ for(int i=0;i<g_ini_n;i++) if(!strcmp(g_ini_k[i],k)) return g_ini_v[i]; return def; }
 
+const char* ini_value(const char* k, const char* def){ return ini_get(k,def); }   /* Koppile: the menu */
 static void ini_apply(const char* k, const char* v){
     { extern int koppile_ini_apply(const char*, const char*); if(koppile_ini_apply(k,v)) return; }   /* Koppile: koppile_settings.c */
     if(!strcmp(k,"docked")) g_opt_docked=atoi(v);
@@ -464,7 +465,7 @@ int swr_main(int argc, char** argv){
   /* 60Hz frontend loop */
   u64 next=plat_ns(); int tick=0;
   while(!g_quit){
-    video_poll(); hid_update(); vsync_tick_vt();
+    video_poll(); { extern void kmenu_tick(void); kmenu_tick(); } hid_update(); vsync_tick_vt();
 #if defined(SWR_RECORD_AUDIO)
     {extern void rec_watchdog(void); rec_watchdog(); }
 #endif
@@ -511,6 +512,7 @@ int dladdr_name(void* pc, char* out, int n){ Dl_info i; if(dladdr(pc,&i) && i.dl
 /* RequestUpdate layout like yuzu's InfoUpdater. header (in and out): revision, behaviour, memory_pools, voices,
    voice_resources, effects, mixes, sinks, performance, splitter, render_info, pad[4], total */
 int audren_update(SvcObj* o, IpcCtx* c){
+  { extern int kmenu_paused(void); while(kmenu_paused()) plat_sleep_ns(5000000); }   /* Koppile: the sound waits with the game */
   u64 ia=0,is=0,oa=0,os=0; buf_in(c,0,&ia,&is); buf_out(c,0,&oa,&os);
   if(!ia || !oa || is<0x40 || is>(64ull<<20) || ia>=AS_SIZE || is>AS_SIZE-ia || oa>=AS_SIZE || os>AS_SIZE-oa) return RC(153,4);
   u8* in=GP(ia); u8* out=GP(oa);

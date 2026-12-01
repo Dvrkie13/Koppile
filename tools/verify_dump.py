@@ -341,7 +341,10 @@ def verify(tool: Nstool, base_nsp: Path, update_nsp: Path, out: Path, romfs: boo
             raise Rejected(f"The merged romfs failed its hash check, so the base game's data is damaged. "
                            f"Dump the base game again.\n  ({e})") from None
         finally:
-            base_nca.unlink(missing_ok=True)
+            try:
+                base_nca.unlink(missing_ok=True)
+            except OSError:
+                pass            # someone is looking at it; the work folder goes at the end anyway
         files = sum(1 for p in (out / "romfs").rglob("*") if p.is_file())
         if files != ROMFS_FILES:
             raise Rejected(f"The merged romfs has {files} files; update {DISPLAY_VERSION} has {ROMFS_FILES}.")

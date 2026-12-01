@@ -200,7 +200,7 @@ def why(lines, fallback):
 def verify_cmd(a, dest, romfs):
     for what, p in (('The base game', a.base), ('The update 1.1.3', a.update), ('prod.keys', a.keys)):
         if not p: raise Fail('%s is missing. Pick it with "Select game dump".' % what)
-        if not os.path.isfile(p): raise Fail('%s was not found: %s' % (what, p))
+        if not os.path.isfile(p): raise Fail('%s was not found: %s. Pick it with "Select game dump".' % (what, p))
     tool = find_nstool(a.nstool)
     if not tool: raise Fail('nstool was not found. It reads your dump with your own keys: pick nstool.exe.')
     cmd = [sys.executable, os.path.join(ROOT, 'tools', 'verify_dump.py'), '--base', a.base, '--update', a.update,
@@ -247,6 +247,7 @@ def locked(p):
 def do_romfs(a, w, bar):
     bar.stage('romfs')
     if romfs_ok(w): out('the game data is already extracted and complete'); return
+    cmd = verify_cmd(a, w.dump, True)
     need_space(w.dir, 15, 'Extracting the game')
     rom = os.path.join(w.dump, 'romfs'); work = os.path.join(w.dump, 'work', 'base')
     full = os.path.getsize(a.base); goal = 6_950_000_000      # the copy of the base program, then the merged data
@@ -255,7 +256,7 @@ def do_romfs(a, w, bar):
         bar.part(0.25 * min(1, c / max(1, full)) if n == 0 else 0.25 + 0.75 * min(0.999, n / goal))
     # a half-made romfs from an interrupted build: nstool starts over (verify_dump clears it)
     if os.path.exists(w.romstamp): os.remove(w.romstamp)
-    code, lines = run(verify_cmd(a, w.dump, True), w, poll=poll)
+    code, lines = run(cmd, w, poll=poll)
     if code: raise Fail(why(lines, 'The game data could not be extracted.'))
     n, size = tree_size(rom)
     write_json(w.romstamp, {'files': n, 'bytes': size})
@@ -415,7 +416,7 @@ def main():
         out('@error ' + ' '.join(str(e).split())); return 1
     except OSError as e:
         traceback.print_exc(file=sys.stdout)
-        out('@error ' + ("There isn't enough free disk space." if e.errno == errno.ENOSPC else ' '.join(str(e).split()))); return 1
+        out('@error ' + ("There isn't enough free disk space." if e.errno == errno.ENOSPC else '%s%s' % (e.strerror or e, ': ' + str(e.filename) if e.filename else ''))); return 1
     except Exception as e:
         traceback.print_exc(file=sys.stdout)
         out('@error %s: %s' % (type(e).__name__, ' '.join(str(e).split()))); return 1

@@ -232,7 +232,7 @@ static void draw_content(Cv* c){
     Col q=hsv(g_hsv[0],g_hsv[1],g_hsv[2]); cv_rr(c,x+20,y+240,60,32,rrad(8),solid(q)); cv_ring(c,x+20,y+240,60,32,rrad(8),2,col_a(WHITE,.5f)); snprintf(b,sizeof b,"#%02x%02x%02x",(int)(q.r*255+.5f),(int)(q.g*255+.5f),(int)(q.b*255+.5f)); cv_text(c,F_BODY,15,b,x+92,y+256,0,TXT,0,NOC,0);
     cv_ring(c,x+w-100,y+238,80,36,rrad(14),2,AC); cv_text(c,F_BODY,15,"Done",x+w-60,y+256,1,WHITE,0,NOC,0); hit(x+w-100,y+238,80,36,H_POP,0,0); hit(x+14,y+14,w-28,182,H_SV,0,0); hit(x+14,y+198,w-28,32,H_HUE,0,0); }
   else if(g_pop==POP_CONFIRM){ float w=560,h=170,x=640-w/2,y=300; pop_box(c,x,y,w,h); char l[200]; snprintf(l,sizeof l,"%s",g_pop_text); char* nl=strchr(l,'\n'); if(nl) *nl++=0; cv_text(c,F_BODY,17,l,640,y+(nl? 40 : 52),1,WHITE,0,NOC,0); if(nl) cv_text(c,F_BODY,15,nl,640,y+68,1,DIMT,0,NOC,0);
-    const char* t[2]={g_pop_yes,"Cancel"}; for(int i=0;i<2;i++){ float bx=x+ (i? 292 : 68); int s=g_pop_sel==i; if(s) cv_rr(c,bx,y+108,200,42,rrad(14),solid(AC)); cv_ring(c,bx,y+108,200,42,rrad(14),2,AC); cv_text(c,F_BODY,15,t[i],bx+100,y+129,1,s? col_hex(0x06162c,1) : WHITE,0,NOC,0); hit(bx,y+108,200,42,H_POP,0,i); } }
+    const char* t[2]={g_pop_yes,"Cancel"}; for(int i=g_pop_yes[0]? 0 : 1;i<2;i++){ float bx=x+ (!g_pop_yes[0]? 180 : i? 292 : 68); int s=g_pop_sel==i; if(s) cv_rr(c,bx,y+108,200,42,rrad(14),solid(AC)); cv_ring(c,bx,y+108,200,42,rrad(14),2,AC); cv_text(c,F_BODY,15,t[i],bx+100,y+129,1,s? col_hex(0x06162c,1) : WHITE,0,NOC,0); hit(bx,y+108,200,42,H_POP,0,i); } }
   /* the scanlines go over everything on the screen */
   for(int j=0;j<c->H;j++){ float y=c->oy+(j+.5f)/c->k; if(fmodf(y-CY,3)>=1) continue; u32* l=c->px+(size_t)j*c->stride;
     for(int i=0;i<c->W;i++){ u32 v=l[i]; if(v>>24) l[i]=(v&0xFF000000u)|((((v>>16)&255)*225>>8)<<16)|((((v>>8)&255)*225>>8)<<8)|((v&255)*225>>8); } }
@@ -303,6 +303,8 @@ static void ensure_visible(void){ int n=nrows(); if(g_focus<0||g_focus>=n||(g_ta
 static void set_tab(int i){ g_tab=(i+7)%7; g_page=0; g_focus=0; g_sub=0; g_scroll=0; g_pop=POP_NONE; char b[8]; snprintf(b,sizeof b,"%d",g_tab); kopt_set("menu_tab",b); g_dirty=1; }
 void menu_page(int pg){ g_page=pg; g_focus=0; g_sub=0; g_scroll=0; g_pop=POP_NONE; if(pg) g_ndyn=menu_dyn_rows(pg,g_dyn,64); g_dirty=1; }
 void menu_confirm(int id, const char* text, const char* yes){ g_pop=POP_CONFIRM; g_pop_id=id; g_pop_sel=1; snprintf(g_pop_text,sizeof g_pop_text,"%s",text); snprintf(g_pop_yes,sizeof g_pop_yes,"%s",yes); g_dirty=1; }
+#define CF_PADS 50
+int menu_asking(void){ return g_st!=ST_CLOSED && g_st!=ST_CLOSING && g_pop==POP_CONFIRM && g_pop_id==CF_PADS; }
 void menu_capture_done(void){ g_menu_capture=0; if(g_page) g_ndyn=menu_dyn_rows(g_page,g_dyn,64); g_dirty=1; }
 static void color_open(const char* key, const char* def){ snprintf(g_pop_key,sizeof g_pop_key,"%s",key); to_hsv(hexval(kopt(key,def))); g_pop=POP_COLOR; g_dirty=1; }
 static void color_apply(void){ Col q=hsv(g_hsv[0]>=1? .9999f : g_hsv[0],g_hsv[1],g_hsv[2]); char b[16]; snprintf(b,sizeof b,"#%02x%02x%02x",(int)(q.r*255+.5f),(int)(q.g*255+.5f),(int)(q.b*255+.5f)); kopt_set(g_pop_key,b); g_dirty=1; }
@@ -327,12 +329,12 @@ static void change(int dir){   /* left / right on the focused row */
 static void move(int dir){ int n=nrows(); g_kbnav=1; if(g_tab==6&&!g_page){ g_focus= dir>0? n : (g_focus>=n? 0 : g_focus); g_sub=0; g_dirty=1; return; } g_focus+=dir; if(g_focus<0) g_focus=0; if(g_focus>n) g_focus=n; g_sub=0; ensure_visible(); g_dirty=1; }
 static void pop_pick(int i){
   if(g_pop==POP_LIST){ const Row* r=row(g_pop_row); g_pop=POP_NONE; rset(r,i); }
-  else if(g_pop==POP_CONFIRM){ g_pop=POP_NONE; if(i==0) menu_confirmed(g_pop_id); }
+  else if(g_pop==POP_CONFIRM){ g_pop=POP_NONE; if(g_pop_id==CF_PADS){ extern void kpads_yes(void); if(i==0) kpads_yes(); } else if(i==0) menu_confirmed(g_pop_id); }
   else g_pop=POP_NONE;
   g_dirty=1; }
 static void pop_nav(int dx, int dy){
   if(g_pop==POP_LIST){ int c=count(row(g_pop_row)->opts); g_pop_sel+=dy; if(g_pop_sel<0) g_pop_sel=0; if(g_pop_sel>=c) g_pop_sel=c-1; }
-  else if(g_pop==POP_CONFIRM){ if(dx) g_pop_sel=dx>0; }
+  else if(g_pop==POP_CONFIRM){ if(dx) g_pop_sel= dx>0 || !g_pop_yes[0]; }
   else if(g_pop==POP_COLOR){ g_hsv[1]=c01(g_hsv[1]+dx*.04f); g_hsv[2]=c01(g_hsv[2]-dy*.04f); color_apply(); }
   g_dirty=1; }
 static void hue_nav(int d){ g_hsv[0]=fmodf(g_hsv[0]+d*.03f+1,1); color_apply(); }
@@ -340,6 +342,9 @@ static void hue_nav(int d){ g_hsv[0]=fmodf(g_hsv[0]+d*.03f+1,1); color_apply(); 
 void kmenu_toggle(void){ extern int g_snxvk_on; if(!g_snxvk_on) return;
   if(g_st==ST_CLOSED){ g_tab=kopt_i("menu_tab",0); if(g_tab<0||g_tab>6) g_tab=0; g_page=0; g_pop=POP_NONE; g_focus=0; g_kbnav=g_padnav; g_menu_capture=0; g_dirty=1; g_release=0; g_st_t=plat_ns(); g_st=ST_OPENING; }
   else if(g_st!=ST_CLOSING){ g_menu_capture=0; g_pop=POP_NONE; g_st_t=plat_ns(); g_st=ST_CLOSING; } }
+void kmenu_close(void){ if(g_st==ST_OPENING || g_st==ST_OPEN) kmenu_toggle(); }
+/* the controllers question (pads_koppile.c): the menu on its Controls tab with the question over it */
+void menu_ask_pads(const char* text, const char* yes){ if(g_st==ST_CLOSED || g_st==ST_CLOSING){ g_st=ST_CLOSED; kmenu_toggle(); } g_tab=3; g_page=0; g_focus=0; g_scroll=0; menu_confirm(CF_PADS,text,yes); g_pop_sel= yes[0]? 0 : 1; }
 static void back(void){ g_dirty=1; if(g_menu_capture){ menu_capture_done(); return; } if(g_pop!=POP_NONE){ g_pop=POP_NONE; return; } if(g_page){ menu_page(0); return; } kmenu_toggle(); }
 
 /* ------------------------------------------------------------ input: the window thread queues, the tick handles */
@@ -409,7 +414,7 @@ static void pad_tick(void){
 void kmenu_tick(void){
   extern int g_snxvk_on; if(!g_snxvk_on) return;
   static int first=1; if(first){ first=0; g_dirty=1; extern void menu_rows_init(void); menu_rows_init(); { extern void kdisplay_place(HWND,int); extern HWND backend_hwnd(void); if(kopt_i("monitor",0)>0 || kopt_i("window_native",0)) PostMessageA(backend_hwnd(),WM_APP+11,0,0); } }
-  { extern void game_tick(void); game_tick(); }
+  { extern void game_tick(void); game_tick(); extern void kpads_tick(void); kpads_tick(); }
   for(; g_et!=g_eh; g_et++){ Ev e=g_ev[g_et%EVN];
     if(e.kind==E_F1){ kmenu_toggle(); continue; } if(g_st==ST_CLOSED || g_st==ST_CLOSING) continue;
     switch(e.kind){ case E_KEY: on_key(e.a,e.b); break; case E_MOVE: mouse_at(e.a,e.b); on_move(); break; case E_DOWN: mouse_at(e.a,e.b); on_down(); break; case E_UP: g_drag=-1; g_cdrag=0; break;

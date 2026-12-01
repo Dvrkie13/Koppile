@@ -50,7 +50,7 @@ static u32 ev_handle(KEvent* e){ return h_new(&e->o); }
 static KEvent* g_msg_event; static u32 g_msgq[16]; static int g_nmsg;
 static KEvent* g_launch_ev; static KEvent* g_res_ev; static KEvent* g_opmode_ev;
 static u64 g_user_id[2]={0x0123456789ABCDEFull,0xFEDCBA9876543210ull};
-static int g_ctrl_applet_max;   /* the player count max the game's last Controller Support request asked for */
+static int g_ctrl_applet_min, g_ctrl_applet_max;   /* the player count max the game's last Controller Support request asked for */
 
 static void am_push_msg(u32 m){ pm_lock(&g_klock); if(g_nmsg<16) g_msgq[g_nmsg++]=m; pm_unlock(&g_klock); kevent_signal(g_msg_event); }
 
@@ -262,7 +262,7 @@ static int am_lib_accessor(SvcObj* o, IpcCtx* c){
         SvcObj* st=ipc_in_obj(c,0); if(st){ StorageData* sd=st->data; char h[300]; int k=0;
           for(u64 i=0;i<sd->size && i<0x60 && k<290;i++) k+=snprintf(h+k,sizeof h-k,"%02x",sd->d[i]);
           LOG("applet: controller in-data %llu bytes: %s\n",(unsigned long long)sd->size,h);
-          if(sd->size==0x430) g_ctrl_applet_max=(i8)sd->d[1];   /* ControllerSupportArg: player count min, max, ... */
+          if(sd->size==0x430){ g_ctrl_applet_min=(i8)sd->d[0]; g_ctrl_applet_max=(i8)sd->d[1]; }   /* ControllerSupportArg: player count min, max, ... */
           svcobj_unref(st); } }
       return 0;
     case 20: case 25: case 30: case 50: case 60: case 150: return 0;
@@ -295,7 +295,7 @@ static int am_lib_accessor(SvcObj* o, IpcCtx* c){
                             Mission and Side Story menus refused to start (koppile). it answers the controllers that are
                             connected (No.1, plus No.2 when player 2 has one) within the max the game asked for, like the
                             console when the player confirms without changing anything */
-        extern int hid_players(void);
+        extern int hid_players(void); { extern void kpads_wait(int); kpads_wait(g_ctrl_applet_min); }   /* koppile: too few, ask for them */
         u8 r[0x10]; memset(r,0,sizeof r); { int pc=hid_players(); if(g_ctrl_applet_max>0 && pc>g_ctrl_applet_max) pc=g_ctrl_applet_max; r[0]=(u8)pc; }
         { const char* t=getenv("SWR_CTRL_APPLET"); if(t){ unsigned pc=1, sid=0; sscanf(t,"%u,%x",&pc,&sid); r[0]=(u8)pc; memcpy(r+4,&sid,4); } }   /* test: player count, npad id */
         LOG("applet: controller applet answers %d player(s), npad %x\n",r[0],*(u32*)(r+4));

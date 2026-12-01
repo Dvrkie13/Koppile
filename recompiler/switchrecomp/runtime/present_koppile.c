@@ -12,6 +12,7 @@
 #define VP_N 8
 static VpJob g_vpq[VP_N]; static u32 g_vph, g_vpt; static int g_vpbusy;
 static PMutex g_vplk; static PCond g_vpcv, g_vpdone; static int g_vpon=-1;
+static VpJob g_vplast; static volatile int g_vphas;   /* the frame on screen */
 volatile int g_vp_async;   /* the limiter in vi_show_buffer leaves the pacing to QueueBuffer */
 
 static void vp_thread(void* arg){ (void)arg;
@@ -19,7 +20,7 @@ static void vp_thread(void* arg){ (void)arg;
     pm_lock(&g_vplk); while(g_vph==g_vpt) pc_wait(&g_vpcv,&g_vplk,-1);
     VpJob j=g_vpq[g_vpt%VP_N]; g_vpt++; g_vpbusy=1; pm_unlock(&g_vplk);
     for(u32 i=0;i<j.nf;i++) if(j.id[i]!=0xFFFFFFFFu) syncpt_wait(j.id[i],j.val[i],100000000);
-    vi_job_show(&j);
+    vi_job_show(&j); g_vplast=j; g_vphas=1;
     pm_lock(&g_vplk); g_vpbusy=0; pc_broadcast(&g_vpdone); pm_unlock(&g_vplk); } }
 
 int vp_on(void){
@@ -32,6 +33,10 @@ int vp_on(void){
 void vp_push(const VpJob* j){
   pm_lock(&g_vplk); while(g_vph-g_vpt>=VP_N) pc_wait(&g_vpdone,&g_vplk,-1);
   g_vpq[g_vph%VP_N]=*j; g_vph++; pc_signal(&g_vpcv); pm_unlock(&g_vplk); }
+
+/* the frame on screen again, with what's drawn over it. only after vp_drain, with the game waiting */
+void vp_show_last(void){ extern void vi_show_buffer(u32,u32,u32,u32,u32,u32,u32,u32); if(!g_vphas) return; const VpJob* j=&g_vplast;
+  vi_show_buffer(j->nvmap_id,j->offset,j->w,j->h,j->pitch,j->layout,j->bhl,j->fmt); }
 
 /* everything handed over has been shown (before buffers change, or a frame is shown in the call) */
 void vp_drain(void){

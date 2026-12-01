@@ -13,6 +13,7 @@ PadState g_pad;
 /* player 2 (Koppile co-op): npad No2. g_pad2_on is set while a device feeds it (the second gamepad), or always
    with SWR_FAKE_PAD2=1 (a connected but idle second controller, for testing two-player menus with one pad) */
 PadState g_pad2; volatile int g_pad2_on;
+volatile int g_pad2_fake=-1;   /* test aid: the fake second controller, -1 = as SWR_FAKE_PAD2 says */
 static int g_p2_shown;   /* what No2 currently reports: 1 connected, 0 not */
 static u64 g_samp;
 static u32 g_style_supported=0x7F;
@@ -227,7 +228,7 @@ static void pad_detach(u8* b, int idx){ u8* e=b+HO_HidSharedMemory_npad+idx*HS_H
 static void no1_setup(void){ if(!g_hid_shm) return; u8* b=kshmem_ptr(g_hid_shm); pad_attach(b,0); if(g_p2_shown) pad_attach(b,1); }
 /* No2 follows player 2's device: attached when it's plugged in (or faked), detached when it's removed */
 static void no2_update(u8* b){
-  static int fake=-1; if(fake<0){ fake=getenv("SWR_FAKE_PAD2")!=NULL; if(fake) LOG("hid: SWR_FAKE_PAD2: a second controller is connected on No2 (idle)\n"); }
+  int fake=g_pad2_fake; if(fake<0){ g_pad2_fake=fake=getenv("SWR_FAKE_PAD2")!=NULL; if(fake) LOG("hid: SWR_FAKE_PAD2: a second controller is connected on No2 (idle)\n"); }
   int want= g_pad2_on || fake;
   if(want==g_p2_shown) return;
   if(want) pad_attach(b,1); else pad_detach(b,1);

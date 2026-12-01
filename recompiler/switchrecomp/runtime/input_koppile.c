@@ -307,6 +307,12 @@ int kin_menu_pad(u64* b, i32* lx, i32* ly){ *b=0; *lx=*ly=0; int n=0;
   for(int k=0;k<MAXPADS;k++) if(g_pads[k]){ i32 rx=0, ry=0; int ll=g_layout_label; read_pad(g_pads[k],b,lx,ly,&rx,&ry); (void)ll; n++; }
 #endif
   return n; }
+/* how many gamepads are plugged in */
+int kin_pads(void){ int n=0;
+#ifdef SWR_HAVE_SDL3
+  if(g_sdl_ok) for(int k=0;k<MAXPADS;k++) if(g_pads[k]) n++;
+#endif
+  return n; }
 /* the game's vibration, on one player's pad: amplitudes 0 to 1 */
 void kin_rumble(int player, float lo, float hi){
 #ifdef SWR_HAVE_SDL3

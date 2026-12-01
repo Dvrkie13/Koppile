@@ -315,7 +315,7 @@ volatile int g_ini_dirty;
 
 void ini_set(const char* k, const char* v){ ini_store(k,v); g_ini_dirty=1; }
 
-void ini_open(const char* path){ strncpy(g_ini_path,path,sizeof g_ini_path-1); ini_load(path); ini_write(); }
+void ini_open(const char* path){ strncpy(g_ini_path,path,sizeof g_ini_path-1); ini_load(path); ini_write(); g_ini_n=0; ini_load(path); }   /* read again: the options that were just added have values now (koppile) */
 
 /* ini edited while running: reload and apply what we can live */
 void ini_poll(void){

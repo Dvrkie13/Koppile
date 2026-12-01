@@ -252,7 +252,11 @@ def do_romfs(a, w, bar):
     rom = os.path.join(w.dump, 'romfs'); work = os.path.join(w.dump, 'work', 'base')
     full = os.path.getsize(a.base); goal = 6_950_000_000      # the copy of the base program, then the merged data
     def poll():
-        _, c = tree_size(work); _, n = tree_size(rom)
+        # a folder listing keeps showing the old size of a file that's still being written: ask the file itself
+        c = 0
+        for q in glob.glob(os.path.join(work, '*.nca')):
+            with open(q, 'rb') as f: c += f.seek(0, 2)
+        _, n = tree_size(rom)
         bar.part(0.25 * min(1, c / max(1, full)) if n == 0 else 0.25 + 0.75 * min(0.999, n / goal))
     # a half-made romfs from an interrupted build: nstool starts over (verify_dump clears it)
     if os.path.exists(w.romstamp): os.remove(w.romstamp)

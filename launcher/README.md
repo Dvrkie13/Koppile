@@ -9,6 +9,7 @@ The Koppile launcher: `launcher.html` (the design) shown by a small native Windo
 | `src/main.cpp` | The window, WebView2, file pickers, messages to and from the page |
 | `src/flow.cpp` | The main button: remembered paths, `tools/pipeline.py`, starting the game |
 | `src/files.cpp` | Mods, Saves and Settings |
+| `setup/setup.cpp` | `KoppileSetup.exe` and its uninstaller |
 
 The page can only open its own files: every other address is refused.
 
@@ -20,7 +21,20 @@ python tools\build_launcher.py
 
 Needs the Visual Studio C++ tools and Microsoft's WebView2 SDK (the NuGet package `Microsoft.Web.WebView2`, unpacked into `build\deps\webview2`, or `--webview2 <folder>`). The result is `build\launcher\KoppileLauncher.exe`. Running it needs the WebView2 Runtime, which comes with Windows 11 and Edge.
 
-The Build button also needs Python 3, llvm-mingw, nstool and the runtime's libraries (`tools/README.md`, `recompiler/README.md`). Python, llvm-mingw (`llvm-mingw*\`) and `nstool.exe` can sit in a `toolchain\` folder next to `launcher\`; otherwise they're looked for on PATH, and nstool is asked for.
+Run from the repo like this, the Build button also needs Python 3, llvm-mingw, nstool and the runtime's libraries (`tools/README.md`, `recompiler/README.md`). Players get all of that in one file instead:
+
+## The package (players)
+
+```powershell
+python tools\make_package.py --nstool <nstool.exe>
+```
+
+Makes `build\package\KoppileSetup.exe` (about 70 MB). It installs without admin rights, adds a Start menu and a desktop shortcut and an uninstaller, and starts the launcher. Inside: the launcher, the recompiler, the runtime already built, a trimmed llvm-mingw (only what compiling and linking the game needs), the small Python that llvm-mingw carries, nstool, all licenses, and Koppile's own source (`source\koppile-source.zip`, as the AGPL and GPL ask). Never game data, keys or OpenH264: the script stops if it finds any. A player brings the game, update 1.1.3 and `prod.keys`; the only download is Cisco's OpenH264 DLL, made by the Build step itself.
+
+- **Picking files:** one dialog takes everything at once, any mix of NSP, XCI and `prod.keys`. `pipeline.py identify` tells them apart by their content, looks in the same folder (and folders in it) for the rest and for `prod.keys` in `%USERPROFILE%\.switch`, and only what's still missing is asked for.
+- **Updating:** run the newer setup over the old one. `build\` (game, saves, mods, settings) is never touched by the setup.
+- **Uninstalling** offers to keep or remove the built game. Saves, backups, mods and settings always stay.
+- Needs about 22 GB free while building. The folder's name must be plain letters (the game's file functions don't take accents).
 
 ## Where things go
 

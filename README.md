@@ -14,7 +14,7 @@ Everything built from your dump goes into a local, git-ignored `build/` folder o
 
 ## Status
 
-**Milestone 8 of 12 (in game).** The recompiled game runs natively on Windows and the first areas are playable: walking, whistling, throwing, plucking, lock-on and building, with any SDL3 gamepad or keyboard and mouse. Mission, Side Stories and two-player Bingo Battle start (a second gamepad is player 2). Mouse aim works through the game's own pointer mode: in the pause menu, Other Settings > Gyro, set Gyro Function to On and Cursor Control to Pointer. Rendering uses SwitchRecomp's Vulkan renderer (its OpenGL renderer crashes in AMD's driver with this game), at your screen's own resolution by default, with optional FXAA. Everything is set in one commented file, `Koppile.ini`, next to the exe: display, graphics, frame rate and the controls. Saves work both ways: a save from a real console loads, and a day ended in Koppile saves and loads again after a restart. Movies play once you've fetched Cisco's OpenH264 decoder (`python tools\fetch_openh264.py`). 60 FPS is an experimental option: timers, movement and Pikmin are right, some enemies and waits may still run fast. F1 opens the settings menu in the game. The launcher (Milestone 11) goes from your dump to Play in one window, with mods, saves and settings. Setting up its build tools still takes the developer steps below.
+**Milestone 8 of 12 (in game).** The recompiled game runs natively on Windows and the first areas are playable: walking, whistling, throwing, plucking, lock-on and building, with any SDL3 gamepad or keyboard and mouse. Mission, Side Stories and two-player Bingo Battle start (a second gamepad is player 2). Mouse aim works through the game's own pointer mode: in the pause menu, Other Settings > Gyro, set Gyro Function to On and Cursor Control to Pointer. Rendering uses SwitchRecomp's Vulkan renderer (its OpenGL renderer crashes in AMD's driver with this game), at your screen's own resolution by default, with optional FXAA. Everything is set in one commented file, `Koppile.ini`, next to the exe: display, graphics, frame rate and the controls. Saves work both ways: a save from a real console loads, and a day ended in Koppile saves and loads again after a restart. Movies play once you've fetched Cisco's OpenH264 decoder (`python tools\fetch_openh264.py`). 60 FPS is an experimental option: timers, movement and Pikmin are right, some enemies and waits may still run fast. F1 opens the settings menu in the game. The launcher (Milestone 11) goes from your dump to Play in one window, with mods, saves and settings. The setup brings every tool it needs.
 
 ## Checking your dump
 
@@ -26,13 +26,11 @@ It needs [nstool](https://github.com/jakcron/nstool) and your own `prod.keys`, a
 
 The launcher does this for you, with XCI dumps too.
 
-## The launcher
+## Installing
 
-```powershell
-python tools\build_launcher.py
-```
+`KoppileSetup.exe` is one file with everything in it: run it, select your game, update 1.1.3 and `prod.keys` (picking the game is usually enough, it finds the others next to it), press Build once, then Play. Nothing else to install. It ships no game data and downloads nothing from Nintendo; the only download is Cisco's OpenH264 decoder, made for you while building.
 
-Then start `build\launcher\KoppileLauncher.exe`: select your dump, build, play. Details, and where everything goes, in [launcher/README.md](launcher/README.md). It ships no game data and downloads nothing from Nintendo; the only download is Cisco's OpenH264 decoder.
+There is no public release yet. To make the setup yourself: `python tools\make_package.py`, see [launcher/README.md](launcher/README.md).
 
 Planned features: 60 FPS, higher resolutions, mouse aim instead of motion controls, controller support, and two-player co-op on one PC. Windows first.
 

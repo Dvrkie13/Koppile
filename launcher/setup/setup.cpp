@@ -267,5 +267,6 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     try { if (!p.empty()) throw bad(utf8(p)); install(); if (g_shortcuts) add_shortcuts(); return 0; }
     catch (const std::exception& e) { std::ofstream(fs::path(self()).replace_extension(L".log")) << e.what() << "\n"; return 1; }
   }
+  CreateMutexW(nullptr, FALSE, L"KoppileSetup"); if (GetLastError() == ERROR_ALREADY_EXISTS) { MessageBoxW(nullptr, L"The setup is already open.", L"Koppile", MB_OK | MB_ICONINFORMATION); return 1; }
   g_dir = g_dir.empty() ? default_dir() : g_dir; TASKDIALOGCONFIG c = start_page(); TaskDialogIndirect(&c, nullptr, nullptr, nullptr); return g_state == 3;
 }

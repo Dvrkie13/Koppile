@@ -5,6 +5,8 @@
 | `build.ps1` | Builds the runtime into `build\` (MSVC + Ninja). `-Config Debug`, `-Sdl3Source <path>` to build without downloading SDL3. |
 | `pipeline.py` | Verify, extract, recompile, compile, link: what the launcher's buttons run. `status`, `verify`, `build`; `--work <folder>` (default `build\`). |
 | `build_launcher.py` | Builds the launcher into `build\launcher\` ([launcher/README.md](../launcher/README.md)). |
+| `make_package.py` | Makes `KoppileSetup.exe`: everything a player needs except their dump and keys. |
+| `bunzip2.py` | Small bzip2 decompressor for `fetch_openh264.py` in the packaged Python. |
 | `make_launcher_fonts.py` | Makes `launcher/fonts/` from the open Fredoka and Nunito fonts (needs fontTools, brotli). |
 | `verify_dump.py` | Checks your dump is Pikmin 3 Deluxe + update **1.1.3** and extracts the 1.1.3 exefs into `build\dump\`. `--romfs` also extracts the merged base + 1.1.3 romfs. |
 

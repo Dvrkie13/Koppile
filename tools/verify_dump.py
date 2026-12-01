@@ -3,7 +3,7 @@
 Koppile targets exactly update 1.1.3. This script checks the user's own dump
 and rejects anything else, including the Switch 2 update:
 
-  1. Base NSP: its content metadata must be title 0100F4C009322000, an
+  1. Base NSP or XCI: its content metadata must be title 0100F4C009322000, an
      Application, version 0.
   2. Update NSP: its content metadata must be patch 0100F4C009322800 for that
      title, title version 262144; each content's SHA-256 must match the
@@ -23,7 +23,7 @@ Decryption is done by nstool (jakcron/nstool, MIT), which the user supplies.
 Keys stay on the user's PC: this script never prints, logs or copies them.
 
 Usage:
-  python tools/verify_dump.py --base <base.nsp> --update <update.nsp>
+  python tools/verify_dump.py --base <base.nsp|xci> --update <update.nsp>
       [--keys <prod.keys>] [--nstool <nstool.exe>] [--out build/dump] [--romfs]
 
 Keys default to $KOPPILE_KEYS, then %USERPROFILE%\\.switch\\prod.keys.
@@ -34,9 +34,11 @@ Exit code: 0 verified, 1 rejected or failed, 2 bad arguments / missing tools.
 from __future__ import annotations
 
 import argparse
+import errno
 import hashlib
 import json
 import os
+import re
 import shutil
 import struct
 import subprocess
@@ -78,37 +80,66 @@ def step(msg: str) -> None:
     print(f"- {msg}", flush=True)
 
 
-# --- NSP (PFS0) reading: plain container, nothing encrypted ------------------
+# --- NSP (PFS0) and XCI (HFS0) reading: plain containers, nothing encrypted ----
 
-def pfs0_entries(nsp: Path) -> tuple[dict[str, tuple[int, int]], int]:
-    """{name: (offset, size)} and the data start of an NSP."""
-    with open(nsp, "rb") as f:
-        head = f.read(16)
-        if len(head) < 16 or head[:4] != b"PFS0":
-            raise Rejected(f"{nsp.name} is not an NSP (PFS0) file.")
-        count, strsize = struct.unpack_from("<II", head, 4)
-        if count > 1000 or strsize > 1 << 20:
-            raise Rejected(f"{nsp.name} has a damaged NSP header.")
-        raw = f.read(24 * count)
-        names = f.read(strsize)
+def table(f, at: int, magic: bytes, entry: int, what: str) -> dict[str, tuple[int, int]]:
+    """{name: (absolute offset, size)} of a PFS0 or HFS0 file table at `at`."""
+    f.seek(at)
+    head = f.read(16)
+    if len(head) < 16 or head[:4] != magic:
+        raise Rejected(f"{what} is damaged (its file table is missing).")
+    count, strsize = struct.unpack_from("<II", head, 4)
+    if count > 1000 or strsize > 1 << 20:
+        raise Rejected(f"{what} has a damaged header.")
+    raw = f.read(entry * count)
+    names = f.read(strsize)
+    if len(raw) < entry * count or len(names) < strsize:
+        raise Rejected(f"{what} is cut short (truncated dump).")
+    data = at + 16 + entry * count + strsize
     out = {}
     for i in range(count):
-        off, size, name_off, _ = struct.unpack_from("<QQII", raw, 24 * i)
-        end = names.index(b"\0", name_off)
-        out[names[name_off:end].decode("utf-8", "replace")] = (off, size)
-    return out, 16 + 24 * count + strsize
+        off, size, name_off = struct.unpack_from("<QQI", raw, entry * i)
+        end = names.find(b"\0", name_off)
+        if end < 0:
+            raise Rejected(f"{what} has a damaged header.")
+        out[names[name_off:end].decode("utf-8", "replace")] = (data + off, size)
+    return out
+
+
+def container_entries(path: Path) -> dict[str, tuple[int, int]]:
+    """{name: (absolute offset, size)} of the contents of an NSP, or of an XCI's secure partition."""
+    size = path.stat().st_size
+    with open(path, "rb") as f:
+        if f.read(4) == b"PFS0":
+            out = table(f, 0, b"PFS0", 24, path.name)
+        else:
+            for start in (0, 0x1000):           # some XCIs start with the 4 KB key area
+                f.seek(start + 0x100)
+                if f.read(4) == b"HEAD":
+                    break
+            else:
+                raise Rejected(f"{path.name} is not an NSP or XCI file.")
+            f.seek(start + 0x130)
+            root = start + struct.unpack("<Q", f.read(8))[0]
+            parts = table(f, root, b"HFS0", 0x40, path.name)
+            if "secure" not in parts:
+                raise Rejected(f"{path.name} has no secure partition, so the game itself isn't in it.")
+            out = table(f, parts["secure"][0], b"HFS0", 0x40, path.name)
+    for name, (off, n) in out.items():
+        if off + n > size:
+            raise Rejected(f"{path.name} is cut short (truncated dump).")
+    return out
 
 
 def pfs0_copy(nsp: Path, name: str, dest: Path, want_sha256: str | None = None,
               strict: bool = True) -> tuple[Path, bool]:
-    """Copy one file out of an NSP. With want_sha256, returns whether it matched;
+    """Copy one file out of an NSP or XCI. With want_sha256, returns whether it matched;
     a mismatch raises unless strict is False."""
-    entries, base = pfs0_entries(nsp)
-    off, size = entries[name]
+    off, size = container_entries(nsp)[name]
     dest.parent.mkdir(parents=True, exist_ok=True)
     h = hashlib.sha256()
     with open(nsp, "rb") as src, open(dest, "wb") as dst:
-        src.seek(base + off)
+        src.seek(off)
         left = size
         while left:
             buf = src.read(min(CHUNK, left))
@@ -142,9 +173,10 @@ class Nstool:
         p = subprocess.run(cmd, capture_output=True, text=True, errors="replace")
         if p.returncode != 0 or not out.exists():
             # nstool's own messages are about files, not keys; show only error lines.
-            errs = [l for l in (p.stdout + p.stderr).splitlines() if "ERROR" in l]
-            raise Rejected(f"Could not decrypt {nca.name}: " + ("; ".join(errs[-3:]) or "nstool failed")
-                           + "\n  Check that your prod.keys is from your own Switch and is recent enough.")
+            # Anything that looks like a key is blanked anyway.
+            errs = [re.sub(r"[0-9A-Fa-f]{32,}", "...", l) for l in (p.stdout + p.stderr).splitlines() if "ERROR" in l]
+            raise Rejected("Could not decrypt the game with your prod.keys. Check that it's from your own Switch "
+                           f"and recent enough.\n  ({nca.name}: " + ("; ".join(errs[-3:]) or "nstool failed") + ")")
 
 
 # --- Parsers --------------------------------------------------------------------
@@ -168,17 +200,24 @@ def parse_cnmt(path: Path) -> dict:
     return {"title_id": title_id, "version": version, "type": meta_type, "contents": contents}
 
 
-def read_meta(tool: Nstool, nsp: Path, work: Path) -> dict:
-    entries, _ = pfs0_entries(nsp)
+def read_meta(tool: Nstool, nsp: Path, work: Path, want: int) -> dict:
+    """The content metadata of a dump. A file holding several (a game card with its update) gives the wanted type."""
+    entries = container_entries(nsp)
     names = [n for n in entries if n.endswith(".cnmt.nca")]
-    if len(names) != 1:
-        raise Rejected(f"{nsp.name} should hold exactly one content-metadata file, found {len(names)}.")
-    nca, _ = pfs0_copy(nsp, names[0], work / names[0])
-    tool.extract(nca, "/0", work / "meta")
-    cnmts = list((work / "meta").glob("*.cnmt"))
-    if len(cnmts) != 1:
-        raise Rejected(f"Could not read the content metadata of {nsp.name}.")
-    return parse_cnmt(cnmts[0])
+    if not names:
+        raise Rejected(f"{nsp.name} holds no content metadata, so it isn't a game or an update.")
+    metas = []
+    for name in names:
+        nca, _ = pfs0_copy(nsp, name, work / name)
+        tool.extract(nca, "/0", work / "meta")
+        cnmts = list((work / "meta").glob("*.cnmt"))
+        if len(cnmts) != 1:
+            raise Rejected(f"Could not read the content metadata of {nsp.name}.")
+        metas.append(parse_cnmt(cnmts[0]))
+    for m in metas:
+        if m["type"] == want:
+            return m
+    return metas[0]
 
 
 def nacp_display_version(path: Path) -> str:
@@ -208,9 +247,9 @@ def verify(tool: Nstool, base_nsp: Path, update_nsp: Path, out: Path, romfs: boo
     work = out / "work"
 
     step(f"Base game: {base_nsp.name}")
-    base = read_meta(tool, base_nsp, work / "base")
+    base = read_meta(tool, base_nsp, work / "base", META_TYPE_APPLICATION)
     if base["title_id"] == PATCH_ID or base["type"] == META_TYPE_PATCH:
-        raise Rejected("The base-game file is an update. Give the base game (v0) as --base.")
+        raise Rejected("The base-game file is an update. Pick the base game (v0).")
     if base["title_id"] != TITLE_ID:
         raise Rejected(f"The base game is title {base['title_id']:016X}, not Pikmin 3 Deluxe ({TITLE_ID:016X}).")
     if base["type"] != META_TYPE_APPLICATION or base["version"] != BASE_VERSION:
@@ -219,17 +258,19 @@ def verify(tool: Nstool, base_nsp: Path, update_nsp: Path, out: Path, romfs: boo
     step(f"  title {TITLE_ID:016X}, base version 0: OK")
 
     step(f"Update: {update_nsp.name}")
-    upd = read_meta(tool, update_nsp, work / "update")
+    upd = read_meta(tool, update_nsp, work / "update", META_TYPE_PATCH)
+    if upd["type"] == META_TYPE_APPLICATION and upd["title_id"] == TITLE_ID:
+        raise Rejected(f"The update is missing: {update_nsp.name} is the base game. Pick the {DISPLAY_VERSION} update.")
     if upd["type"] != META_TYPE_PATCH or upd["title_id"] != PATCH_ID:
         raise Rejected(f"The update file is not a Pikmin 3 Deluxe update (found title {upd['title_id']:016X}, "
-                       f"type 0x{upd['type']:02X}). Give the 1.1.3 update NSP as --update.")
+                       f"type 0x{upd['type']:02X}). Pick the {DISPLAY_VERSION} update.")
     if upd["version"] != PATCH_VERSION:
         raise Rejected(f"The update is title version {upd['version']}, but Koppile needs update {DISPLAY_VERSION} "
                        f"(title version {PATCH_VERSION}). Other updates, including the Switch 2 update, "
                        f"are not supported.")
     step(f"  patch {PATCH_ID:016X}, title version {PATCH_VERSION}: OK")
 
-    entries, _ = pfs0_entries(update_nsp)
+    entries = container_entries(update_nsp)
     tiks = [n for n in entries if n.endswith(".tik")]
     tik = pfs0_copy(update_nsp, tiks[0], work / "update" / "ticket.tik")[0] if tiks else None
 
@@ -331,8 +372,8 @@ def find_keys(arg: str | None) -> Path | None:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description="Verify a Pikmin 3 Deluxe base + update 1.1.3 dump for Koppile.")
-    ap.add_argument("--base", required=True, help="base game NSP (v0)")
-    ap.add_argument("--update", required=True, help="update 1.1.3 NSP")
+    ap.add_argument("--base", required=True, help="base game NSP or XCI (v0)")
+    ap.add_argument("--update", required=True, help="update 1.1.3 NSP or XCI")
     ap.add_argument("--keys", help="your prod.keys")
     ap.add_argument("--nstool", help="nstool executable")
     ap.add_argument("--out", default=str(REPO / "build" / "dump"), help="output folder (default build/dump)")
@@ -358,6 +399,12 @@ def main() -> int:
     except Rejected as e:
         print(f"\nREJECTED: {e}", file=sys.stderr)
         return 1
+    except OSError as e:
+        why = "There isn't enough free disk space." if e.errno == errno.ENOSPC else str(e)
+        print(f"\nREJECTED: {why}", file=sys.stderr)
+        return 1
+    finally:
+        shutil.rmtree(out / "work", ignore_errors=True)
     print(f"\nVerified: Pikmin 3 Deluxe + update {DISPLAY_VERSION}. Output in {out}")
     return 0
 

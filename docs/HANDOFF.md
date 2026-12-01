@@ -117,7 +117,7 @@ Generated recomp output and anything from the dump live outside the repo, in a b
 ## Open decisions
 
 - [x] Exact version to lock to: update 1.1.3 (decided 2026-11-23; the build ID of the 1.1.3 `main` gets recorded in Milestone 2)
-- [ ] Launcher tech: embedded web view that runs `launcher.html` as-is, or native (SDL3 + ImGui, art redrawn)
+- [x] Launcher tech: embedded web view that runs `launcher.html` as-is, or native (SDL3 + ImGui, art redrawn). Decided 2026-12-01: a native Windows app hosting `launcher.html` with WebView2
 - [ ] Graphics backend first: OpenGL (faster start) or Vulkan (long-term target)
 - [ ] Linux in the first release, or Windows only
 - [ ] English/Japanese voice option later

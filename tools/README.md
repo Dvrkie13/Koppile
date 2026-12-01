@@ -3,6 +3,9 @@
 | Script | What it does |
 | --- | --- |
 | `build.ps1` | Builds the runtime into `build\` (MSVC + Ninja). `-Config Debug`, `-Sdl3Source <path>` to build without downloading SDL3. |
+| `pipeline.py` | Verify, extract, recompile, compile, link: what the launcher's buttons run. `status`, `verify`, `build`; `--work <folder>` (default `build\`). |
+| `build_launcher.py` | Builds the launcher into `build\launcher\` ([launcher/README.md](../launcher/README.md)). |
+| `make_launcher_fonts.py` | Makes `launcher/fonts/` from the open Fredoka and Nunito fonts (needs fontTools, brotli). |
 | `verify_dump.py` | Checks your dump is Pikmin 3 Deluxe + update **1.1.3** and extracts the 1.1.3 exefs into `build\dump\`. `--romfs` also extracts the merged base + 1.1.3 romfs. |
 
 ## verify_dump.py
@@ -12,7 +15,7 @@ python tools\verify_dump.py --base "<base game v0>.nsp" --update "<update 1.1.3>
 ```
 
 You need:
-- the base game and the 1.1.3 update as NSPs, dumped from your own Switch
+- the base game and the 1.1.3 update as NSP or XCI, dumped from your own Switch (one XCI holding both works for both)
 - your own `prod.keys`
 - [nstool](https://github.com/jakcron/nstool) (MIT), tested with v1.9.2
 
@@ -27,7 +30,7 @@ What it checks, and rejects otherwise:
 
 Output, all git-ignored: `build\dump\exefs\`, `build\dump\romfs\` (with `--romfs`), and `build\dump\verified.json`, which is written only when every check passes.
 
-Exit codes: 0 verified, 1 rejected, 2 bad arguments or missing nstool/keys. XCI files aren't supported yet.
+Exit codes: 0 verified, 1 rejected, 2 bad arguments or missing nstool/keys. A base game that still uses a ticket (an eShop NSP with a `.tik`) hasn't been tested with `--romfs`.
 
 ## fetch_openh264.py
 

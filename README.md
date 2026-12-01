@@ -14,7 +14,7 @@ Everything built from your dump goes into a local, git-ignored `build/` folder o
 
 ## Status
 
-**Milestone 8 of 12 (in game).** The recompiled game runs natively on Windows and the first areas are playable: walking, whistling, throwing, plucking, lock-on and building, with any SDL3 gamepad or keyboard and mouse. Mission, Side Stories and two-player Bingo Battle start (a second gamepad is player 2). Mouse aim works through the game's own pointer mode: in the pause menu, Other Settings > Gyro, set Gyro Function to On and Cursor Control to Pointer. Rendering uses SwitchRecomp's Vulkan renderer (its OpenGL renderer crashes in AMD's driver with this game), at your screen's own resolution by default, with optional FXAA. Everything is set in one commented file, `Koppile.ini`, next to the exe: display, graphics, frame rate and the controls. Saves work both ways: a save from a real console loads, and a day ended in Koppile saves and loads again after a restart. Movies play once you've fetched Cisco's OpenH264 decoder (`python tools\fetch_openh264.py`). 60 FPS is an experimental option: timers, movement and Pikmin are right, some enemies and waits may still run fast. F1 opens the settings menu in the game. There's no launcher yet: building takes the developer steps below.
+**Milestone 8 of 12 (in game).** The recompiled game runs natively on Windows and the first areas are playable: walking, whistling, throwing, plucking, lock-on and building, with any SDL3 gamepad or keyboard and mouse. Mission, Side Stories and two-player Bingo Battle start (a second gamepad is player 2). Mouse aim works through the game's own pointer mode: in the pause menu, Other Settings > Gyro, set Gyro Function to On and Cursor Control to Pointer. Rendering uses SwitchRecomp's Vulkan renderer (its OpenGL renderer crashes in AMD's driver with this game), at your screen's own resolution by default, with optional FXAA. Everything is set in one commented file, `Koppile.ini`, next to the exe: display, graphics, frame rate and the controls. Saves work both ways: a save from a real console loads, and a day ended in Koppile saves and loads again after a restart. Movies play once you've fetched Cisco's OpenH264 decoder (`python tools\fetch_openh264.py`). 60 FPS is an experimental option: timers, movement and Pikmin are right, some enemies and waits may still run fast. F1 opens the settings menu in the game. The launcher (Milestone 11) goes from your dump to Play in one window, with mods, saves and settings. Setting up its build tools still takes the developer steps below.
 
 ## Checking your dump
 
@@ -23,6 +23,16 @@ python tools\verify_dump.py --base "<base game>.nsp" --update "<update 1.1.3>.ns
 ```
 
 It needs [nstool](https://github.com/jakcron/nstool) and your own `prod.keys`, and rejects any version other than 1.1.3. Details in [tools/README.md](tools/README.md).
+
+The launcher does this for you, with XCI dumps too.
+
+## The launcher
+
+```powershell
+python tools\build_launcher.py
+```
+
+Then start `build\launcher\KoppileLauncher.exe`: select your dump, build, play. Details, and where everything goes, in [launcher/README.md](launcher/README.md). It ships no game data and downloads nothing from Nintendo; the only download is Cisco's OpenH264 decoder.
 
 Planned features: 60 FPS, higher resolutions, mouse aim instead of motion controls, controller support, and two-player co-op on one PC. Windows first.
 
@@ -57,7 +67,8 @@ All art in this repository is original. No Pikmin characters, game logos or ripp
 
 - **SwitchRecomp by MZ Labs** ([SwitchRECOMP-Dev/SwitchRECOMP](https://github.com/SwitchRECOMP-Dev/SwitchRECOMP), AGPL-3.0 with the additional terms in `recompiler/switchrecomp/NOTICE.txt`): the static recompiler and runtime Koppile builds on, vendored in `recompiler/switchrecomp/`. Koppile adds 32-bit ARM support to it. As its license requires, the game shows the SwitchRECOMP startup screen.
 - **ScarletNX's Vulkan renderer**, as vendored by SwitchRecomp in `recompiler/switchrecomp/runtime/snxvk` (GPL-3.0-or-later; parts ported from Eden and yuzu keep those projects' copyright lines). Koppile uses it because SwitchRecomp's OpenGL renderer crashes in AMD's OpenGL driver with this game. **A runtime built with it is a GPL-3.0 work:** whoever receives that runtime must also be offered its source. Its build dependencies (volk, VulkanMemoryAllocator, Vulkan-Headers, under MIT/Apache-2.0) are downloaded into a git-ignored folder, and are not in this repository.
-- **Fredoka** and **Nunito** (SIL Open Font License 1.1, licenses in `art/fonts/`): the settings menu's lettering.
+- **Fredoka** and **Nunito** (SIL Open Font License 1.1, licenses in `art/fonts/`): the settings menu's and the launcher's lettering.
+- **Microsoft WebView2** shows the launcher's page. Its SDK is needed to build the launcher and is not in this repository.
 - **[SDL3](https://github.com/libsdl-org/SDL)** (zlib): windowing, input and audio.
 - **[nstool](https://github.com/jakcron/nstool)** by jakcron (MIT): decrypts your dump during verification. Not included; you supply it.
 - **OpenH264 Video Codec provided by Cisco Systems, Inc.** Movies are decoded with Cisco's prebuilt OpenH264 DLL, which `python tools\fetch_openh264.py` downloads from Cisco's own server (`ciscobinary.openh264.org`) and checks against Cisco's published checksum. It's never built from source, shipped or committed; without it the game runs and skips its movies.

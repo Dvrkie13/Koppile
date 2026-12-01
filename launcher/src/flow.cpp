@@ -73,10 +73,9 @@ static void reader(HANDLE pipe, HANDLE proc, std::string what) {
   WaitForSingleObject(proc, INFINITE); DWORD code = 1; GetExitCodeProcess(proc, &code);
   CloseHandle(pipe); bool stopped; std::string log;
   { std::lock_guard<std::mutex> k(g_m); CloseHandle(proc); g_proc = nullptr; if (g_job) CloseHandle(g_job); g_job = nullptr; stopped = g_stop; log = g_log; }
-  if (what != "status") write_text(g_work / (what == "build" ? L"build.log" : L"verify.log"), log);
-  if (stopped) return;
   if (code && err.empty()) err = what == "status" ? "" : "It stopped before it was finished.";
-  post("{\"t\":\"end\",\"what\":" + js(what) + ",\"ok\":" + (code ? "false" : "true") + ",\"error\":" + js(err) + ",\"paths\":" + (paths_ok() ? "true" : "false") + "}");
+  if (!stopped) post("{\"t\":\"end\",\"what\":" + js(what) + ",\"ok\":" + (code ? "false" : "true") + ",\"error\":" + js(err) + ",\"paths\":" + (paths_ok() ? "true" : "false") + "}");
+  if (what != "status") write_text(g_work / (what == "build" ? L"build.log" : L"verify.log"), log);
 }
 
 static void fail(const std::string& what, const std::string& why) {

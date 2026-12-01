@@ -191,7 +191,8 @@ def why(lines, fallback):
         if l.startswith('REJECTED: '): return ' '.join([l[10:]] + [x.strip() for x in lines[i + 1:i + 2] if x.startswith('  ') and not x.strip().startswith('(')])
     for l in lines:
         if 'No space left' in l or 'not enough space' in l.lower(): return "There isn't enough free disk space."
-    bad = [l for l in lines if re.search(r'\berror\b|Error|undefined symbol|failed|Cannot ', l)]
+    bad = [l for l in lines if re.search(r'error:|undefined symbol|Error: ', l)] or \
+          [l for l in lines if re.search(r'\berror\b|Error|failed|Cannot ', l) and not l.rstrip().endswith(':')]
     return (bad[0] if bad else next((l for l in reversed(lines) if l.strip()), fallback))[:300]
 
 

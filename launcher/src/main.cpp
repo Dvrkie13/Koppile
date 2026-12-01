@@ -54,7 +54,7 @@ bool write_text(const fs::path& p, const std::string& s) { // whole file or noth
   std::error_code e; fs::create_directories(p.parent_path(), e);
   fs::path t = p; t += L".tmp";
   { std::ofstream f(t, std::ios::binary | std::ios::trunc); f << s; f.flush(); if (!f) return false; }
-  return MoveFileExW(t.c_str(), p.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
+  return MoveFileExW(t.c_str(), p.c_str(), MOVEFILE_REPLACE_EXISTING) != 0;
 }
 
 // ---------------------------------------------------------------- to the page

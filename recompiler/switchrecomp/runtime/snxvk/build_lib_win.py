@@ -50,6 +50,8 @@ INC = ['-I' + S, '-I' + NX, '-I' + GEN, '-I' + DEPS['volk'], '-I' + os.path.join
        '-I' + os.path.join(DEPS['vkh'], 'include'), '-I' + os.path.dirname(V)]
 CF = ['-std=gnu2x', '-O2', '-fno-strict-aliasing', '-DVK_NO_PROTOTYPES', '-DVK_USE_PLATFORM_WIN32_KHR', '-w',
       '-Wno-error=implicit-function-declaration', '-Wno-error=int-conversion', '-Wno-error=incompatible-function-pointer-types'] + INC
+XF = os.environ.get('KOPPILE_PGO_FLAGS', '').split()      # tools/pgo.py: profile-guided optimisation
+CF += XF
 ENV = dict(os.environ)
 tmp = os.path.join(OUT, 'tmp'); os.makedirs(tmp, exist_ok=True); ENV['TMP'] = ENV['TEMP'] = tmp   # never on C:
 
@@ -85,13 +87,13 @@ def main():
     with cf.ThreadPoolExecutor(os.cpu_count()) as ex:
         list(ex.map(lambda j: run([CC] + CF + ['-c', j[1], '-o', j[0]]), jobs))
     vma = os.path.join(OUT, 'vma.o')
-    run([CXX, '-std=c++17', '-O2', '-w', '-DVK_NO_PROTOTYPES'] + INC + ['-c', os.path.join(NX, 'gpu/vk/vma.cpp'), '-o', vma])
+    run([CXX, '-std=c++17', '-O2', '-w', '-DVK_NO_PROTOTYPES'] + XF + INC + ['-c', os.path.join(NX, 'gpu/vk/vma.cpp'), '-o', vma])
     objs = [o for o, _ in jobs] + [vma]
     defs = set()
     for o in objs:
         for l in run([NM, '--defined-only', '-g', o]).split('\n'):
             p = l.split()
-            if len(p) == 3: defs.add(p[2])
+            if len(p) == 3 and not p[2].startswith(('__llvm_', '__prof')): defs.add(p[2])     # the profile counters' own names stay
     defs = sorted(defs)
     ren = os.path.join(OUT, 'rename.txt')
     with open(ren, 'w') as f:

@@ -144,7 +144,13 @@ static void anih_tick(void){
   LOG("memscan: anih over %llu frames: %d values at 0.5 per frame, %d at 1.0\n",(unsigned long long)fr,nh,n1);
   for(int k=0;k<2;k++) for(int i=0;i<40 && i<(k?n1:nh);i++) LOG("memscan:   %s %08x %g\n",k?"1.0":"0.5",ex[k][i],*(float*)GP(ex[k][i]));
   free(g_ah); g_ah=NULL; }
-void memscan_tick(void){
+#ifdef KOPPILE_PGO_TRAIN
+extern int __llvm_profile_write_file(void);   /* the training build (tools/pgo.py): the counts are written every 15 s, the runtime's exit doesn't */
+static void pgo_tick(void){ static u64 t; u64 n=plat_ns(); if(!t) t=n; if(n-t>15000000000ull){ t=n; LOG("pgo: counts written (%d)\n",__llvm_profile_write_file()); } }
+#else
+#define pgo_tick() ((void)0)
+#endif
+void memscan_tick(void){ pgo_tick();
   anih_tick();
   if(!g_agf) return; u64 now=plat_ns();
   fprintf(g_agf,"%.4f",(now-g_ag_t0)*1e-9);

@@ -307,6 +307,7 @@ def build_runtime(cc, out, target_win, backend, say, opt='2'):
         # clang 16+ makes these hard errors, gcc only warns; the runtime has a few (koppile builds with llvm-mingw)
         cmd += ['-Wno-error=implicit-function-declaration', '-Wno-error=int-conversion',
                 '-Wno-error=incompatible-function-pointer-types', '-Wno-error=implicit-int']
+    cmd += os.environ.get('KOPPILE_PGO_FLAGS', '').split()   # Koppile: tools/pgo.py
     if os.environ.get('SWR_RT_MAP'): cmd += ['-Wl,-Map=' + os.environ['SWR_RT_MAP']]   # linker map, to name crash offsets
     if target_win and backend == 'win32': cmd += ['-DSWR_RECORD_AUDIO']
     if not h264: cmd += ['-DSWR_NO_H264']

@@ -4,7 +4,7 @@ Read this at the start of every session; update it at the end (what changed, wha
 
 ## 2026-12-01: Milestone 12, two-player co-op
 
-**Note before the change, as asked (SwitchRECOMP):** the test controls in the vendored `backend_win32.c` get two additions, nothing else: `press2` takes the stick bits (40..47, as `press` does) and queues, and `pad2 0|1` plugs the fake second controller in and out while the game runs (`svc_hid.c` reads one new variable for it). They only act with `SWR_CTRL` set. Also, in the vendored `svc_core.c`: the Controller Support answer first calls our new `pads_koppile.c` when the game asks for more controllers than are connected (it now keeps the minimum the game asked for next to the maximum), and `switchrecomp.py` builds that file. The Vulkan renderer is untouched.
+**Note before the change, as asked (SwitchRECOMP):** the test controls in the vendored `backend_win32.c` get two additions, nothing else: `press2` takes the stick bits (40..47, as `press` does) and queues, and `pad2 0|1` plugs the fake second controller in and out while the game runs (`svc_hid.c` reads one new variable for it). They only act with `SWR_CTRL` set. Also, in the vendored `svc_core.c`: the Controller Support answer first calls our new `pads_koppile.c` when the game asks for more controllers than are connected (it now keeps the minimum the game asked for next to the maximum), and `switchrecomp.py` builds that file. And one line in `main.c`: the ini is read once more after it was written out at the start, so options the file didn't have yet show their default in the menu instead of 0. The Vulkan renderer is untouched.
 
 ## 2026-12-01: one-file setup (owner: nothing to download besides the NSP/XCI and prod.keys)
 

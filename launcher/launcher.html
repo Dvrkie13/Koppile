@@ -4,10 +4,11 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=1280">
 <title>Koppile Launcher</title>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600;700&family=Nunito:wght@500;700;800&display=swap" rel="stylesheet">
-<!-- Koppile launcher mockup. Unofficial; not affiliated with Nintendo. All art is original. -->
+<!-- Koppile launcher. Unofficial; not affiliated with Nintendo. All art is original.
+     The page of launcher/src (WebView2); the original mockup is docs/launcher/launcher.html. -->
 <style>
+@font-face{font-family:Fredoka;src:url(fonts/Fredoka.woff2) format("woff2");font-weight:500 700}
+@font-face{font-family:Nunito;src:url(fonts/Nunito.woff2) format("woff2");font-weight:500 800}
 html,body{margin:0;background:#0a2412;height:100%}
 body{display:flex;align-items:center;justify-content:center;font-family:'Nunito',system-ui,sans-serif;color:#fff}
 #stage{position:relative;width:1280px;height:720px;overflow:hidden;transform-origin:center}
@@ -97,6 +98,10 @@ body{display:flex;align-items:center;justify-content:center;font-family:'Nunito'
 .empty{margin:auto;text-align:center;color:#7a5e38;font-weight:700;font-size:16px;max-width:420px;line-height:1.45}
 .paper[hidden]{display:none}
 .note{margin:0;font-size:13px;font-weight:700;color:#8a6e48}
+#copyLog[hidden]{display:none}#copyLog{min-height:0;padding:6px 16px;font-size:15px;box-shadow:inset 0 2px 0 rgba(255,225,170,.5),0 3px 0 #5a3618}
+#hint{max-width:900px;box-sizing:border-box;text-align:center}
+.row select{font:inherit;font-weight:800;font-size:15px;color:#3e2a14;background:#fffaf0;border:0;border-radius:10px;padding:8px 10px;min-height:40px;box-shadow:inset 0 0 0 1.5px #c9b48c}
+.row select:focus-visible{outline:3px solid #2f5a1e;outline-offset:2px}
 
 </style>
 </head>
@@ -448,20 +453,22 @@ body{display:flex;align-items:center;justify-content:center;font-family:'Nunito'
 </div>
 </div>
 <div style="position:absolute;left:0;right:0;top:486px;display:flex;justify-content:center"><button type="button" id="mainBtn" aria-live="polite" style="position: relative; min-width: 340px; height: 74px; padding: 0 50px; border-radius: 20px 24px 18px 26px; border: none; background: linear-gradient(180deg, #c9965c 0%, #a8723e 45%, #7f5128 100%); color: #fff3d6; font-family: 'Fredoka', 'Nunito', sans-serif; font-size: 30px; font-weight: 600; letter-spacing: 0.5px; text-shadow: 0 -2px 0 #4a2a10, 0 2px 0 rgba(255, 230, 180, 0.35); cursor: pointer; box-shadow: inset 0 3px 0 rgba(255, 225, 170, 0.55), inset 0 -6px 0 rgba(60, 30, 10, 0.45), 0 8px 0 #4f3018, 0 18px 28px rgba(10, 30, 10, 0.5); overflow: hidden"><span aria-hidden="true" style="position: absolute; left: 0; top: 0; right: 0; bottom: 0; background: repeating-linear-gradient(178deg, rgba(60, 30, 10, 0) 0px, rgba(60, 30, 10, 0) 7px, rgba(60, 30, 10, 0.16) 7px, rgba(60, 30, 10, 0.16) 9px, rgba(255, 220, 160, 0) 9px, rgba(255, 220, 160, 0) 15px, rgba(255, 220, 160, 0.1) 15px, rgba(255, 220, 160, 0.1) 16px)"></span><span aria-hidden="true" style="position: absolute; left: 16px; top: 50%; width: 9px; height: 9px; margin-top: -4px; border-radius: 5px; background: #3a2412; box-shadow: inset 1px 1px 0 rgba(255, 220, 170, 0.5)"></span><span aria-hidden="true" style="position: absolute; right: 16px; top: 50%; width: 9px; height: 9px; margin-top: -4px; border-radius: 5px; background: #3a2412; box-shadow: inset 1px 1px 0 rgba(255, 220, 170, 0.5)"></span><span style="position: relative"><span id="btnLabel">Select game dump</span></span></button></div>
-<div style="position:absolute;left:0;right:0;top:612px;display:flex;justify-content:center">
+<div style="position:absolute;left:0;right:0;top:612px;display:flex;justify-content:center;align-items:center;gap:12px">
 <p id="hint" style="margin:0;padding:7px 18px;border-radius:14px;background:rgba(42,24,10,.78);font-size:15px;font-weight:800;color:#fff4dc">NSP or XCI · base Switch version (not the Switch 2 update)</p>
+<button type="button" class="pbtn alt" id="copyLog" hidden>Copy log</button>
 </div>
 <div style="position:absolute;left:0;right:0;bottom:0;height:40px;display:flex;align-items:center;justify-content:space-between;padding:0 24px;background:rgba(10,36,16,.85);box-sizing:border-box;font-size:13px;font-weight:700;color:#e6f2ea">
-<span>Unofficial recomp — not affiliated with Nintendo. You need your own copy of the game.</span><span>v0.1.0-dev · by Dvrkie13</span>
+<span>Unofficial recomp — not affiliated with Nintendo. You need your own copy of the game.</span><span><span id="ver">v0.1.0-dev</span> · by Dvrkie13</span>
 </div>
 
-<button type="button" id="menuTag" aria-haspopup="dialog" aria-controls="panel" aria-label="Open menu: mods and saves">
+<button type="button" id="menuTag" aria-haspopup="dialog" aria-controls="panel" aria-label="Open menu: mods, saves and settings">
 <span class="vine"></span><span class="plank"><span class="knot"></span><svg width="22" height="18" viewBox="0 0 22 18" aria-hidden="true"><path d="M2 3h18M2 9h18M2 15h18" stroke="#fff3d6" stroke-width="3" stroke-linecap="round"/></svg><span>Menu</span></span></button>
 <div id="scrim"></div>
 <div id="panel" role="dialog" aria-modal="true" aria-labelledby="panelTitle" aria-hidden="true">
 <div class="top" role="tablist" aria-label="Menu sections">
 <button type="button" class="tab" role="tab" id="tabMods" aria-selected="true" aria-controls="paneMods">Mods</button>
 <button type="button" class="tab" role="tab" id="tabSaves" aria-selected="false" aria-controls="paneSaves" tabindex="-1">Saves</button>
+<button type="button" class="tab" role="tab" id="tabSettings" aria-selected="false" aria-controls="paneSettings" tabindex="-1">Settings</button>
 <span id="panelTitle" style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)">Koppile menu</span>
 <button type="button" id="closeBtn" aria-label="Close menu"><svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M3 3l12 12M15 3L3 15" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg></button>
 </div>
@@ -471,7 +478,6 @@ body{display:flex;align-items:center;justify-content:center;font-family:'Nunito'
 <div class="actions">
 <button type="button" class="pbtn" id="addModBtn">Add mod folder</button>
 <button type="button" class="pbtn alt" id="openModsBtn">Open mods folder</button>
-<input type="file" id="modPicker" webkitdirectory multiple hidden>
 </div>
 <div class="list" id="modList" aria-live="polite"></div>
 </section>
@@ -482,10 +488,14 @@ body{display:flex;align-items:center;justify-content:center;font-family:'Nunito'
 <button type="button" class="pbtn" id="backupBtn">Back up now</button>
 <button type="button" class="pbtn alt" id="importBtn">Import from emulator</button>
 <button type="button" class="pbtn alt" id="openSavesBtn">Open saves folder</button>
-<input type="file" id="savePicker" webkitdirectory multiple hidden>
 </div>
 <div class="list" id="saveList" aria-live="polite"></div>
 <p class="note" id="saveNote">Imports accept a Yuzu or Ryujinx save folder for title 0100F4C009322000.</p>
+</section>
+<section class="paper" id="paneSettings" role="tabpanel" aria-labelledby="tabSettings" hidden>
+<h2>Settings</h2>
+<p class="lead">The same settings as the in-game menu (F1), which has all of them. Used the next time the game starts.</p>
+<div class="list" id="setList"></div>
 </section>
 </div>
 
@@ -497,22 +507,52 @@ body{display:flex;align-items:center;justify-content:center;font-family:'Nunito'
   function fit(){const s=Math.min(innerWidth/1280,innerHeight/720,1.5);stage.style.transform='scale('+s+')';}
   addEventListener('resize',fit);fit();
 
+  // Everything real happens on the native side (launcher/src); the page sends it words and shows what comes back.
+  const native=window.chrome&&window.chrome.webview;
+  const send=(...a)=>{if(native)native.postMessage(a.join('\t'));};
+
   // Button flow: dump -> verifying -> ready -> building -> done -> launching.
-  // In the real launcher, replace the timers with the actual pipeline.
-  const btn=document.getElementById('mainBtn'),label=document.getElementById('btnLabel'),hint=document.getElementById('hint');
+  const btn=document.getElementById('mainBtn'),label=document.getElementById('btnLabel'),hint=document.getElementById('hint'),copyLog=document.getElementById('copyLog');
   const barWrap=document.getElementById('barWrap'),bar=document.getElementById('bar'),fill=document.getElementById('fill'),stageText=document.getElementById('stageText');
   const WOOD='linear-gradient(180deg, #c9965c 0%, #a8723e 45%, #7f5128 100%)',BUSY='linear-gradient(180deg, #b5a089 0%, #94806a 50%, #6e5d4c 100%)';
-  let step='dump';
-  function set(s,l,h,busy){step=s;label.textContent=l;hint.textContent=h;btn.disabled=busy;btn.style.background=busy?BUSY:WOOD;}
+  const DUMP_HINT=hint.textContent;
+  let step='dump',note='';
+  function set(s,l,h,busy){step=s;label.textContent=l;hint.textContent=h;btn.disabled=busy;btn.style.background=busy?BUSY:WOOD;copyLog.hidden=true;}
+  function progress(p){fill.style.width=p+'%';bar.setAttribute('aria-valuenow',p);if(step==='building')label.textContent='Building… '+p+'%';}
+  function showState(v,paths){
+    if(v==='ready')set('done','Play',note||'Ready to play',false);
+    else if(v==='stale')set('ready','Build','Koppile has changed since the last build — build again. Saves and mods stay',false);
+    else if(v==='dump')set('ready','Build','Dump verified — ready to build',false);
+    else set('dump','Select game dump',DUMP_HINT,false);
+  }
   btn.addEventListener('click',()=>{
-    if(step==='dump'){set('verifying','Verifying…','Checking title ID 0100F4C009322000…',true);setTimeout(()=>set('ready','Build','Dump verified — ready to build',false),1600);}
-    else if(step==='ready'){
-      set('building','Building… 0%','This only happens once',true);barWrap.style.display='flex';let p=0;
-      const t=setInterval(()=>{p=Math.min(100,p+2);fill.style.width=p+'%';bar.setAttribute('aria-valuenow',p);label.textContent='Building… '+p+'%';
-        stageText.textContent=p<15?'Extracting main NSO':p<55?'Recompiling ARM64 → C':p<85?'Compiling C++ runtime':'Linking & packing assets';
-        if(p>=100){clearInterval(t);stageText.textContent='Build complete';set('done','Play','Ready to play',false);}},70);
-    } else if(step==='done'){set('launching','Launching…','Starting the game…',true);setTimeout(()=>set('done','Play','Ready to play',false),1800);}
+    if(step==='dump'){set('picking','Select game dump',DUMP_HINT,true);send('pick');}
+    else if(step==='ready'){set('building','Building… 0%','This only happens once',true);note='';barWrap.style.display='flex';stageText.textContent='Starting';progress(0);send('build');}
+    else if(step==='done'){set('launching','Launching…','Starting the game…',true);send('play');}
   });
+  copyLog.addEventListener('click',()=>send('copylog'));
+  function failed(s,l,why){set(s,l,why,false);copyLog.hidden=false;copyLog.textContent='Copy log';}
+  const on={
+    hello(m){document.getElementById('ver').textContent='v'+m.version;},
+    state(m){if(step!=='launching')showState(m.v,m.paths);},
+    cancelled(){showState('none');},
+    verifying(){set('verifying','Verifying…','Checking title ID 0100F4C009322000…',true);},
+    stage(m){stageText.textContent=m.v;},
+    progress(m){progress(+m.v);},
+    note(m){note=m.v;},
+    end(m){
+      if(m.ok){if(m.what==='build'&&note&&step==='done')hint.textContent=note;return;}
+      if(m.what==='status'){if(step==='checking')failed('dump','Select game dump',m.error||'The build could not be checked');return;}
+      if(m.what==='build'){stageText.textContent='Build failed';failed(m.paths?'ready':'dump',m.paths?'Build':'Select game dump',m.error);}
+      else failed('dump','Select game dump',m.error);
+    },
+    copied(){copyLog.textContent='Copied';setTimeout(()=>copyLog.textContent='Copy log',1500);},
+    game(m){
+      if(m.v==='running')set('launching','Playing','The game is running',true);
+      else{set('done','Play',m.error||'Ready to play',false);}
+    }
+  };
+  if(native)native.addEventListener('message',e=>{const f=on[e.data&&e.data.t];if(f)f(e.data);});
 
   // Mouse parallax + jar slosh.
   const reduce=matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -541,53 +581,77 @@ const IC={
 };
 
   // ---------- Menu: mods + saves ----------
-  // In the real launcher these call into the native side (file system, the game's save folder).
-  // Here they keep state in localStorage so the mockup is fully clickable.
-  const store={get(k,d){try{return JSON.parse(localStorage.getItem(k))??d}catch(e){return d}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}};
   const tag=document.getElementById('menuTag'),panel=document.getElementById('panel'),scrim=document.getElementById('scrim'),closeBtn=document.getElementById('closeBtn');
-  function openMenu(){panel.classList.add('on');scrim.classList.add('on');panel.setAttribute('aria-hidden','false');tag.setAttribute('aria-expanded','true');setTimeout(()=>document.querySelector('.tab[aria-selected="true"]').focus(),50);}
+  function openMenu(){send('mods');send('saves');send('settings');panel.classList.add('on');scrim.classList.add('on');panel.setAttribute('aria-hidden','false');tag.setAttribute('aria-expanded','true');setTimeout(()=>document.querySelector('.tab[aria-selected="true"]').focus(),50);}
   function closeMenu(){panel.classList.remove('on');scrim.classList.remove('on');panel.setAttribute('aria-hidden','true');tag.setAttribute('aria-expanded','false');tag.focus();}
+  addEventListener('keydown',e=>{if(e.key==='F1'){e.preventDefault();if(!panel.classList.contains('on'))openMenu();pick(2);}});
   tag.addEventListener('click',openMenu);closeBtn.addEventListener('click',closeMenu);scrim.addEventListener('click',closeMenu);
   panel.addEventListener('keydown',e=>{if(e.key==='Escape'){e.preventDefault();closeMenu();}});
-  const tabs=[document.getElementById('tabMods'),document.getElementById('tabSaves')],panes=[document.getElementById('paneMods'),document.getElementById('paneSaves')];
+  const tabs=['Mods','Saves','Settings'].map(n=>document.getElementById('tab'+n)),panes=['Mods','Saves','Settings'].map(n=>document.getElementById('pane'+n));
   function pick(i){tabs.forEach((t,j)=>{t.setAttribute('aria-selected',String(i===j));t.tabIndex=i===j?0:-1;panes[j].hidden=i!==j;});tabs[i].focus();}
-  tabs.forEach((t,i)=>{t.addEventListener('click',()=>pick(i));t.addEventListener('keydown',e=>{if(e.key==='ArrowRight'||e.key==='ArrowLeft'){e.preventDefault();pick(i?0:1);}});});
+  tabs.forEach((t,i)=>{t.addEventListener('click',()=>pick(i));t.addEventListener('keydown',e=>{if(e.key==='ArrowRight'||e.key==='ArrowLeft'){e.preventDefault();pick((i+(e.key==='ArrowRight'?1:tabs.length-1))%tabs.length);}});});
 
-  let mods=store.get('koppile.mods',[]);
-  const modList=document.getElementById('modList'),modPicker=document.getElementById('modPicker');
+  let mods=[];
+  const modList=document.getElementById('modList');
   function esc(s){return s.replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));}
   function renderMods(){
-    store.set('koppile.mods',mods);
     if(!mods.length){modList.innerHTML='<p class="empty">No mods yet. Add a mod folder (romfs or exefs layout, like emulator mods) and it shows up here.</p>';return;}
-    modList.innerHTML=mods.map((m,i)=>`<div class="row"><label class="switch"><input type="checkbox" data-i="${i}" ${m.on?'checked':''} aria-label="Enable ${esc(m.name)}"><span></span></label><span class="name">${esc(m.name)}</span><span class="meta">${m.files} file${m.files===1?'':'s'}</span><button type="button" class="ibtn" data-up="${i}" aria-label="Move ${esc(m.name)} up" ${i===0?'disabled':''}>${IC.up}</button><button type="button" class="ibtn" data-down="${i}" aria-label="Move ${esc(m.name)} down" ${i===mods.length-1?'disabled':''}>${IC.down}</button><button type="button" class="ibtn" data-del="${i}" aria-label="Remove ${esc(m.name)}">${IC.del}</button></div>`).join('');
+    modList.innerHTML=mods.map((m,i)=>`<div class="row"><label class="switch"><input type="checkbox" data-i="${i}" ${m.on?'checked':''} aria-label="Enable ${esc(m.name)}"><span></span></label><span class="name">${esc(m.name)}</span><span class="meta">${m.code?(m.data?'code part ignored · ':'code mod, not supported · '):''}${m.files} file${m.files===1?'':'s'}</span><button type="button" class="ibtn" data-up="${i}" aria-label="Move ${esc(m.name)} up" ${i===0?'disabled':''}>${IC.up}</button><button type="button" class="ibtn" data-down="${i}" aria-label="Move ${esc(m.name)} down" ${i===mods.length-1?'disabled':''}>${IC.down}</button><button type="button" class="ibtn" data-del="${i}" aria-label="Remove ${esc(m.name)}">${IC.del}</button></div>`).join('');
   }
-  modList.addEventListener('change',e=>{const i=e.target.dataset.i;if(i!==undefined){mods[i].on=e.target.checked;store.set('koppile.mods',mods);}});
+  modList.addEventListener('change',e=>{const i=e.target.dataset.i;if(i!==undefined){mods[i].on=e.target.checked;send('mod_on',mods[i].name,mods[i].on?1:0);}});
   modList.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;const d=b.dataset;
-    if(d.up){const i=+d.up;[mods[i-1],mods[i]]=[mods[i],mods[i-1]];}
-    else if(d.down){const i=+d.down;[mods[i+1],mods[i]]=[mods[i],mods[i+1]];}
-    else if(d.del){const i=+d.del;if(!confirm('Remove "'+mods[i].name+'" from the list? Its files are not deleted.'))return;mods.splice(i,1);}
+    if(d.up){const i=+d.up;send('mod_move',mods[i].name,-1);[mods[i-1],mods[i]]=[mods[i],mods[i-1]];}
+    else if(d.down){const i=+d.down;send('mod_move',mods[i].name,1);[mods[i+1],mods[i]]=[mods[i],mods[i+1]];}
+    else if(d.del){const i=+d.del;if(!confirm('Remove "'+mods[i].name+'" from the list? Its files are not deleted.'))return;send('mod_remove',mods[i].name);mods.splice(i,1);}
     renderMods();});
-  document.getElementById('addModBtn').addEventListener('click',()=>modPicker.click());
-  modPicker.addEventListener('change',()=>{const f=[...modPicker.files];if(!f.length)return;const name=(f[0].webkitRelativePath||f[0].name).split('/')[0];mods.unshift({name,files:f.length,on:true});modPicker.value='';renderMods();});
-  document.getElementById('openModsBtn').addEventListener('click',()=>alert('In the real launcher this opens the Koppile mods folder.'));
+  document.getElementById('addModBtn').addEventListener('click',()=>send('mod_add'));
+  document.getElementById('openModsBtn').addEventListener('click',()=>send('mods_open'));
+  on.mods=m=>{mods=m.list;renderMods();};
 
-  let saves=store.get('koppile.saves',[]);
-  const saveList=document.getElementById('saveList'),savePicker=document.getElementById('savePicker');
-  const stamp=()=>new Date().toLocaleString([], {dateStyle:'medium',timeStyle:'short'});
+  let saves=[];
+  const saveList=document.getElementById('saveList'),saveNote=document.getElementById('saveNote');
+  const stamp=w=>w?new Date(w).toLocaleString([], {dateStyle:'medium',timeStyle:'short'}):'';
   function renderSaves(){
-    store.set('koppile.saves',saves);
-    if(!saves.length){saveList.innerHTML='<p class="empty">No saves yet. Play the game to make one, or import a save from Yuzu or Ryujinx.</p>';return;}
-    saveList.innerHTML=saves.map((s,i)=>`<div class="row"><span class="name">${esc(s.name)}</span><span class="meta">${esc(s.when)}</span><button type="button" class="ibtn" data-restore="${i}" aria-label="Restore ${esc(s.name)}">${IC.restore}</button><button type="button" class="ibtn" data-sdel="${i}" aria-label="Delete ${esc(s.name)}">${IC.del}</button></div>`).join('');
+    if(!saves.length){saveList.innerHTML='<p class="empty">No backups yet. Back up your save, or import one from Yuzu or Ryujinx.</p>';return;}
+    saveList.innerHTML=saves.map((s,i)=>`<div class="row"><span class="name">${esc(s.name)}</span><span class="meta">${esc(stamp(s.when))}</span><button type="button" class="ibtn" data-restore="${i}" aria-label="Restore ${esc(s.name)}">${IC.restore}</button><button type="button" class="ibtn" data-sdel="${i}" aria-label="Delete ${esc(s.name)}">${IC.del}</button></div>`).join('');
   }
   saveList.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;const d=b.dataset;
-    if(d.restore){const s=saves[+d.restore];if(!confirm('Restore "'+s.name+'"? Your current save is backed up first.'))return;saves.unshift({name:'Auto backup before restore',when:stamp()});}
-    else if(d.sdel){const s=saves[+d.sdel];if(!confirm('Delete "'+s.name+'"? This cannot be undone.'))return;saves.splice(+d.sdel,1);}
-    renderSaves();});
-  document.getElementById('backupBtn').addEventListener('click',()=>{saves.unshift({name:'Backup',when:stamp()});renderSaves();});
-  document.getElementById('importBtn').addEventListener('click',()=>savePicker.click());
-  savePicker.addEventListener('change',()=>{const f=[...savePicker.files];if(!f.length)return;const name=(f[0].webkitRelativePath||f[0].name).split('/')[0];saves.unshift({name:'Imported: '+name,when:stamp()});savePicker.value='';renderSaves();});
-  document.getElementById('openSavesBtn').addEventListener('click',()=>alert('In the real launcher this opens the Koppile saves folder.'));
+    if(d.restore){const s=saves[+d.restore];if(!confirm('Restore "'+s.name+'"? Your current save is backed up first.'))return;send('restore',s.id);}
+    else if(d.sdel){const s=saves[+d.sdel];if(!confirm('Delete "'+s.name+'"? It goes to the Recycle Bin.'))return;send('save_delete',s.id);}
+  });
+  document.getElementById('backupBtn').addEventListener('click',()=>send('backup'));
+  document.getElementById('importBtn').addEventListener('click',()=>send('import'));
+  document.getElementById('openSavesBtn').addEventListener('click',()=>send('saves_open'));
+  on.saves=m=>{saves=m.list.map(s=>({...s,name:s.name.replace(/^Imported - /,'Imported: ')}));renderSaves();};
+  on.note_saves=m=>{saveNote.textContent=m.v;};
+
+  // Settings: the rows most people want before starting, kept in the game's own Koppile.ini.
+  const ROWS=[
+    ['fullscreen','Window mode',[['0','Windowed'],['1','Borderless']]],
+    ['fps_mode','Frame rate',[['30','30'],['60','60']]],
+    ['resolution','Render scale',[['1','1x'],['1.5','1.5x'],['2','2x'],['3','3x'],['4','4x'],['native','Window']]],
+    ['anti_aliasing','Anti-aliasing',[['off','Off'],['fxaa','FXAA']]],
+    ['shadows','Shadow quality',[['0','Off'],['1','Default']]],
+    ['forced_vsync','VSync',null],
+    ['show_fps','Show FPS counter',null],
+    ['language','Game language',[['1','English (US)'],['12','English (UK)'],['0','Japanese'],['2','French'],['13','French (Canada)'],['3','German'],['4','Italian'],['5','Spanish'],['14','Spanish (Latin America)'],['8','Dutch'],['7','Korean'],['6','Chinese'],['11','Taiwanese']]],
+    ['control_scheme','Control scheme',[['controller','Controller'],['keyboard','Keyboard + mouse']]],
+    ['vibration','Vibration',null]];
+  const DEFAULTS={show_fps:'0',control_scheme:'keyboard',vibration:'1'};   // the game writes these only once they're changed
+  const setList=document.getElementById('setList');
+  on.settings=m=>{
+    if(!m.built){setList.innerHTML='<p class="empty">Build the game first. Its settings show up here.</p>';return;}
+    if(m.values.fullscreen!==undefined)m.values={...DEFAULTS,...m.values};
+    setList.innerHTML=ROWS.filter(r=>m.values[r[0]]!==undefined).map(([k,l,opts])=>{const v=m.values[k];
+      if(!opts)return `<div class="row"><span class="name">${l}</span><label class="switch"><input type="checkbox" data-k="${k}" ${v==='1'?'checked':''} aria-label="${l}"><span></span></label></div>`;
+      const list=opts.some(o=>o[0]===v)?opts:[[v,v],...opts];
+      return `<div class="row"><span class="name">${l}</span><select data-k="${k}" aria-label="${l}">${list.map(o=>`<option value="${esc(o[0])}" ${o[0]===v?'selected':''}>${esc(o[1])}</option>`).join('')}</select></div>`;}).join('')
+      ||'<p class="empty">Start the game once. Its settings show up here.</p>';
+  };
+  setList.addEventListener('change',e=>{const k=e.target.dataset.k;if(k)send('set',k,e.target.type==='checkbox'?(e.target.checked?1:0):e.target.value);});
+
   renderMods();renderSaves();
+  set('checking','Checking…','Looking at your build…',true);send('ready');
 
 })();
 </script>

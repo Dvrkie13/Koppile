@@ -2,6 +2,19 @@
 
 Read this at the start of every session; update it at the end (what changed, what's broken, next step). `docs/HANDOFF.md` is the source of truth.
 
+## 2026-12-01: one-file setup (owner: nothing to download besides the NSP/XCI and prod.keys)
+
+**State: `build\package\KoppileSetup.exe` (70 MB) installs everything; a player only brings the game, update 1.1.3 and `prod.keys`.** Made by `tools/make_package.py`; what's inside and how it behaves is in `launcher/README.md`. Local only: nothing was published.
+
+- **Bundled:** launcher, recompiler, the runtime already built (players don't need SDL3, Vulkan SDK or Visual Studio), trimmed llvm-mingw, the small Python llvm-mingw carries, nstool, licenses, our source. Cisco's OpenH264 is still fetched by the build step itself.
+- **Picking:** one dialog for everything. Picking only the game is enough when the update lies next to it; `prod.keys` is taken from there or from `%USERPROFILE%\.switch`. Only what's missing is asked for.
+- **Tested:** installed into a folder with a space in its name, started with only Windows on PATH and no Koppile, Python or Vulkan variables, picked, verified, built (about 30 minutes) and played: Mission stage 1 and the Day 34 Story area with a copy of the saves (`build\shots\launcher\inst_*.png`). Setup window (install, finish), installing over an older version (old file removed, saves kept, still at Play), refused folders (other files, accents), a damaged setup file (refused before writing), uninstall with a link inside (link removed, its target kept, saves and mods kept). Everything on this PC: **no other PC was tried**, and not Windows 10.
+- **Not tested:** the shortcuts and the Apps entry (left out on purpose so the owner's desktop isn't touched), the default folder it suggests, the uninstaller's window.
+- **Known:** the setup isn't signed, so Windows SmartScreen warns on the first start (More info, Run anyway); a certificate costs money. WebView2 comes with Windows 11 and with Edge on Windows 10; on a PC without it the launcher says so (bundling it would add well over 100 MB).
+- **D: stalled once for several minutes** during the test (14 requests queued, 0 bytes/s, then it recovered by itself; no errors logged, Windows calls it healthy). The drive is a Seagate ST2000DM008, which as far as I know is a shingled model that pauses under heavy writing. Extracting writes about 14 GB.
+
+**Please test:** 1. Run `build\package\KoppileSetup.exe`, use Change folder to put it on D:, build and play. 2. If you can, on another PC that never had any of the tools. 3. Uninstall it from Windows' Apps list.
+
 ## 2026-12-01: Milestone 11, the launcher
 
 **Note before the change, as asked (SwitchRECOMP):** mods need one hook in the vendored `runtime/svc_fs.c`: an include of our new `runtime/mods_koppile.h`, one call after the game's romfs folder is listed (`mods_apply`), and the two places that print or report a file's path use `mods_rel`, because a mod's file isn't under the romfs folder. With no `mods/mods.txt` nothing changes. The Vulkan renderer is untouched.
@@ -16,13 +29,13 @@ Read this at the start of every session; update it at the end (what changed, wha
 - **Saves:** backup, import (Yuzu and Ryujinx folder layouts, made from the copy; not from real emulators), restore (the current save is moved whole into the backups, nothing overwritten), delete (asks, Recycle Bin). Checked by hashing every file. Refused while the game runs.
 - **Settings:** the design has no settings button, so the Menu board got a third tab, Settings (F1 in the launcher opens it). It edits the same `Koppile.ini`. This and Copy log are the only additions to the look.
 - **Differences from the mockup, on purpose:** "Recompiling ARM32 → C" instead of ARM64 (the game is 32-bit); extra stages "Verifying the dump", "Extracting the game data" and "Compiling the game code" (the real long ones); the button reads "Playing" while the game runs and the launcher minimizes itself; fonts come from `launcher/fonts`; deleting a backup says Recycle Bin instead of "cannot be undone"; the empty list says "No backups yet".
-- **Known gaps:** the Build button needs Python, llvm-mingw, nstool, SDL3 and the Vulkan libraries set up (Milestone 12 should package them; a prebuilt runtime would remove most of it). A base game that still uses a ticket isn't tested. Movies need the download of Cisco's DLL to have worked. The native file dialogs, message boxes and the real window were not clicked by hand (tests answer them by script).
+- **Known gaps:** run from the repo, the Build button needs Python, llvm-mingw, nstool, SDL3 and the Vulkan libraries set up (the one-file setup above brings them). A base game that still uses a ticket isn't tested. Movies need the download of Cisco's DLL to have worked. The native file dialogs, message boxes and the real window were not clicked by hand (tests answer them by script).
 
 **Please test:** 1. Start `build\launcher\KoppileLauncher.exe`: it should say Play. Does the window look right, do the leaves and jar move with the mouse, does it resize well? 2. Play: the launcher minimizes and comes back when you quit. 3. Menu: the Mods, Saves and Settings tabs, the folder buttons, a real mod, a real Yuzu or Ryujinx save. Back up first. 4. Select game dump and the file dialogs, only if you want to see them: start it with `--work D:\Koppile\build\try1`. 5. F1 in the launcher, then change something and check it in the game.
 
 **Leftovers you can delete** (git-ignored): `build\clean` (about 9 GB, its `Koppile_data\romfs` is a link to its own dump), `build\ltest`, `build\ltest2`, `build\vtest`, `build\tmp\Koppile_code.dll.before_m11`. Links into the real build were removed from the test folders.
 
-**Next step:** Milestone 12 (packaging the build tools, co-op, polish, the legal side before anything is public).
+**Next step:** Milestone 12 (co-op, polish, the legal side before anything is public).
 
 ## 2026-11-30: 60 FPS, third pass (owner: keep digging)
 

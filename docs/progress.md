@@ -2,6 +2,10 @@
 
 Read this at the start of every session; update it at the end (what changed, what's broken, next step). `docs/HANDOFF.md` is the source of truth.
 
+## 2026-12-01: Milestone 12, two-player co-op
+
+**Note before the change, as asked (SwitchRECOMP):** the test controls in the vendored `backend_win32.c` get two additions, nothing else: `press2` takes the stick bits (40..47, as `press` does) and queues, and `pad2 0|1` plugs the fake second controller in and out while the game runs (`svc_hid.c` reads one new variable for it). They only act with `SWR_CTRL` set. The Vulkan renderer is untouched.
+
 ## 2026-12-01: one-file setup (owner: nothing to download besides the NSP/XCI and prod.keys)
 
 **State: `build\package\KoppileSetup.exe` (70 MB) installs everything; a player only brings the game, update 1.1.3 and `prod.keys`.** Made by `tools/make_package.py`; what's inside and how it behaves is in `launcher/README.md`. Local only: nothing was published.

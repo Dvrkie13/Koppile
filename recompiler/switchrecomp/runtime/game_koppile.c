@@ -25,6 +25,7 @@ const Row CHEAT_ROWS[]={
   {R_WARN,"Cheats can affect your save. Back up first.",NULL,"Open save manager"},
   {R_SEG,"Day length","day_length","Normal|1.5x|2x|3x|Endless","1|1.5|2|3|endless"},
   {R_SEG,"Walk speed","walk_speed","1x|1.25x|1.5x|2x","1|1.25|1.5|2"},
+  {R_TOG,"Faster carrying","fast_carry"},
   {R_TOG,"Captains can't be knocked out","captains_safe"},
   {R_END}};
 const Row SILLY_ROWS[]={
@@ -35,7 +36,7 @@ const Row SILLY_ROWS[]={
   {R_END}};
 
 /* ------------------------------------------------------------ what's switched on (read by the thread below) */
-static volatile float g_day=1, g_walk=1, g_pik=1, g_cap=1, g_enemy=1; static volatile int g_safe, g_lowg, g_dof=1;
+static volatile float g_day=1, g_walk=1, g_pik=1, g_cap=1, g_enemy=1; static volatile int g_safe, g_lowg, g_dof=1, g_carry;
 static float size_of(const char* v){ return !_stricmp(v,"tiny")? 0.5f : !_stricmp(v,"small")? 0.75f : !_stricmp(v,"big")? 1.5f : !_stricmp(v,"huge")? 2.0f : 1; }
 void game_option(const char* k, const char* v){
   if(!strcmp(k,"day_length")){ float f=(float)atof(v); g_day= !_stricmp(v,"endless")? 2000 : f<1? 1 : f>10? 10 : f; }
@@ -43,6 +44,7 @@ void game_option(const char* k, const char* v){
   else if(!strcmp(k,"captains_safe")) g_safe=atoi(v)!=0;
   else if(!strcmp(k,"pikmin_size")) g_pik=size_of(v); else if(!strcmp(k,"captain_size")) g_cap=size_of(v);
   else if(!strcmp(k,"enemy_size")) g_enemy=size_of(v);
+  else if(!strcmp(k,"fast_carry")) g_carry=atoi(v)!=0;
   else if(!strcmp(k,"low_gravity")) g_lowg=atoi(v)!=0;
   else if(!strcmp(k,"depth_of_field")) g_dof=atoi(v)!=0; }
 void game_button(const char* l){ (void)l; }
@@ -50,13 +52,12 @@ void game_confirmed(int id){ (void)id; }
 void game_tick(void){}
 
 /* ------------------------------------------------------------ named values */
-typedef struct { const char* name; int kind; } Want; enum { W_DAY, W_WALK, W_SAFE, W_LOWG, W_DOFF, W_DOFN };
-static const Want WANT[]={{"mMinutesPerDayEasy",W_DAY},{"mMinutesPerDayNormal",W_DAY},{"mMinutesPerDayHard",W_DAY},{"testPlayerSpeed",W_WALK},{"mPlayerDamage",W_SAFE},{"mThrowGravity",W_LOWG},
+typedef struct { const char* name; int kind; } Want; enum { W_DAY, W_WALK, W_CMIN, W_CMAX, W_DOFF, W_DOFN };
+static const Want WANT[]={{"mMinutesPerDayEasy",W_DAY},{"mMinutesPerDayNormal",W_DAY},{"mMinutesPerDayHard",W_DAY},{"testPlayerSpeed",W_WALK},{"mCarryMin",W_CMIN},{"mCarryMax",W_CMAX},
   {"dof_start_far",W_DOFF},{"dof_end_far",W_DOFF},{"dof_start_near",W_DOFN},{"dof_end_near",W_DOFN}};
 #define NWANT ((int)(sizeof WANT/sizeof WANT[0]))
 static int rule(int kind, float b, float* o){   /* 1 = changed from the game's own */
-  switch(kind){ case W_WALK: *o=b*g_walk; return g_walk!=1; case W_SAFE: *o=0; return g_safe && b!=0;
-    case W_LOWG: *o=b*0.4f; return g_lowg; case W_DOFF: *o=b*1000; return !g_dof; case W_DOFN: *o=0; return !g_dof && b!=0; }
+  switch(kind){ case W_WALK: *o=b*g_walk; return g_walk!=1; case W_DOFF: *o=b*1000; return !g_dof; case W_DOFN: *o=0; return !g_dof && b!=0; }
   return 0; }
 #define RING 65536
 static volatile u32 g_ring[RING]; static volatile LONG g_rn;
@@ -78,6 +79,10 @@ static void params_scan(void){
   for(int i=0;i<g_nv;i++){ Val* v=&g_v[i]; u32 o=v->obj;
     if(!readable(o,0x60) || gr32(o+0x48)!=o || gr32(o+0x34)!=v->name){ g_v[i--]=g_v[--g_nv]; continue; }
     if(v->age<20){ v->age++; continue; }   /* a second: a data file may still set it */
+    if(v->kind==W_CMAX){   /* whole numbers: an item is carried at full speed by its fewest carriers */
+      int c=(int)gr32(o+0x54); if(v->on && c!=(int)v->wrote) v->on=0; int b= v->on? (int)v->base : c, w=b;
+      if(g_carry) for(int q=0;q<g_nv;q++) if(g_v[q].kind==W_CMIN && gr32(g_v[q].obj+0x4C)==gr32(o+0x4C)){ int m=(int)gr32(g_v[q].obj+0x54); if(m>0 && m<b) w=m; break; }
+      if(w!=c){ u32 u=(u32)w; memcpy(GP(o+0x54),&u,4); } v->base=(float)b; v->wrote=(float)w; v->on= w!=b; continue; }
     float cur=rf(o+0x54), want; if(!isfinite(cur)) continue;
     if(v->on && cur!=v->wrote) v->on=0;    /* the game set it again */
     float base= v->on? v->base : cur; int ch=rule(v->kind,base,&want);
@@ -101,7 +106,7 @@ static void day_scan(void){
 u32 game_timer_mgr(u32 base){ u32 got=base+0xE0BFF0u+gr32(base+0xE0C058u); if(!readable(got,4)) return 0; u32 slot=gr32(got); if(!readable(slot,4)) return 0; u32 p=gr32(slot); return readable(p,252)? p : 0; }
 
 /* ------------------------------------------------------------ sizes */
-typedef struct { u32 m, owner; int cls; float base, wrote; } Mov; enum { C_NONE, C_PIK, C_CAP, C_ENEMY };
+typedef struct { u32 m, owner; int cls; float base, wrote, hp; } Mov; enum { C_NONE, C_PIK, C_CAP, C_ENEMY };
 #define MOVN 4096
 static Mov g_m[MOVN]; static int g_nm; static u64 g_lo, g_hi;
 /* a class table's type check (its first function) refers to the parents' type records: enemies share one */
@@ -122,7 +127,7 @@ static void movers_find(void){
       for(u64 p=s; p+0x20<=e && n<MOVN; p+=4){ if(gr32(p)!=0x3E99999Au) continue; u32 dt=gr32(p+4); if(dt!=0x3D088889u && dt!=0x3C888889u) continue; if(p<s+0x7C) continue;
         u32 m=(u32)p-0x7C, ow=0; if(gr32(m)!=g_base+0x16D7C44u) continue; int k; for(k=0;k<g_nm;k++) if(g_m[k].m==m) break;
         int c= k<g_nm? g_m[k].cls : classify(m,&ow); if(c==C_NONE) continue;
-        nw[n]= k<g_nm? g_m[k] : (Mov){m,ow,c,0,0}; n++; if(p<l2) l2=p; if(p>h2) h2=p; }
+        nw[n]= k<g_nm? g_m[k] : (Mov){m,ow,c,0,0,0}; n++; if(p<l2) l2=p; if(p>h2) h2=p; }
     a=mb.addr+mb.size; }
   memcpy(g_m,nw,sizeof(Mov)*n); g_nm=n;
   if(n){ g_lo=(l2>0x2000000? l2-0x2000000 : 0)&~0xFFFull; g_hi=h2+0x2000000; } else g_lo=g_hi=0; }
@@ -132,10 +137,16 @@ static void sizes_apply(void){
     float k= v->cls==C_PIK? g_pik : v->cls==C_CAP? g_cap : g_enemy, want=v->base*k; if(k==1 && v->wrote==0) continue;
     if(cur!=want){ wf(v->m+0x64,want); wf(v->m+0x68,want); wf(v->m+0x6C,want); } v->wrote= k==1? 0 : want; } }
 
+/* a captain's health is at +0x3A8 of their object: held at the most it has been */
+static void captains_hold(void){ for(int i=0;i<g_nm;i++){ if(g_m[i].cls!=C_CAP || !readable(g_m[i].owner,0x400) || gr32(g_m[i].owner)!=g_base+0x16E3160u) continue; u32 a=g_m[i].owner+0x3A8; float f=rf(a); if(!(f>=0 && f<=2000)) continue; if(f>g_m[i].hp) g_m[i].hp=f; else if(f<g_m[i].hp) wf(a,g_m[i].hp); } }
+/* low gravity: thrown Pikmin cover their path a share at a time, read from four constants in the code (docs/research.md) */
+static void throws_scan(void){ static const u32 A[4]={0xC62304,0xC62308,0xC6290C,0xC62EB4}; static float base[4]; static int on;
+  if(g_lowg==on) return; for(int i=0;i<4;i++){ u32 a=g_base+A[i]; if(!on) base[i]=rf(a); if(!(base[i]>0.005f && base[i]<0.2f)) return; }
+  for(int i=0;i<4;i++) wf(g_base+A[i],g_lowg? base[i]*0.5f : base[i]); on=g_lowg; }
 static DWORD WINAPI game_thread(void* p){ (void)p; u64 t=0; int was=0;
-  for(;;){ Sleep(50); if(kmenu_paused()) continue; params_scan(); day_scan();
-    int on= g_pik!=1 || g_cap!=1 || g_enemy!=1;
-    if(on || was){ u64 now=plat_ns(); if(now-t>1500000000ull){ t=now; movers_find(); } sizes_apply(); }
+  for(;;){ Sleep(50); if(kmenu_paused()) continue; params_scan(); day_scan(); throws_scan();
+    int on= g_pik!=1 || g_cap!=1 || g_enemy!=1 || g_safe;
+    if(on || was){ u64 now=plat_ns(); if(now-t>1500000000ull){ t=now; movers_find(); } sizes_apply(); if(g_safe) captains_hold(); }
     was=on; if(!on && g_nm){ int left=0; for(int i=0;i<g_nm;i++) if(g_m[i].wrote) left=1; was=left; if(!left) g_nm=0; } }
   return 0; }
 void game_start(u64 base){ static int on; if(on) return; on=1; g_base=(u32)base; CloseHandle(CreateThread(NULL,0,game_thread,NULL,0,NULL)); }

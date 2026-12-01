@@ -140,3 +140,11 @@ There is only one `subsdk` (`subsdk0`).
 - `.rodata`: offset `0x1100000`, size `0x484070`
 - `.data`: offset `0x1585000`, size `0x1d8aec`
 - `.bss`: size `0x75a514`
+
+## What the settings menu changes (2026-11-30)
+
+- **Named values** (constructor `main`+`0x109A8`): `testPlayerSpeed` (160) is the captains' walk speed; `mCarryMin` / `mCarryMax` per item set the carriers and the speed; `dof_start_far` and friends are the camera's blur; `mMinutesPerDayEasy/Normal/Hard` 18/13/13; `mMaxPikminNum*` 100/100/60 (raising it doesn't add slots). No effect: `mThrowGravity` on throws, `mPlayerDamage` on burning.
+- **Day clock:** GameTimerMgr +228 / +232 (the same pair as a mission's timer), not +244 / +248. Instance: GOT slot at `main`+`0xE0BFF0` + word at `main`+`0xE0C058`.
+- **Movers** (class table `main`+`0x16D7C44`): scale at +0x64/+0x68/+0x6C, read every frame. Owner: body+0x160. Pikmin and captains share the class `main`+`0x16E3160` (105 of them, mover at owner+0x5B8); captains have speed 160 and scales 1.25, 1.45, 1.5. A captain's health is at owner+0x3A8 (150). Enemy classes' first virtual function refers to `main`+`0x17473B4`.
+- **Thrown Pikmin:** halving the four path constants (see Frame rate) doubles the flight on the same arc.
+- **Model matrix:** every creature's goes through `main`+`0x89FC90` (model + 0x6C), 31 callers. Not used.

@@ -18,6 +18,30 @@ Read this at the start of every session; update it at the end (what changed, wha
 
 **Note before the change, as asked (SwitchRECOMP and the Vulkan renderer):** the menu is drawn through the overlay list the renderer already has (`ui.c`, filled by our own `menu_koppile.c` instead of the empty stubs in `snxvk_glue.c`). Three things can't be done without touching the renderer, all small: (1) `renderer.c`: the overlay is skipped while the present pass (FXAA, sharpening) runs, so it's drawn after that pass too; (2) `renderer.c`: "Stretch" leaves out the letterbox, one condition; (3) `hdr.c` / `hdr_out.frag`: one brightness value in the present pass. In SwitchRECOMP: hooks in `backend_win32.c` (window messages, F1), `main.c` (frontend tick, audio waits while the game is paused, one getter), `svc_vi.c` (the game waits while the menu is open), `svc_hid.c` (vibration), `switchrecomp.py` (new files). Everything else is in `*_koppile.c`.
 
+**State: the menu works (F1, or hold Minus + Plus), drawn over the game's frame, matching `docs/settings/settings.html`.** Compared side by side at 1280x720 size; small differences: the stage scales past 1.5x on big screens, the list and color popups are our own (the mockup uses the browser's), rows that need a restart say "after restart". Files: `menu_koppile.c` (menu), `menu_draw_koppile.c` (rasterizer), `menu_rows_koppile.c` (tabs), `game_koppile.c` (what changes the game), `menu_fonts_koppile.h` (Fredoka and Nunito, SIL OFL, made by `tools/make_menu_fonts.py`, licenses in `art/fonts/`). While it's open the game and its sound wait (12 s in the menu cost 1 s on a mission timer, the open and close time).
+
+**What each tab does** (live unless it says after restart; all saved in `Koppile.ini` with comments)
+- **Display:** windowed / borderless, window size, monitor, 30 / 60 (after restart), VSync, 16:9 / stretch, brightness, FPS counter.
+- **Graphics:** render scale and texture filtering (after restart), FXAA, shadows off / default, depth of field, backend (Vulkan).
+- **Gameplay:** language (after restart; French checked), pause when the window loses focus.
+- **Controls:** keyboard + mouse or controller only, remapping for both with reset, mouse sensitivity, camera speed and inversion, dead zones, vibration, player 1 device. The default stays "Gamepad 1" (the mockup shows keyboard) so one pad still plays as player 1.
+- **Cheats:** save backups (a copy into `save/backups`, never overwriting), day length, walk speed, faster carrying, captains can't be knocked out.
+- **Silly:** Pikmin, captain and enemy size, low gravity throws. **Extras:** three "coming soon" cards.
+
+**Measured:** day clock 0.000918 a second, 3x 0.000307, Endless about 0; walk 2x: 268 against 129 units/s; carrying a cherry 79 against 65 units/s; low gravity 1.52 s in the air against 0.82; health 150 after 45 s in fire with safety on, 40 after 20 s without. Tiny and Huge Pikmin are thrown and carry as normal. Story at 60 with the menu built in: 59-60 FPS.
+
+**Dropped, and why**
+- *Exclusive fullscreen:* borderless does the same here and the renderer has no exclusive mode. *Uncapped:* game speed follows the frame rate. *Ultrawide:* the HUD is laid out for 16:9.
+- *SMAA, MSAA, High shadows, texture packs:* the renderer has none. *Draw distance, bloom:* no switch found in the game.
+- *Text speed, subtitles, skip seen cutscenes, show / hide timer, radar, squad count:* no switch found; not searched exhaustively. *Pikmin limit:* the game makes exactly 105 slots (100 Pikmin and 5 captains) even with its own limit set to 150, so 100 is the cap and there's no slider.
+- *Button prompts:* the game's own textures. *Motion options:* left out as asked. The mouse still aims through the game's pointer mode under the hood (`mouse_aim=gyro` in the ini), as before.
+- *Immortal Pikmin, faster plucking, infinite juice and sprays:* not found. *Unlock all areas:* it would edit the save; not attempted.
+- *Giant fruit:* three attempts, the scale found doesn't reach fruit. *Suit colors, color shuffle, big heads, squeaky voices, rainbow leaves:* these need material, bone or sound work in the game that wasn't found.
+
+**Not tested:** a real gamepad (menu, remap page, vibration), a second monitor, an OpenGL run (F1 shows the old page there), bosses with size or safety cheats, two players, Minus + Plus on hardware. Enemy sizes were checked on two kinds only; a bigger enemy may also reach further.
+
+**Please test:** 1. F1 in a mission and in Story, with your pad too. 2. Remap a button. 3. Back up your save from Cheats, then try a cheat. 4. HUGE enemies against a boss.
+
 ## Summary (2026-11-25, after the overnight run)
 
 **Done tonight** (details in the last entry below; all committed locally, nothing pushed)

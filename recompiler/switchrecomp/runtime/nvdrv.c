@@ -48,9 +48,11 @@ static void runs_cut(u64 gva, u64 size){   /* drop [gva, gva+size), keeping what
     g_runs[i]=g_runs[--g_nruns];
     if(r.gva<gva) runs_push((GRun){r.gva,r.cpu,gva-r.gva});
     if(re>e) runs_push((GRun){e,r.cpu+(e-r.gva),re-e}); } }
+#include "gmmu_koppile.h"
 void gmmu_aliases(u64 cpu, u64 size, void (*fn)(void* ctx, u64 gva, u64 n), void* ctx){
   u64 e=cpu+size; if(!size) return;
   pm_lock(&g_runs_lk);
+  if(al_query(cpu,size,fn,ctx)){ pm_unlock(&g_runs_lk); return; }   /* koppile: the index */
   for(u32 i=0;i<g_nruns;i++){ const GRun* r=&g_runs[i]; u64 lo= r->cpu>cpu? r->cpu : cpu, hi= r->cpu+r->size<e? r->cpu+r->size : e;
     if(lo<hi) fn(ctx,r->gva+(lo-r->cpu),hi-lo); }
   pm_unlock(&g_runs_lk); }
@@ -62,13 +64,13 @@ void gmmu_pieces(u64 gva, u64 size, void (*fn)(void* ctx, u64 gva, u64 cpu, u64 
   pm_unlock(&g_runs_lk); }
 
 static void gmmu_map(u64 gva, u64 cpu, u64 size){ snxvk_map_begin(gva,size);
-  pm_lock(&g_runs_lk); runs_cut(gva,size); if(size) runs_push((GRun){gva,cpu,size});
+  pm_lock(&g_runs_lk); g_al_stale=1; runs_cut(gva,size); if(size) runs_push((GRun){gva,cpu,size});
   for(u64 o=0;o<size;o+=0x1000){ u64 p=(gva+o)>>GPAGE_BITS; u32 i=(u32)(p>>12)&(GL1-1), j=(u32)p&0xFFF;
     if(!gmmu[i]) gmmu[i]=calloc(4096,8); gmmu[i][j]=(cpu+o)|1; }
   pm_unlock(&g_runs_lk); snxvk_map_end(gva,size); }
 
 static void gmmu_unmap(u64 gva, u64 size){ snxvk_map_begin(gva,size);
-  pm_lock(&g_runs_lk); runs_cut(gva,size);
+  pm_lock(&g_runs_lk); g_al_stale=1; runs_cut(gva,size);
   for(u64 o=0;o<size;o+=0x1000){ u64 p=(gva+o)>>GPAGE_BITS; u32 i=(u32)(p>>12)&(GL1-1), j=(u32)p&0xFFF; if(gmmu[i]) gmmu[i][j]=0; }
   pm_unlock(&g_runs_lk); snxvk_map_end(gva,size); }
 

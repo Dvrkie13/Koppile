@@ -26,7 +26,7 @@ static std::wstring find_python() {
   wchar_t b[2048];
   if (GetEnvironmentVariableW(L"KOPPILE_PYTHON", b, 2048) && fs::exists(b)) return b;
   std::error_code e;
-  for (auto p : {g_root / L"toolchain" / L"python" / L"python.exe", g_root / L"python" / L"python.exe"}) if (fs::exists(p, e)) return p.wstring();
+  for (auto p : {g_root / L"toolchain" / L"python" / L"bin" / L"python.exe", g_root / L"toolchain" / L"python" / L"python.exe"}) if (fs::exists(p, e)) return p.wstring();
   wchar_t path[32768]; DWORD n = GetEnvironmentVariableW(L"PATH", path, 32768); if (!n || n >= 32768) return {};
   std::wistringstream in(path); std::wstring d;
   while (std::getline(in, d, L';')) {
@@ -35,14 +35,6 @@ static std::wstring find_python() {
   }
   return {};
 }
-static bool on_path(const wchar_t* exe) { wchar_t b[2048]; return SearchPathW(nullptr, exe, nullptr, 2048, b, nullptr) != 0; }
-static bool have_nstool() {
-  wchar_t b[2048]; std::error_code e;
-  if (is_file(path_of("nstool")) || fs::exists(g_root / L"toolchain" / L"nstool.exe", e)) return true;
-  if (GetEnvironmentVariableW(L"KOPPILE_NSTOOL", b, 2048) && fs::exists(b, e)) return true;
-  return on_path(L"nstool.exe");
-}
-
 // ---------------------------------------------------------------- running the pipeline
 
 static std::mutex g_m; static std::string g_log, g_what; static HANDLE g_job, g_proc; static bool g_stop;
@@ -54,6 +46,9 @@ void flow_stop() {
   if (g_job) { TerminateJobObject(g_job, 1); CloseHandle(g_job); g_job = nullptr; }      // and everything it started
 }
 
+static void identified();
+static std::vector<std::wstring> g_picked; static std::vector<std::pair<std::string, std::string>> g_found; static int g_asked;
+
 static void reader(HANDLE pipe, HANDLE proc, std::string what) {
   std::string buf, err; char b[4096]; DWORD n;
   auto line = [&](std::string l) {
@@ -62,6 +57,7 @@ static void reader(HANDLE pipe, HANDLE proc, std::string what) {
     if (l.empty() || l[0] != '@') return;
     size_t s = l.find(' '); std::string k = l.substr(1, s == std::string::npos ? s : s - 1), v = s == std::string::npos ? "" : l.substr(s + 1);
     if (k == "error") { err = v; return; }
+    if (k == "found") { size_t t = v.find(' '); if (t != std::string::npos) { std::lock_guard<std::mutex> m(g_m); g_found.emplace_back(v.substr(0, t), v.substr(t + 1)); } return; }
     if (k == "stage" || k == "progress" || k == "note") post_text(k.c_str(), v);
     else if (k == "state") post("{\"t\":\"state\",\"v\":" + js(v) + ",\"paths\":" + (paths_ok() ? "true" : "false") + "}");
   };
@@ -74,6 +70,8 @@ static void reader(HANDLE pipe, HANDLE proc, std::string what) {
   CloseHandle(pipe); bool stopped; std::string log;
   { std::lock_guard<std::mutex> k(g_m); CloseHandle(proc); g_proc = nullptr; if (g_job) CloseHandle(g_job); g_job = nullptr; stopped = g_stop; log = g_log; }
   if (code && err.empty()) err = what == "status" ? "" : "It stopped before it was finished.";
+  if (what == "identify" && !code && !stopped) { PostMessageW(g_hwnd, WM_APP_CALL, 0, (LPARAM) new std::function<void()>(identified)); return; }
+  if (what == "identify") what = "verify";
   if (!stopped) post("{\"t\":\"end\",\"what\":" + js(what) + ",\"ok\":" + (code ? "false" : "true") + ",\"error\":" + js(err) + ",\"paths\":" + (paths_ok() ? "true" : "false") + "}");
   if (what != "status") write_text(g_work / (what == "build" ? L"build.log" : L"verify.log"), log);
 }
@@ -85,10 +83,11 @@ static void fail(const std::string& what, const std::string& why) {
 
 static void run(const std::string& what) {
   std::wstring py = find_python();
-  if (py.empty()) { fail(what, "Python was not found. Install Python 3 from python.org, or put it in the toolchain folder."); return; }
+  if (py.empty()) { fail(what, fs::exists(g_root / L"package.json") ? "Some of Koppile's own files are missing. Run KoppileSetup.exe again." : "Python was not found. Install Python 3, or put it in the toolchain folder."); return; }
   auto q = [](const std::wstring& s) { return L"\"" + s + L"\""; };
   std::wstring cmd = q(py) + L" -X utf8 " + q((g_root / L"tools" / L"pipeline.py").wstring()) + L" " + wide(what) + L" --work " + q(g_work.wstring());
   if (what != "status") for (auto k : {"base", "update", "keys", "nstool"}) { std::string v = path_of(k); if (!v.empty()) cmd += L" --" + wide(k) + L" " + q(wide(v)); }
+  if (what == "identify") for (auto& p : g_picked) cmd += L" --pick " + q(p);
   std::lock_guard<std::mutex> l(g_m);
   if (g_proc) return;
   g_log = "Koppile launcher " KOPPILE_VERSION ", " + what + "\n"; g_what = what; g_stop = false;
@@ -116,24 +115,35 @@ static void run(const std::string& what) {
 
 void flow_status() { paths_load(); run("status"); }
 
+// Picking: one dialog for everything. The pipeline tells the files apart and looks next to them for the rest, so only what
+// is really missing is asked for again.
+
+static void identify() {
+  post_text("identifying", ""); { std::lock_guard<std::mutex> l(g_m); g_found.clear(); }
+  run("identify");
+}
 void flow_pick() {
   paths_load();
+  static const COMDLG_FILTERSPEC all[] = {{L"Game dumps and prod.keys", L"*.nsp;*.xci;*.keys"}, {L"All files", L"*.*"}};
+  g_picked = pick_many(L"Select your Pikmin 3 Deluxe files: the game, update 1.1.3 and prod.keys", all, 2, wide(path_of("base")));
+  if (g_picked.empty()) { post_text("cancelled", ""); return; }
+  g_asked = 0; identify();
+}
+static void identified() {                               // on the window's thread, after the pipeline looked
+  auto get = [](const char* k) -> std::string { std::lock_guard<std::mutex> l(g_m); for (auto& f : g_found) if (f.first == k) return f.second; return {}; };
+  std::string b = get("base"), u = get("update"), k = get("keys");
+  if (!b.empty() && !u.empty() && !k.empty()) { path_set("base", b); path_set("update", u); path_set("keys", k); paths_save(); post_text("verifying", ""); run("verify"); return; }
   static const COMDLG_FILTERSPEC dump[] = {{L"Switch dumps (NSP, XCI)", L"*.nsp;*.xci"}, {L"All files", L"*.*"}};
   static const COMDLG_FILTERSPEC keys[] = {{L"prod.keys", L"*.keys"}, {L"All files", L"*.*"}};
-  static const COMDLG_FILTERSPEC tool[] = {{L"nstool.exe", L"nstool*.exe"}, {L"Programs", L"*.exe"}};
-  std::wstring b = pick(L"1 of 3: your dump of the base game (NSP or XCI)", false, dump, 2, wide(path_of("base")));
-  if (b.empty()) { post_text("cancelled", ""); return; }
-  std::wstring u = pick(L"2 of 3: your dump of update 1.1.3 (NSP or XCI)", false, dump, 2, wide(path_of("update").empty() ? utf8(b) : path_of("update")));
-  if (u.empty()) { path_set("base", utf8(b)); paths_save(); fail("verify", "The update is missing. Koppile needs update 1.1.3: pick it after the base game."); return; }
-  std::wstring k = pick(L"3 of 3: prod.keys from your own Switch", false, keys, 2, wide(path_of("keys")));
-  if (k.empty()) { path_set("base", utf8(b)); path_set("update", utf8(u)); paths_save(); fail("verify", "prod.keys is missing. It comes from your own Switch and stays on this PC."); return; }
-  path_set("base", utf8(b)); path_set("update", utf8(u)); path_set("keys", utf8(k));
-  if (!have_nstool()) {
-    std::wstring t = pick(L"One more: nstool.exe, the free tool that reads your dump", false, tool, 2, L"");
-    if (t.empty()) { paths_save(); fail("verify", "nstool.exe is missing. It's a free tool (jakcron/nstool) that reads your dump with your own keys."); return; }
-    path_set("nstool", utf8(t));
-  }
-  paths_save(); post_text("verifying", ""); run("verify");
+  const char* why = k.empty() ? "prod.keys is missing. It comes from your own Switch and stays on this PC."
+                  : b.empty() ? "The base game is missing. Pick your Pikmin 3 Deluxe dump (NSP or XCI)."
+                              : "The update is missing. Koppile needs update 1.1.3 as well.";
+  std::wstring p;
+  if (g_asked++ < 3) p = k.empty() ? pick(L"Now select prod.keys from your own Switch", false, keys, 2, g_picked[0])
+                       : b.empty() ? pick(L"Now select the base game (NSP or XCI)", false, dump, 2, g_picked[0])
+                                   : pick(L"Now select update 1.1.3 (NSP or XCI)", false, dump, 2, g_picked[0]);
+  if (p.empty()) { fail("verify", why); return; }
+  g_picked.push_back(p); if (k.empty()) path_set("keys", utf8(p)); identify();
 }
 
 void flow_build() { paths_load(); run("build"); }

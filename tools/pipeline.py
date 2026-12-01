@@ -2,6 +2,7 @@
 
   python tools/pipeline.py status [--work <folder>]
   python tools/pipeline.py verify --base <nsp|xci> --update <nsp|xci> --keys <prod.keys> [--nstool <exe>] [--work <folder>]
+  python tools/pipeline.py identify --pick <file> [--pick <file> ...] [--keys <prod.keys>]
   python tools/pipeline.py build  (same arguments) [--work <folder>]
 
 The work folder (default build/, git-ignored) gets dump/ (the verified game files), recomp/ (the game folder with
@@ -12,10 +13,11 @@ only passed to nstool as a file path: they're never read here, printed, logged o
 
 Lines for the launcher start with '@':
   @state <none|dump|stale|ready>     @stage <text>     @progress <0-100>     @error <text>     @note <text>     @done
+  @found <base|update|keys> <path>
 Everything else is the log. Exit code 0 = fine, 1 = failed (an @error line says why).
 """
 
-import argparse, errno, glob, hashlib, json, os, re, shutil, subprocess, sys, threading, time, traceback
+import argparse, errno, glob, hashlib, json, os, re, shutil, struct, subprocess, sys, threading, time, traceback
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 RECOMP = os.path.join(ROOT, 'recompiler', 'switchrecomp')
@@ -84,6 +86,19 @@ def runtime_sources():
     return r + vulkan_sources() + [os.path.join(RECOMP, 'switchrecomp.py')]
 
 
+# A packaged Koppile (tools/make_package.py) brings the runtime already built, so nothing but the game is compiled.
+PACKAGE = os.path.join(ROOT, 'package.json')
+PREBUILT = os.path.join(RECOMP, 'bin', 'runtime_win64_win32.exe')
+
+
+def packaged(): return os.path.isfile(PACKAGE)
+
+
+def runtime_id():
+    if packaged(): return 'package ' + verify_dump.sha256_file(PREBUILT)
+    return digest(runtime_sources())
+
+
 def read_json(p):
     try:
         with open(p, encoding='utf-8') as f: return json.load(f)
@@ -137,7 +152,7 @@ def state(w):
     have = os.path.isfile(w.exe) and os.path.isfile(w.dll) and os.path.isfile(os.path.join(w.data, 'exefs', 'main'))
     if have and s.get('done') and s.get('dll_size') == os.path.getsize(w.dll) and os.path.isdir(os.path.join(w.data, 'romfs')) \
             and romfs_ok(w):
-        fresh = s.get('code') == digest(code_sources()) and s.get('runtime') == digest(runtime_sources())
+        fresh = s.get('code') == digest(code_sources()) and s.get('runtime') == runtime_id()
         return 'ready' if fresh else 'stale'
     v = read_json(os.path.join(w.dump, 'verified.json'))
     if v.get('main_build_id') == verify_dump.MAIN_BUILD_ID and exefs_ok(os.path.join(w.dump, 'exefs')): return 'dump'
@@ -148,12 +163,13 @@ def state(w):
 
 def find_cc():
     n = 'x86_64-w64-mingw32-clang.exe'
-    c = [os.environ.get('KOPPILE_CC'), os.path.join(ROOT, 'toolchain', 'bin', n), shutil.which(n)]
-    c += sorted(glob.glob(os.path.join(ROOT, 'toolchain', 'llvm-mingw*', 'bin', n)) + glob.glob(r'D:\Tools\llvm-mingw*\bin' + '\\' + n)
+    c = [os.environ.get('KOPPILE_CC'), os.path.join(ROOT, 'toolchain', 'llvm-mingw', 'bin', n)]
+    if not packaged(): c.append(shutil.which(n))
+    if not packaged(): c += sorted(glob.glob(os.path.join(ROOT, 'toolchain', 'llvm-mingw*', 'bin', n)) + glob.glob(r'D:\Tools\llvm-mingw*\bin' + '\\' + n)
                 + glob.glob(r'C:\llvm-mingw*\bin' + '\\' + n), reverse=True)
     for p in c:
         if p and os.path.isfile(p): return p
-    raise Fail('The compiler (llvm-mingw) was not found. Put it in the toolchain folder next to the launcher, or set KOPPILE_CC.')
+    raise Fail("Koppile's compiler is missing. " + ("Run KoppileSetup.exe again." if packaged() else "Put llvm-mingw in the toolchain folder, or set KOPPILE_CC."))
 
 
 def find_nstool(arg):
@@ -203,7 +219,7 @@ def verify_cmd(a, dest, romfs):
         if not p: raise Fail('%s is missing. Pick it with "Select game dump".' % what)
         if not os.path.isfile(p): raise Fail('%s was not found: %s. Pick it with "Select game dump".' % (what, p))
     tool = find_nstool(a.nstool)
-    if not tool: raise Fail('nstool was not found. It reads your dump with your own keys: pick nstool.exe.')
+    if not tool: raise Fail('nstool was not found. ' + ('Run KoppileSetup.exe again.' if packaged() else 'Put nstool.exe in the toolchain folder or set KOPPILE_NSTOOL.'))
     cmd = [sys.executable, os.path.join(ROOT, 'tools', 'verify_dump.py'), '--base', a.base, '--update', a.update,
            '--keys', a.keys, '--nstool', tool, '--out', dest]
     return cmd + (['--romfs'] if romfs else [])
@@ -229,6 +245,76 @@ def do_verify(a, w):
     v = read_json(os.path.join(dest, 'verified.json')); v['romfs'] = romfs_ok(w); v['dump'] = dump_id(a)
     write_json(os.path.join(w.dump, 'verified.json'), v)
     shutil.rmtree(dest, ignore_errors=True)
+
+
+# ---------------------------------------------------------------- which file is which
+
+DUMPS = ('.nsp', '.xci')
+TITLE, PATCH = '%016x' % verify_dump.TITLE_ID, '%016x' % verify_dump.PATCH_ID
+
+
+def is_keys(p):
+    """prod.keys by its name. The file is never opened here."""
+    n = os.path.basename(p).lower()
+    return n == 'prod.keys' or (n.endswith('.keys') and 'title' not in n and 'dev' not in n)
+
+
+def siblings(files):
+    """Dumps and keys lying next to what was picked (or in a folder there), so picking one file is usually enough."""
+    r, seen = [], set()
+    for d in dict.fromkeys(os.path.dirname(f) for f in files):
+        try:
+            with os.scandir(d) as it: items = list(it)
+            for e in [e for e in items if e.is_dir()][:40]:
+                try:
+                    with os.scandir(e.path) as sub: items += list(sub)
+                except OSError: pass
+        except OSError: continue
+        for e in items:
+            n = e.name.lower()
+            if (n.endswith(DUMPS) or n == 'prod.keys') and e.path not in seen and len(r) < 60 and e.is_file(): seen.add(e.path); r.append(e.path)
+    return r
+
+
+def do_identify(a, w):
+    """@found lines for the base game, the update and prod.keys. Picked files win over ones found next to them."""
+    os.makedirs(w.tmp, exist_ok=True)
+    picked = [os.path.abspath(p) for p in a.pick or [] if os.path.isfile(p)]
+    near = [p for p in siblings(picked) if os.path.normcase(p) not in {os.path.normcase(x) for x in picked}]
+    keys = next((p for p in picked + [a.keys or ''] + near + [os.path.join(os.path.expanduser('~'), '.switch', 'prod.keys')]
+                 if p and is_keys(p) and os.path.isfile(p)), None)
+    if keys: out('@found keys ' + keys)
+    nst = find_nstool(a.nstool)
+    if not nst: raise Fail('nstool was not found. ' + ('Run KoppileSetup.exe again.' if packaged() else 'Put nstool.exe in the toolchain folder or set KOPPILE_NSTOOL.'))
+    if not keys: return                                  # without keys nothing can be told apart
+    tool = verify_dump.Nstool(verify_dump.Path(nst), verify_dump.Path(keys))
+    work = verify_dump.Path(w.tmp) / 'identify'
+    base = update = None; other = None; first_error = None
+    for p in picked + near:
+        if not p.lower().endswith(DUMPS): continue
+        low = os.path.basename(p).lower()
+        # another game lying around: skip it when its name says so
+        if p not in picked and re.search(r'\b01[0-9a-f]{14}\b', low) and TITLE not in low and PATCH not in low: continue
+        try:
+            metas = verify_dump.read_metas(tool, verify_dump.Path(p), work)
+        except (verify_dump.Rejected, OSError, ValueError, struct.error) as e:
+            if p in picked: first_error = first_error or str(e)
+            continue
+        finally:
+            shutil.rmtree(work, ignore_errors=True)
+        for m in metas:
+            if m['title_id'] == verify_dump.TITLE_ID and m['type'] == verify_dump.META_TYPE_APPLICATION: base = base or p
+            elif m['title_id'] == verify_dump.PATCH_ID and m['version'] == verify_dump.PATCH_VERSION: update = update or p
+            elif m['title_id'] == verify_dump.PATCH_ID or p in picked: other = other or (p, m)
+        if base and update: break
+    if base: out('@found base ' + base)
+    if update: out('@found update ' + update); return
+    if other and other[1]['title_id'] == verify_dump.PATCH_ID:
+        raise Fail('That update is not 1.1.3 (its version number is %d, 1.1.3 is %d). Koppile needs exactly update 1.1.3; the Switch 2 '
+                   'update does not work.' % (other[1]['version'], verify_dump.PATCH_VERSION))
+    if not base:
+        if first_error: raise Fail(first_error.split('\n')[0])
+        if other: raise Fail('%s is not Pikmin 3 Deluxe (title %016X).' % (os.path.basename(other[0]), other[1]['title_id']))
 
 
 # ---------------------------------------------------------------- build
@@ -323,6 +409,10 @@ def cc_step(build, cc, dll):
 
 
 def do_runtime(w, cc, bar, rid):
+    if packaged():
+        if not os.path.isfile(PREBUILT) or verify_dump.sha256_file(PREBUILT) != read_json(PACKAGE).get('runtime'):
+            raise Fail("Koppile's own files are damaged. Run KoppileSetup.exe again.")
+        out("the runtime came with Koppile"); return PREBUILT
     bar.stage('runtime')
     made = os.path.join(RECOMP, 'bin', 'runtime_win64_win32.exe'); stamp = made + '.json'
     cid = digest([], os.path.basename(os.path.dirname(os.path.dirname(cc))))
@@ -375,7 +465,7 @@ def do_build(a, w):
     for p in (w.exe, w.dll):
         if locked(p): raise Fail('The game is running. Close it and build again.')
     cc = find_cc()
-    code_id, rid = digest(code_sources()), digest(runtime_sources())
+    code_id, rid = digest(code_sources()), runtime_id()
     old = read_json(w.stamp)
     bar.stage('verify')
     if not exefs_ok(os.path.join(w.dump, 'exefs')) or not read_json(os.path.join(w.dump, 'verified.json')): do_verify(a, w)
@@ -409,11 +499,13 @@ def main():
     try: sys.stdout.reconfigure(encoding='utf-8')
     except AttributeError: pass
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument('what', choices=['status', 'verify', 'build'])
+    ap.add_argument('what', choices=['status', 'identify', 'verify', 'build'])
     for n in ('base', 'update', 'keys', 'nstool', 'work'): ap.add_argument('--' + n)
+    ap.add_argument('--pick', action='append')
     a = ap.parse_args(); w = Work(a)
     try:
         if a.what == 'status': out('@state ' + state(w)); return 0
+        if a.what == 'identify': do_identify(a, w); out('@done'); return 0
         if a.what == 'verify': do_verify(a, w)
         else: do_build(a, w)
         out('@state ' + state(w)); out('@done'); return 0

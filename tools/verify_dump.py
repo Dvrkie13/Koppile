@@ -200,8 +200,8 @@ def parse_cnmt(path: Path) -> dict:
     return {"title_id": title_id, "version": version, "type": meta_type, "contents": contents}
 
 
-def read_meta(tool: Nstool, nsp: Path, work: Path, want: int) -> dict:
-    """The content metadata of a dump. A file holding several (a game card with its update) gives the wanted type."""
+def read_metas(tool: Nstool, nsp: Path, work: Path) -> list[dict]:
+    """Every content metadata in a dump (a game card can hold its update too)."""
     entries = container_entries(nsp)
     names = [n for n in entries if n.endswith(".cnmt.nca")]
     if not names:
@@ -214,6 +214,12 @@ def read_meta(tool: Nstool, nsp: Path, work: Path, want: int) -> dict:
         if len(cnmts) != 1:
             raise Rejected(f"Could not read the content metadata of {nsp.name}.")
         metas.append(parse_cnmt(cnmts[0]))
+    return metas
+
+
+def read_meta(tool: Nstool, nsp: Path, work: Path, want: int) -> dict:
+    """The content metadata of the wanted type, or the first one."""
+    metas = read_metas(tool, nsp, work)
     for m in metas:
         if m["type"] == want:
             return m

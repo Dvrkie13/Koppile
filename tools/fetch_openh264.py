@@ -12,7 +12,11 @@ both the MD5 Cisco publishes and our pinned SHA-256 before it keeps the file.
 
 OpenH264 Video Codec provided by Cisco Systems, Inc.
 """
-import argparse, bz2, hashlib, os, sys, urllib.request
+import argparse, hashlib, os, sys, urllib.request
+try:
+    from bz2 import decompress as bunzip2
+except ImportError:            # the small Python that comes with a packaged Koppile has no bz2
+    from bunzip2 import bunzip2
 
 VERSION = '2.4.1'
 NAME = 'openh264-%s-win64.dll' % VERSION
@@ -43,7 +47,7 @@ def main():
             print('OpenH264 %s already in place: %s' % (VERSION, out)); return 0
         print('the existing %s does not match, fetching it again' % NAME)
     raw = open(a.from_file, 'rb').read() if a.from_file else fetch(URL)
-    data = bz2.decompress(raw)
+    data = bunzip2(raw)
     md5 = hashlib.md5(data).hexdigest(); sha = hashlib.sha256(data).hexdigest()
     if md5 != MD5:
         print('checksum mismatch: MD5 %s, Cisco publishes %s. Not installed.' % (md5, MD5)); return 1

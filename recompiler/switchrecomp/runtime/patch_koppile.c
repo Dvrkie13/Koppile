@@ -79,5 +79,6 @@ static void apply_file(const char* path, const char* modname, u64 base){
 
 void koppile_patches_apply(const char* modname, u64 base){
   /* patches/ next to the exe (the working folder) */
+  if(!strcmp(modname,"main")){ extern void koppile_hook_start(u64); koppile_hook_start(base); }
   const char* files[]={"patches/fps60.txt"};
   for(size_t i=0;i<sizeof files/sizeof files[0];i++) apply_file(files[i],modname,base); }

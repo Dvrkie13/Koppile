@@ -48,6 +48,31 @@ static void params_dump(void){
     a=mb.addr+mb.size; }
   fclose(f); LOG("memscan: %d named values written to params.txt\n",n); }
 
+/* "movers": after "agents", each mover with its body's owner (class table relative to main), scale and speed, to movers.txt */
+static u32 g_ag[1024]; static int g_nag;
+static void movers_dump(void){ FILE* f=fopen("movers.txt","w"); if(!f) return; extern u64 g_code_lo;
+  for(int i=0;i<g_nag;i++){ u32 m=g_ag[i], b=gr32(m+0x98), ow=0, vt=0; if(b){ MemBlock q; mem_query(b+0x160,&q); if(q.state!=MS_FREE && q.state!=MS_IO) ow=gr32(b+0x160); }
+    if(ow){ MemBlock q; mem_query(ow,&q); if(q.state!=MS_FREE && q.state!=MS_IO && q.size) vt=gr32(ow); }
+    fprintf(f,"%d mover %08x vt %x body %08x owner %08x ovt %x rel %x scale %g %g speed %g pos %.0f %.0f %.0f\n",i,m,gr32(m)-0x8005000,b,ow,vt?vt-0x8005000:0,m-ow,*(float*)GP(m+0x64),*(float*)GP(m+0x68),*(float*)GP(m+0x70),*(float*)GP(m+0x40),*(float*)GP(m+0x50),*(float*)GP(m+0x60)); }
+  fclose(f); LOG("memscan: movers.txt written\n"); }
+
+/* "pown <name>": every named value with that name, and the strings its owner's fields point at. "mem <addr> <n>": words */
+static void pown(const char* line){
+  char name[80]; if(sscanf(line,"%*s %79s",name)!=1) return; FILE* f=fopen("pown.txt","w"); if(!f) return;
+  for(u64 a=0x08000000u; a<0xC0000000ull; ){ MemBlock mb; mem_query(a,&mb); if(!mb.size) break;
+    if(mb.state!=MS_FREE && mb.state!=MS_IO && (mb.perm&PERM_W))
+      for(u64 p=mb.addr; p+0x40<=mb.addr+mb.size; p+=4){
+        u32 nm=gr32(p); if(nm<0x09000000u || nm>=0x0A000000u || gr32(p+8)!=nm || gr32(p+0x14)!=(u32)(p-0x34)) continue;
+        char t[80]; if(!pname(nm,t,sizeof t) || strcmp(t,name)) continue;
+        u32 o=(u32)p-0x34, ow=gr32(o+0x4C); u32 v=gr32(o+0x54); float fv; memcpy(&fv,&v,4); fprintf(f,"%08x own %08x v %g/%d:",o,ow,fv,(i32)v);
+        for(int rel=-0x100; rel<0x140 && ow>0x1000; rel+=4){ MemBlock q; mem_query(ow+rel,&q); if(q.state==MS_FREE||!q.size) break; u32 w=gr32(ow+rel); if(w<0x08000000u||w>=0xC0000000u) continue; MemBlock q2; mem_query(w,&q2); if(q2.state==MS_FREE||q2.state==MS_IO||w+32>q2.addr+q2.size) continue;
+          char u[64]; int n=0; for(;n<60;n++){ char c=*(char*)GP(w+n); if(c<33||c>126) break; u[n]=c; } u[n]=0; if(n>=3 && !*(char*)GP(w+n)) fprintf(f," %+x=%s",rel,u); }
+        fprintf(f,"\n"); }
+    a=mb.addr+mb.size; }
+  fclose(f); LOG("memscan: pown.txt written\n"); }
+static void memdump(const char* line){ unsigned long long a=0; int n=64; if(sscanf(line,"%*s %llx %d",&a,&n)<1) return; FILE* f=fopen("mem.txt","w"); if(!f) return;
+  for(int i=0;i<n;i++){ if(i%8==0) fprintf(f,"%s%08llx:",i?"\n":"",a+i*4); MemBlock q; mem_query(a+i*4,&q); if(q.state==MS_FREE||q.state==MS_IO){ fprintf(f," ????????"); continue; } fprintf(f," %08x",gr32(a+i*4)); } fprintf(f,"\n"); fclose(f); LOG("memscan: mem.txt written\n"); }
+
 /* "pset <name> <value>": sets every named tuning value with that name (its vtable says int or float: an int value is
    taken as float when the current one looks like one). a test of what a value does, not a patch */
 static void param_set(const char* line){
@@ -64,7 +89,7 @@ static void param_set(const char* line){
 /* "agents" finds the leaders' and Pikmin's movers (position +0x40 +0x50 +0x60, speed +0x70, dt +0x80);
    "agrec <ms> <file>" records their positions each frontend frame for that long, with the real time */
 #define AG_MAX 1024
-static u32 g_ag[AG_MAX]; static int g_nag; static FILE* g_agf; static u64 g_ag_t0, g_ag_end, g_ag_f0;
+static FILE* g_agf; static u64 g_ag_t0, g_ag_end, g_ag_f0;
 static void ag_pos(int i, float* v){ u32 b=g_ag[i]; v[0]=*(float*)GP(b+0x40); v[1]=*(float*)GP(b+0x50); v[2]=*(float*)GP(b+0x60); }
 static void agents_find(const char* line){
   g_nag=0;
@@ -123,6 +148,9 @@ void memscan_cmd(const char* line){
   if(!strncmp(line,"anih",4)){ anih_start(line); return; }
   if(!strncmp(line,"dts",3)){ dts_dump(); return; }
   if(!strncmp(line,"agents",6)){ agents_find(line); return; }
+  if(!strncmp(line,"game",4)){ extern void game_report(void); game_report(); return; }
+  if(!strncmp(line,"movers",6)){ movers_dump(); return; }
+  if(!strncmp(line,"pown",4)){ pown(line); return; } if(!strncmp(line,"mem ",4)){ memdump(line); return; }
   if(!strncmp(line,"agrec",5)){ unsigned ms=3000; char fn[100]="agents.csv"; sscanf(line,"%*s %u %99s",&ms,fn); if(g_agf) return;
     g_ag_f0=g_present_n; g_agf=fopen(fn,"w"); g_ag_t0=plat_ns(); g_ag_end=g_ag_t0+ms*1000000ull; return; }
   char cmd[16]={0}, op[16]={0};

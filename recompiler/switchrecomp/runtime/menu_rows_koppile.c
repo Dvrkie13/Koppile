@@ -45,6 +45,7 @@ static Row GRAPHICS_ROWS[]={
   {R_SEL,"Anti-aliasing","anti_aliasing","Off|FXAA","off|fxaa"},
   {R_SEL,"Texture filtering","texture_filtering","Default|Anisotropic 2x|Anisotropic 4x|Anisotropic 8x|Anisotropic 16x","0|2|4|8|16",0,0,NULL,RF_RESTART},
   {R_SEG,"Shadow quality","shadows","Off|Default","0|1"},
+  {R_TOG,"Depth of field","depth_of_field"},
   {R_SEL,"Graphics backend","renderer","Vulkan","vulkan_native"},
   {R_END}};
 

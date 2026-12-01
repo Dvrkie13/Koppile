@@ -1,2 +1,10 @@
 /* Koppile: the options of the Gameplay, Cheats and Silly tabs (included into koppile_settings.c's table) */
+  {"depth_of_field","Picture","1 = the game's own blur of far and near things, 0 = sharp everywhere","1"},
   {"pause_unfocused","Gameplay","1 = the game waits while its window isn't the active one","1"},
+  {"day_length","Cheats","How long a Story day lasts: 1 (the game's own), 1.5, 2, 3 or endless","1"},
+  {"walk_speed","Cheats","The captains' walking speed: 1, 1.25, 1.5 or 2","1"},
+  {"captains_safe","Cheats","1 = enemies' attacks don't hurt captains","0"},
+  {"pikmin_size","Silly","tiny, small, normal, big or huge","normal"},
+  {"captain_size","Silly","tiny, small, normal or big","normal"},
+  {"enemy_size","Silly","normal, big or huge","normal"},
+  {"low_gravity","Silly","1 = thrown Pikmin fall slowly","0"},

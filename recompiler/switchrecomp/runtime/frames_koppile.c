@@ -18,7 +18,8 @@ static FrVal* g_fv; static int g_nfv, g_fvcap;
 static int g_fr_mul; static u32 g_fr_base; static int g_fr_total;
 
 static void __attribute__((noinline)) fr_hook(CPU* c){
-  LONG i=InterlockedIncrement(&g_fr_n)-1; g_fr_obj[i&(FR_MAX-1)]=(u32)c->x[0]; }
+  LONG i=InterlockedIncrement(&g_fr_n)-1; g_fr_obj[i&(FR_MAX-1)]=(u32)c->x[0];
+  extern void game_param_note(u32); game_param_note((u32)c->x[0]); }   /* the settings menu's rules (game_koppile.c) */
 
 static int is_int_vt(u32 vt){ u32 o=vt-g_fr_base; return o==0x15863C8u || o==0x1586400u || o==0x1586470u; }
 
@@ -61,14 +62,19 @@ static DWORD WINAPI fr_thread(void* p){ (void)p; int said=0;
     if(g_fr_total!=said && i%200==0){ said=g_fr_total; LOG("frames: %d named values seen, %d frame counts held, %d multiplied so far\n",(int)g_fr_n,g_nfv,g_fr_total); } }
   return 0; }
 
-void koppile_frames_start(int mul, u64 base){
-  extern char g_exename[]; static int on; if(on || mul<2) return;
+static int hook_set(void){ extern char g_exename[];
   char dll[400]; snprintf(dll,sizeof dll,"%s_code.dll",g_exename);
   HMODULE h=GetModuleHandleA(dll); void (**hook)(CPU*)= h? (void(**)(CPU*))(void*)GetProcAddress(h,"swr_khook") : NULL;
-  if(!hook){ LOG("frames: %s has no swr_khook (recompiled before it existed): frame counts stay as they are\n",dll); return; }
-  on=1; g_fr_mul=mul; g_fr_base=(u32)base; *hook=fr_hook;
+  if(!hook){ LOG("frames: %s has no swr_khook (recompiled before it existed): frame counts and the menu's game options stay as they are\n",dll); return 0; }
+  *hook=fr_hook; return 1; }
+/* called when main is loaded, at any frame rate */
+void koppile_hook_start(u64 base){ extern void game_start(u64); if(hook_set()) game_start(base); }
+void koppile_frames_start(int mul, u64 base){
+  static int on; if(on || mul<2 || !hook_set()) return;
+  on=1; g_fr_mul=mul; g_fr_base=(u32)base;
   CloseHandle(CreateThread(NULL,0,fr_thread,NULL,0,NULL));
   LOG("frames: named frame counts are multiplied by %d\n",mul); }
 #else
 void koppile_frames_start(int mul, u64 base){ (void)mul; (void)base; }
+void koppile_hook_start(u64 base){ (void)base; }
 #endif

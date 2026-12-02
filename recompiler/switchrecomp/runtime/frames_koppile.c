@@ -21,7 +21,8 @@ static void __attribute__((noinline)) fr_hook(CPU* c){
   LONG i=InterlockedIncrement(&g_fr_n)-1; g_fr_obj[i&(FR_MAX-1)]=(u32)c->x[0];
   extern void game_param_note(u32); game_param_note((u32)c->x[0]); }   /* the settings menu's rules (game_koppile.c) */
 
-static int is_int_vt(u32 vt){ u32 o=vt-g_fr_base; return o==0x15863C8u || o==0x1586400u || o==0x1586470u; }
+/* the integer classes. 0x15878AC holds few values (mWaitFrmMin/Max(Full), creatures' rests between moves; mFrmLive) */
+static int is_int_vt(u32 vt){ u32 o=vt-g_fr_base; return o==0x15863C8u || o==0x1586400u || o==0x1586470u || o==0x15878ACu; }
 
 /* names that count frames. not: movie lengths, and frame numbers inside an animation (those are compared with the
    animation's own position, which already advances at the right speed) */

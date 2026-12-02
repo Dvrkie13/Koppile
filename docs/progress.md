@@ -2,6 +2,18 @@
 
 Read this at the start of every session; update it at the end (what changed, what's broken, next step). `docs/HANDOFF.md` is the source of truth.
 
+## 2026-12-01 (later): creatures' rests at 60 and 120
+
+**State: one kind of creature fixed, a second kind still walks too much at 60 and 120.** Default still 30. Only our files changed (`frames_koppile.c`, `memscan_koppile.c`).
+
+- **Cause found and fixed:** the game has a fourth class of whole-number tuning values that the 60/120 scaler didn't know (`main`+`0x15878AC`). Its frame counts were left as at 30: `mWaitFrmMinFull` / `mWaitFrmMaxFull` (a creature's rest between moves: a random 60-120 frames) and `mFrmLive` (240). Now multiplied like the others.
+- **Measured** (Mission stage 1, 90 s, nobody touching anything), the creature of class table `main`+`0x15EF88C`: rests 4.9-6.7 s at 30; at 60 now 4.9-6.5 s (was 3.0-3.9); at 120 4.0-6.2 s, mostly 4.0 (was 2.0). Its moves are unchanged.
+- **Not fixed: the creature of class table `main`+`0x1608C80`** (two in Mission stage 1). Its long rests are right (about 3-20 s at all rates), but at 60 and 120 it walks in longer chains of steps with short stops: 1.4-8.5 s of walking at 60 against 1.4-2.9 s at 30, so about twice as much walking overall. The chain is run by its behaviour tree (action nodes around `main`+`0x400000`-`0x413000`, chosen by `main`+`0x400668`). The limit isn't a named tuning value, so it is probably in the creature's behaviour-tree data. Per your rule I stopped after three different attempts: searching its memory for frame counters, looking for values that change when a chain starts or ends, and catching writes to its walking-speed value with their callers.
+- **Tested:** Mission stage 1 and the Day 34 Story area at 60 and 120. Both play, 60.0 / 119.9 FPS in Mission. Screenshots are in `build/shots/fps60c`. Real saves untouched.
+- **New test aids** (live-control file): `agrec obj <addr> <frames> <file>` records an object and what it points to every frame (changed words only); `agrec watch <addr>` logs the code that writes one guest word (hardware breakpoint), with likely callers.
+
+**Next step:** the second creature (needs its behaviour-tree data read), or move on to Milestone 12's polish and the legal side.
+
 ## 2026-12-01: speed, true 60 and true 120
 
 **Note before the change, as asked (SwitchRECOMP):** profiled two-player Story: the thread that runs the game's graphics commands is at 95% of a core, and 46% of it is one function, `gmmu_aliases` in the vendored `nvdrv.c`, which goes through every GPU mapping on each question. The renderer it's written for (ScarletNX) expects an index there. `nvdrv.c` gets an include of our new `gmmu_koppile.h` (that index), one call to it, and a flag set when a mapping changes; the old loop stays as the fallback. The Vulkan renderer's code is untouched.

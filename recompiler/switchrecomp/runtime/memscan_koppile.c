@@ -152,8 +152,62 @@ static void pgo_tick(void){ static u64 t; u64 n=plat_ns(); if(!t) t=n; if(n-t>15
 #endif
 void memscan_tick(void){ pgo_tick();
   anih_tick(); }
+/* "agrec obj <addr> <frames> <file>": an object, the blocks it points to and the blocks those point to, recorded every game
+   frame as the words that changed (a debugging aid: finds per-creature counters). file: regions, first copy, then per
+   frame 0xFFFFFFFF, count, (word index, value) pairs */
+#define OR_MAX 4096
+static FILE* g_orf; static u32 g_or_a[OR_MAX], g_or_n[OR_MAX], g_or_off[OR_MAX]; static int g_nor; static u32* g_or_prev; static u32 g_or_words; static int g_or_left;
+static int or_ok(u32 a, u32 n){ MemBlock q; mem_query(a,&q); return a>=0x10000000u && !(a&3) && q.size && q.state!=MS_FREE && q.state!=MS_IO && (q.perm&PERM_W) && a+n<=q.addr+q.size; }
+static void or_add(u32 a, u32 n){ if(g_nor>=OR_MAX || !or_ok(a,n)) return; for(int i=0;i<g_nor;i++) if(g_or_a[i]==a) return; g_or_a[g_nor]=a; g_or_n[g_nor]=n; g_or_off[g_nor]=g_or_words; g_or_words+=n/4; g_nor++; }
+static void objrec_start(const char* line){
+  unsigned long long a=0; int fr=1800; char fn[100]="objrec.bin"; if(sscanf(line,"%*s %llx %d %99s",&a,&fr,fn)<1 || g_orf) return;
+  g_nor=0; g_or_words=0; or_add((u32)a,0x1000);
+  for(int depth=0, from=0; depth<2; depth++){ int to=g_nor;
+    for(int r=from;r<to;r++) for(u32 o=0;o<g_or_n[r];o+=4) or_add(gr32(g_or_a[r]+o), depth? 0x200 : 0x400);
+    from=to; }
+  g_or_prev=malloc(g_or_words*4ull); g_orf=fopen(fn,"wb"); if(!g_or_prev || !g_orf){ if(g_orf) fclose(g_orf); g_orf=NULL; return; }
+  fwrite(&g_nor,4,1,g_orf); for(int i=0;i<g_nor;i++){ fwrite(&g_or_a[i],4,1,g_orf); fwrite(&g_or_n[i],4,1,g_orf); }
+  for(int i=0;i<g_nor;i++) memcpy(g_or_prev+g_or_off[i],GP(g_or_a[i]),g_or_n[i]);
+  fwrite(g_or_prev,4,g_or_words,g_orf); g_or_left=fr;
+  LOG("memscan: objrec %d blocks, %u words, %d frames\n",g_nor,g_or_words,fr); }
+static void objrec_frame(void){
+  if(!g_orf) return; static u32 buf[2*65536]; int n=0;
+  for(int i=0;i<g_nor;i++){ u32* p=(u32*)GP(g_or_a[i]); u32* q=g_or_prev+g_or_off[i];
+    for(u32 k=0;k<g_or_n[i]/4;k++) if(p[k]!=q[k]){ q[k]=p[k]; if(n<65536){ buf[2*n]=g_or_off[i]+k; buf[2*n+1]=p[k]; n++; } } }
+  u32 h[2]={0xFFFFFFFFu,(u32)n}; fwrite(h,4,2,g_orf); fwrite(buf,8,n,g_orf);
+  if(--g_or_left<=0){ fclose(g_orf); g_orf=NULL; free(g_or_prev); g_or_prev=NULL; LOG("memscan: objrec done\n"); } }
+/* "agrec watch <addr>": a hardware write breakpoint on one guest word in every thread; each write logs the code DLL
+   address (at its preferred base 0x180000000, for llvm-nm) and the new value, up to 64 times */
+#ifdef _WIN32
+#include <windows.h>
+#include <tlhelp32.h>
+static u64 g_w_host; static volatile LONG g_w_n; static u64 g_w_mod;
+static LONG CALLBACK w_handler(EXCEPTION_POINTERS* e){
+  if(e->ExceptionRecord->ExceptionCode!=EXCEPTION_SINGLE_STEP || !(e->ContextRecord->Dr6&1)) return EXCEPTION_CONTINUE_SEARCH;
+  e->ContextRecord->Dr6=0; LONG n=InterlockedIncrement(&g_w_n);
+  if(n<=64){ u64 r=e->ContextRecord->Rip; char st[200]; int sl=0; u64* sp=(u64*)e->ContextRecord->Rsp;   /* code addresses on the stack: likely callers */
+    for(int i=0,k=0;i<400 && k<8;i++){ u64 v=sp[i]; if(v>g_w_mod && v<g_w_mod+0x40000000ull){ sl+=snprintf(st+sl,sizeof st-sl," %llx",(unsigned long long)(v-g_w_mod+0x180000000ull)); k++; } }
+    st[sl]=0; LOG("watch: write %ld at %llx value %u stack%s\n",n,(unsigned long long)(r-g_w_mod+0x180000000ull),*(u32*)g_w_host,st); }
+  if(n==64){ e->ContextRecord->Dr7&=~3ull; }
+  return EXCEPTION_CONTINUE_EXECUTION; }
+static void watch_start(const char* line){
+  unsigned long long a=0; if(sscanf(line,"%*s %llx",&a)!=1) return; extern char g_exename[];
+  char dll[400]; snprintf(dll,sizeof dll,"%s_code.dll",g_exename); g_w_mod=(u64)GetModuleHandleA(dll);
+  g_w_host=(u64)GP(a); g_w_n=0; static int vh; if(!vh){ AddVectoredExceptionHandler(1,w_handler); vh=1; }
+  HANDLE s=CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD,0); THREADENTRY32 t; t.dwSize=sizeof t; int n=0;
+  for(BOOL ok=Thread32First(s,&t); ok; ok=Thread32Next(s,&t)){
+    if(t.th32OwnerProcessID!=GetCurrentProcessId() || t.th32ThreadID==GetCurrentThreadId()) continue;
+    HANDLE h=OpenThread(THREAD_GET_CONTEXT|THREAD_SET_CONTEXT|THREAD_SUSPEND_RESUME,FALSE,t.th32ThreadID); if(!h) continue;
+    SuspendThread(h); CONTEXT c; memset(&c,0,sizeof c); c.ContextFlags=CONTEXT_DEBUG_REGISTERS;
+    if(GetThreadContext(h,&c)){ c.Dr0=g_w_host; c.Dr7=(c.Dr7&~0xF0003ull)|1ull|(1ull<<16)|(3ull<<18); if(SetThreadContext(h,&c)) n++; }
+    ResumeThread(h); CloseHandle(h); }
+  CloseHandle(s); LOG("watch: %08llx (host %llx) in %d threads\n",a,(unsigned long long)g_w_host,n); }
+#else
+static void watch_start(const char* line){ (void)line; }
+#endif
 /* one line per game frame, on the game's own thread as it hands the frame over (present_koppile.c) */
 void memscan_frame(void){
+  objrec_frame();
   if(!g_agf) return; u64 now=plat_ns();
   fprintf(g_agf,"%.5f",(now-g_ag_t0)*1e-9);
   for(int i=0;i<g_nag;i++){ float v[3]; ag_pos(i,v); fprintf(g_agf,",%.3f,%.3f,%.3f",v[0],v[1],v[2]); }
@@ -169,6 +223,8 @@ void memscan_cmd(const char* line){
   if(!strncmp(line,"sgp",3)){ sgp_find(); return; }
   if(!strncmp(line,"game",4)){ extern void game_report(void); game_report(); return; }
   if(!strncmp(line,"movers",6)){ movers_dump(); return; }
+  if(!strncmp(line,"agrec obj ",10)){ objrec_start(line+6); return; }
+  if(!strncmp(line,"agrec watch ",12)){ watch_start(line+6); return; }   /* "agrec obj <addr> <frames> <file>" */
   if(!strncmp(line,"pown",4)){ pown(line); return; } if(!strncmp(line,"mem ",4)){ memdump(line); return; }
   if(!strncmp(line,"agrec",5)){ unsigned ms=3000; char fn[100]="agents.csv"; sscanf(line,"%*s %u %99s",&ms,fn); if(g_agf) return;
     g_ag_f0=g_present_n; g_agf=fopen(fn,"w"); g_ag_t0=plat_ns(); g_ag_end=g_ag_t0+ms*1000000ull; return; }

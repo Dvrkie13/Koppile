@@ -2,7 +2,22 @@
 
 Read this at the start of every session; update it at the end (what changed, what's broken, next step). `docs/HANDOFF.md` is the source of truth.
 
-## 2026-12-02 (night): true 60/120 by interpolation (docs/settings/FPS_AND_FRAMERATE_PROMPT.md)
+## 2026-12-03 (overnight): the performance overlay (Part 2 of docs/settings/FPS_AND_FRAMERATE_PROMPT.md)
+
+**Note before the change (SwitchRecomp and the Vulkan renderer):** the overlay is drawn in our own file (`runtime/perf_koppile.c`, with the menu's rasterizer) on a low-priority thread. Three small hooks in vendored code:
+- `snxvk/src/nx/gpu/vk/ui.c`: when only the overlay's rectangle of the UI atlas changed, only that rectangle is uploaded (8 times a second in Detailed), not the whole menu atlas.
+- `snxvk/src/nx/gpu/vk/gpuprof.c`: its per-pass Vulkan timestamps also run while the overlay is Detailed, and keep a running total the overlay reads (the GPU ms bar). The log report stays as it was (`vk_gpu_profile=1`).
+- `backend_win32.c`: **F7 now cycles the overlay (Off, Compact, Detailed), as the prompt asks; video recording moves from F7 to F9.** The help texts in `main.c` and `input_koppile.c` say so.
+
+**State: Part 1 done. Motion smoothing is on by default at 60 FPS. The game stays at its own 30 ticks a second at every rate, so the day, juice, walking, throws and AI take exactly the real time they take at 30. The frames in between are interpolated on the GPU.**
+- Measured, Mission stage 1 turning the camera, 60 s each: 30.0 game ticks a second at 30, 60, 120 and uncapped (every 10 s sample); 60.0 and 120.0 frames shown. The day counts ticks (`docs/research.md`), so its length is the same at every rate. Story area: see the timing line below.
+- Smooth at 60/120: the camera, captains, Pikmin, creatures and objects. HUD, minimap and effects made anew each tick still move at 30. All of what's left is in `docs/HFR_KNOWN_ISSUES.md`.
+- When the PC can't fit all the in-betweens (the Story area at 120 here), it shows fewer (90, then 60) instead of slowing the game, and tries more again later.
+- Camera cuts show the new frame at once (no smear); the check uses the camera's position.
+- `frame_mode=legacy60` (the old real 60/120 game steps) still runs: 60.0 presents at 60. `frame_mode=off` is 30 as on the console. F1 > Display: "Frame rate" 30/60/120/Uncapped, "Motion smoothing" Off/On; both change live.
+- Also fixed on the way: the log is written by a low-priority thread (`runtime/log_koppile.c`); a slow disk flush had been stalling the GPU thread for up to 270 ms.
+- Not done: two-player split screen at 60/120 isn't checked; uncapped shows 120.
+- Next: Part 2, the performance overlay.
 
 **Note before the change, as asked (SwitchRECOMP and the Vulkan renderer):** the new frame mode keeps the game at 30 ticks a second and draws the frames in between by replaying each tick's GPU commands with the matrices interpolated between the last two ticks. That needs a few small hooks in vendored code; everything else goes in our own files (`runtime/interp_koppile.c`, `runtime/snxvk/src/nx/gpu/vk/interp_koppile.c`):
 - `snxvk/src/nx/gpu/gpu.c`: one call per 3D method into our capture, and a place between jobs where our replay runs on the GPU thread.

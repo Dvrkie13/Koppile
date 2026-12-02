@@ -11,6 +11,8 @@ Read this at the start of every session; update it at the end (what changed, wha
 - `svc_vi.c` / `snxvk_glue.c` / `backend_win32.c` / `main.c`: the presents of the in-between frames, the `frame_mode` setting and a test command.
 With `frame_mode=legacy60` (today's literal patches) or 30 FPS, none of the hooks do anything.
 
+**Note before a change to SwitchRecomp's `plat.c` (the log):** every log line is written and flushed to `Koppile.log` by the thread that logs it, under one lock. On a spinning drive a flush sometimes takes 100–250 ms, and when the GPU thread logs its stats at that moment the game waits on it (measured: two GPU-thread ticks of 109 and 266 ms at 120, both on a stats line, game ticks dropping to 28–29 a second). The change: `logf_` hands the line to our new `runtime/log_koppile.c`, which keeps it in memory and writes it from a low-priority thread a moment later. Errors and the shutdown line are still written at once (everything before them first), so a crash log is complete. `SWR_SYNC_LOG=1` turns it off. In `plat.c` it is two lines.
+
 **Addendum, more small hooks than first listed** (each a line or two, all inactive unless `frame_mode=interp` at 60/120): `snxvk/src/nx/gpu/maxwell/engines.c` (a replay doesn't write query reports; a tick's syncpoint increments wait until its replays are recorded), `snxvk/src/nx/gpu/vk/renderer.c` (a function to show one of our images the way the game's buffer is shown), `nvdrv.c` (the game waiting on a held syncpoint lets it go at once), `present_koppile.c/.h` (the presenter shows the in-betweens).
 
 ## 2026-12-02 (later): settings check, and 60/120 looking sped up

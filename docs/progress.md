@@ -2,6 +2,15 @@
 
 Read this at the start of every session; update it at the end (what changed, what's broken, next step). `docs/HANDOFF.md` is the source of truth.
 
+## 2026-12-02 (night): true 60/120 by interpolation (docs/settings/FPS_AND_FRAMERATE_PROMPT.md)
+
+**Note before the change, as asked (SwitchRECOMP and the Vulkan renderer):** the new frame mode keeps the game at 30 ticks a second and draws the frames in between by replaying each tick's GPU commands with the matrices interpolated between the last two ticks. That needs a few small hooks in vendored code; everything else goes in our own files (`runtime/interp_koppile.c`, `runtime/snxvk/src/nx/gpu/vk/interp_koppile.c`):
+- `snxvk/src/nx/gpu/gpu.c`: one call per 3D method into our capture, and a place between jobs where our replay runs on the GPU thread.
+- `snxvk/src/nx/gpu/vk/render.c`: the constant-buffer upload (`cb_get`) asks our code for interpolated contents during a replay.
+- `snxvk/build_lib_win.py`: our renderer file added to the list it compiles.
+- `svc_vi.c` / `snxvk_glue.c` / `backend_win32.c` / `main.c`: the presents of the in-between frames, the `frame_mode` setting and a test command.
+With `frame_mode=legacy60` (today's literal patches) or 30 FPS, none of the hooks do anything.
+
 ## 2026-12-02 (later): settings check, and 60/120 looking sped up
 
 **State: 60 and 120 now run at the game's real speed in everything measured, the camera included. Performance and the settings check out. The game must be rebuilt once (the launcher's build does it), and your installed copy in D:\Downloads\test predates all of the 60/120 work: reinstall from the new setup.**

@@ -45,16 +45,21 @@ static DWORD WINAPI cap_save(void* p){ (void)p; while(g_kcap) Sleep(20); Sleep(5
 /* the channels the game submits on (snxvk_glue.c), for the frame mark's place in the GPU thread's order */
 static u32 g_ich[4]; static volatile int g_nich; static int g_kip_dumping;
 void kip_note_channel(u32 c){ int n=g_nich; for(int i=0;i<n;i++) if(g_ich[i]==c) return; if(n<4){ g_ich[n]=c; g_nich=n+1; LOG("hfr: GPU channel %u\n",c); } }
-typedef struct { u64 addr; u32 w, h, seq; } KMark;
+typedef struct { u64 addr; u32 w, h, seq, slot; volatile LONG freed; } KMark;
 #define KM_N 16
 static KMark g_marks[KM_N];
-static void mark_fn(void* a){ const KMark* k=(const KMark*)a; extern void snxv_kip_frame(u32,u64,u32,u32); snxv_kip_frame(k->seq,k->addr,k->w,k->h); }
+/* on the GPU thread, behind the tick's commands. Once its frame is copied (and the replays that draw into the game's
+   targets are recorded behind it) the game's buffer is free again: given back here, not when the presenter gets to
+   the tick, so the game never waits on the presenter's pacing */
+static void mark_fn(void* a){ KMark* k=(KMark*)a; extern void snxv_kip_frame(u32,u64,u32,u32); extern int snxv_kip_images(u32, void**, int, u64);
+  snxv_kip_frame(k->seq,k->addr,k->w,k->h);
+  void* img[8]; if(snxv_kip_images(k->seq,img,8,0) && !InterlockedExchange(&k->freed,1)){ VpJob j; memset(&j,0,sizeof j); j.slot=k->slot; vi_job_release(&j); } }
 /* QueueBuffer: the game has submitted all of this frame's commands. The tick's number (0: no mark) */
-u32 kip_queue(u32 nvmap_id, u32 offset, u32 w, u32 h){ static u32 seq; extern int g_snxvk_on; extern u64 nvmap_addr_by_id(u32);
+u32 kip_queue(u32 nvmap_id, u32 offset, u32 w, u32 h, u32 slot){ static u32 seq; extern int g_snxvk_on; extern u64 nvmap_addr_by_id(u32);
   static int init; if(!init){ init=1; interp_apply(); }   /* the defaults, when the .ini names neither */
   if((!snxv_g_kip_on && !g_kip_dumping) || !g_snxvk_on || !g_nich) return 0;
   u64 a=nvmap_addr_by_id(nvmap_id); if(!a) return 0;
-  seq++; if(!seq) seq++; KMark* k=&g_marks[seq%KM_N]; k->addr=a+offset; k->w=w; k->h=h; k->seq=seq;
+  seq++; if(!seq) seq++; KMark* k=&g_marks[seq%KM_N]; k->addr=a+offset; k->w=w; k->h=h; k->seq=seq; k->slot=slot; k->freed=0;
   extern void snxv_gpu_call(void (*)(void*), void*, const u32*, u32); snxv_gpu_call(mark_fn,k,g_ich,(u32)g_nich); return snxv_g_kip_on? seq : 0; }
 
 /* the game asks about a syncpoint whose increments are held for the tick's replays: they go now (on the GPU thread,
@@ -77,8 +82,8 @@ int kip_show(const VpJob* j){
   extern int snxv_kip_images(u32, void**, int, u64); extern void snxv_kip_present_surf(void*, u32, u32, const i32*, u32);
   extern void vi_job_release(const VpJob*);
   void* img[8]; int n=snxv_kip_images(j->kseq,img,8,500000000ull);
-  if(!n) return 0;
-  vi_job_release(j);   /* the game's buffer was copied: it can draw into it again */
+  if(!n) return InterlockedExchange(&g_marks[j->kseq%KM_N].freed,1)? 1 : 0;   /* given back already (the game may be drawing in it): nothing to show; else its buffer as before */
+  if(!InterlockedExchange(&g_marks[j->kseq%KM_N].freed,1)) vi_job_release(j);   /* unless the frame mark gave it back already */
   static u64 next; const u64 tick=33333333ull; u64 step= tick/(u64)n;
   for(int i=0;i<n;i++){
     u64 now=plat_ns();
@@ -90,10 +95,10 @@ int kip_show(const VpJob* j){
     next= (next && now<next+step)? next+step : now+step; }
   { static u64 t0, s0, k0; u64 now=plat_ns(); if(!t0){ t0=now; s0=g_kip_shown; k0=snxv_g_kip_stats[0]; }
     if(now-t0>=10000000000ull){ double dt=(now-t0)/1e9;
-      LOG("hfr: %.1f frames shown a second, %.1f game ticks; %llu replays, %llu cuts, draws matched %llu / not %llu, %llu buffers interpolated, %llu ticks shown plain, %.2f ms a tick on the GPU thread; replay reads %llu, changed %llu; held fences let go early: %llu (GPU wait), %llu (game wait); %llu draws snapped\n",
+      LOG("hfr: %.1f frames shown a second, %.1f game ticks; %llu replays, %llu cuts, draws matched %llu / not %llu, %llu buffers interpolated, %llu ticks shown plain, %.2f ms a tick on the GPU thread; replay reads %llu, changed %llu; held fences let go early: %llu (GPU wait), %llu (game wait); %llu draws snapped; longest tick on the GPU thread %.1f ms\n",
         (g_kip_shown-s0)/dt,(snxv_g_kip_stats[0]-k0)/dt,(unsigned long long)snxv_g_kip_stats[1],(unsigned long long)snxv_g_kip_stats[2],
         (unsigned long long)snxv_g_kip_stats[3],(unsigned long long)snxv_g_kip_stats[4],(unsigned long long)snxv_g_kip_stats[5],(unsigned long long)snxv_g_kip_stats[6],
-        snxv_g_kip_stats[0]? snxv_g_kip_stats[7]/1000.0/(double)snxv_g_kip_stats[0] : 0.0,(unsigned long long)snxv_g_kip_stats[8],(unsigned long long)snxv_g_kip_stats[9],(unsigned long long)snxv_g_kip_stats[10],(unsigned long long)snxv_g_kip_stats[11],(unsigned long long)snxv_g_kip_stats[12]);
+        snxv_g_kip_stats[0]? snxv_g_kip_stats[7]/1000.0/(double)snxv_g_kip_stats[0] : 0.0,(unsigned long long)snxv_g_kip_stats[8],(unsigned long long)snxv_g_kip_stats[9],(unsigned long long)snxv_g_kip_stats[10],(unsigned long long)snxv_g_kip_stats[11],(unsigned long long)snxv_g_kip_stats[12],snxv_g_kip_stats[13]/1000.0); snxv_g_kip_stats[13]=0;
       t0=now; s0=g_kip_shown; k0=snxv_g_kip_stats[0]; } }
   return 1; }
 
@@ -115,7 +120,7 @@ void kcap_present(void){}
 void interp_cmd(const char* line){ (void)line; }
 volatile int g_kcap;
 int interp_ini(const char* k, const char* v){ (void)k; (void)v; return 0; }
-u32 kip_queue(u32 a, u32 b, u32 c, u32 d){ (void)a; (void)b; (void)c; (void)d; return 0; }
+u32 kip_queue(u32 a, u32 b, u32 c, u32 d, u32 e){ (void)a; (void)b; (void)c; (void)d; (void)e; return 0; }
 int kip_show(const VpJob* j){ (void)j; return 0; }
 void kip_note_channel(u32 c){ (void)c; }
 #endif

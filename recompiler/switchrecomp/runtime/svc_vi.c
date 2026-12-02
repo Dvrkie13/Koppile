@@ -120,7 +120,7 @@ static int binder_transact(u32 id, u32 code, PR* in, PW* out){
         if(now-t0>=10000000000ull){ LOG("vi: %.1f presents a second\n",n*1e9/(double)(now-t0)); n=0; t0=now; } }
       u32 swapi=1;
       if(len>=0x30){ memcpy(&swapi,qi+0x2C,4); static u32 lsi=0xFFFFFFFFu; if(swapi!=lsi){ lsi=swapi; LOG("vi: swap interval %u\n",swapi); } }
-      if(async){ Slot* s=&slots[slot]; vj.slot=slot; vj.nvmap_id=s->nvmap_id; vj.offset=s->offset; vj.w=s->w; vj.h=s->h; vj.pitch=s->pitch; vj.layout=s->layout; vj.bhl=s->bhl; vj.fmt=s->afmt; { extern u32 kip_queue(u32,u32,u32,u32); vj.kseq=kip_queue(s->nvmap_id,s->offset,s->w,s->h); } }   /* Koppile: frame_mode=interp's frame mark */
+      if(async){ Slot* s=&slots[slot]; vj.slot=slot; vj.nvmap_id=s->nvmap_id; vj.offset=s->offset; vj.w=s->w; vj.h=s->h; vj.pitch=s->pitch; vj.layout=s->layout; vj.bhl=s->bhl; vj.fmt=s->afmt; { extern u32 kip_queue(u32,u32,u32,u32,u32); vj.kseq=kip_queue(s->nvmap_id,s->offset,s->w,s->h,(u32)slot); } }   /* Koppile: frame_mode=interp's frame mark */
       else if(slot>=0 && slot<64) present_slot(slot);
       if(ft) ft_mark(2);
       { /* hold each frame for its swap interval (x 1/60 s) like the console does. Pikmin 3 Deluxe asks for 2 and

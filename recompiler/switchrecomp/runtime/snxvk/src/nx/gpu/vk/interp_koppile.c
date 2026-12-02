@@ -440,6 +440,9 @@ int kip_images(u32 seq, Surf** out, int max, u64 timeout_ns) {
                 pm_unlock(&g_out_lk);
                 return n;
             }
+        int newer = 0; /* the ring has moved past it (the presenter fell KQ ticks behind): not coming */
+        for (int q = 0; q < KQ; q++) newer += g_out[q].seq && (i32)(g_out[q].seq - seq) > 0;
+        if (newer >= KQ - 1) break;
         u64 now = plat_ns();
         if (now >= end) break;
         pc_wait(&g_out_cv, &g_out_lk, (i64)(end - now));
@@ -528,6 +531,7 @@ void kip_frame(u32 seq, u64 addr, u32 w, u32 h) {
     int have = src && img_ready(&g_out[q].img[can ? m - 1 : 0], src);
     if (have) img_copy(&g_out[q].img[can ? m - 1 : 0], src); /* the game's own frame, shown last */
     vk_unlock();
+    u64 tp[6] = {plat_ns(), 0, 0, 0, 0, 0}; /* test: where a long tick goes */
     if (have) {
         if (can) {
             memcpy(g_snap_end, ch, sizeof *ch);
@@ -542,10 +546,12 @@ void kip_frame(u32 seq, u64 addr, u32 w, u32 h) {
                 r3d_const_flush(ch);
                 r3d_pending_flush();
                 g_kip_replay = 0;
+                u64 tr = plat_ns();
                 vk_lock();
                 src = vk_rt_for_cpu(addr, w, h); /* the same target, looked up again (nothing held it) */
                 if (src && img_ready(&g_out[q].img[k - 1], src)) img_copy(&g_out[q].img[k - 1], src);
                 vk_unlock();
+                if (k < 4) tp[k] = (plat_ns() - tr) << 32 | ((tr - tp[0]) / 1000 & 0xFFFFFFFF);
                 g_kip_stats[1]++;
             }
             restore_channel(ch, g_snap_end);
@@ -570,5 +576,11 @@ void kip_frame(u32 seq, u64 addr, u32 w, u32 h) {
     g_cur ^= 1;
     tick_reset(&g_t[g_cur]);
     g_draw_n = 0;
-    g_kip_stats[7] += (plat_ns() - t0) / 1000;
+    u64 us = (plat_ns() - t0) / 1000;
+    g_kip_stats[7] += us;
+    if (us > g_kip_stats[13]) g_kip_stats[13] = us; /* the longest, since the runtime's last stats line */
+    if (us > 60000)
+        LOG("hfr: long tick %.1f ms: before the replays %.1f, replays end at %.1f %.1f %.1f ms (their copies' lock %.1f %.1f %.1f)\n",
+            us / 1000.0, (tp[0] - t0) / 1e6, (u32)tp[1] / 1000.0, (u32)tp[2] / 1000.0, (u32)tp[3] / 1000.0,
+            (tp[1] >> 32) / 1e6, (tp[2] >> 32) / 1e6, (tp[3] >> 32) / 1e6);
 }

@@ -291,7 +291,7 @@ def build_runtime(cc, out, target_win, backend, say, opt='2'):
     # (tools/fetch_openh264.py). Nothing of OpenH264 is built or linked
     if not h264 and target_win and backend == 'win32' and not os.environ.get('SWR_NO_OH264_DLL'):
         h264 = True; h264_libs = []; srcs += [os.path.join(RT, 'oh264_koppile.c')]
-    srcs += [os.path.join(RT, 'host1x.c'), os.path.join(RT, 'snxvk_glue.c'), os.path.join(RT, 'patch_koppile.c'), os.path.join(RT, 'frames_koppile.c'), os.path.join(RT, 'present_koppile.c'), os.path.join(RT, 'interp_koppile.c')]
+    srcs += [os.path.join(RT, 'host1x.c'), os.path.join(RT, 'snxvk_glue.c'), os.path.join(RT, 'patch_koppile.c'), os.path.join(RT, 'frames_koppile.c'), os.path.join(RT, 'present_koppile.c'), os.path.join(RT, 'interp_koppile.c'), os.path.join(RT, 'log_koppile.c')]
     # renderer=vulkan_native (v190 test): ScarletNX's GPU front end + Vulkan renderer (GPL-3.0), prebuilt in runtime/snxvk
     snxvk = os.path.join(RT, 'snxvk', 'libsnxvk.a')
     snxvk = snxvk if os.path.isfile(snxvk) and target_win and backend == 'win32' and not os.environ.get('SWR_NO_SNXVK') else None

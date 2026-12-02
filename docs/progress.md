@@ -2,6 +2,10 @@
 
 Read this at the start of every session; update it at the end (what changed, what's broken, next step). `docs/HANDOFF.md` is the source of truth.
 
+## 2026-12-02 (later): settings check, and 60/120 looking sped up
+
+**Note before the change, as asked (SwitchRECOMP):** two more sites go into `KSCALE` in the vendored `a32.py` (the list of single-precision values the recompiler multiplies by a patchable factor, 1.0 unless a patch sets it): `main`+`0x8E3868` and `main`+`0x8E3874`, the 1.0 the game hands its particle system as the frame step each frame. `patches/fps60.txt` then sets them to 0.5 (applied twice at 120). It needs the game recompiled once; with no patch the code does exactly what it did. The Vulkan renderer is untouched.
+
 ## 2026-12-02: the second creature, and the legal side
 
 **State: the legal checklist for going public is done, apart from your go-ahead. The second creature is fixed at 60 and 120.**

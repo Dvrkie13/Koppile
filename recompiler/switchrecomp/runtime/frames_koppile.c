@@ -73,6 +73,12 @@ void koppile_hook_start(u64 base){ extern void game_start(u64); if(hook_set()) g
 void koppile_frames_start(int mul, u64 base){
   static int on; if(on || mul<2 || !hook_set()) return;
   on=1; g_fr_mul=mul; g_fr_base=(u32)base;
+  /* creatures' stuck check (main+40B680, docs/research.md): it expects each frame's move to be at least 0.75 of the
+     speed times a 30 FPS frame, squared (the constant 1/900 at main+40B778, read from memory). At 60 a frame's move is
+     half that, so walking creatures thought they were stuck and turned back. Same check, our frame length. */
+  { u32 a=(u32)base+0x40B778u, w; memcpy(&w,GP(a),4);
+    if(w==0x3A91A2AAu){ float k=1.0f/(900.0f*mul*mul); memcpy(GP(a),&k,4); LOG("frames: creatures' stuck check uses 1/%d s\n",30*mul); }
+    else LOG("frames: creatures' stuck check not found (%08x), left as it is\n",w); }
   CloseHandle(CreateThread(NULL,0,fr_thread,NULL,0,NULL));
   LOG("frames: named frame counts are multiplied by %d\n",mul); }
 #else

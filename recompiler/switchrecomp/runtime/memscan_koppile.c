@@ -137,12 +137,15 @@ static void anih_start(const char* line){
   for(int i=0;i<g_nahr;i++) memcpy(g_ah+g_ahr[i].off,GP(g_ahr[i].addr),g_ahr[i].size);
   LOG("memscan: anih %d regions, %llu MB, taken over %llu frames\n",g_nahr,(unsigned long long)(tot>>20),(unsigned long long)(g_present_n-g_ah_f)); }
 static void anih_tick(void){
-  if(!g_ah || g_present_n<g_ah_f+16) return; u64 fr=g_present_n-g_ah_f; int nh=0, n1=0; u32 ex[2][40];
+  if(!g_ah || g_present_n<g_ah_f+16) return; u64 fr=g_present_n-g_ah_f;
+  /* steps per presented frame: animations count 30 FPS frames, particle effects usually 60 FPS frames */
+  static const float ST[5]={0.25f,0.5f,1.0f,2.0f,4.0f}; int nn[5]={0}; static u32 ex[5][40];
+  FILE* f=fopen("anih.txt","w");
   for(int r=0;r<g_nahr;r++) for(u64 o=0;o+4<=g_ahr[r].size;o+=4){ float p, c; memcpy(&p,g_ah+g_ahr[r].off+o,4); memcpy(&c,GP(g_ahr[r].addr+o),4);
-    if(!(p>=0.f && p<1000.f && c>p && c<1000.f)) continue; float d=(c-p)/(float)fr; u32 a=(u32)(g_ahr[r].addr+o);
-    if(fabsf(d-0.5f)<0.04f){ if(nh<40) ex[0][nh]=a; nh++; } else if(fabsf(d-1.0f)<0.07f){ if(n1<40) ex[1][n1]=a; n1++; } }
-  LOG("memscan: anih over %llu frames: %d values at 0.5 per frame, %d at 1.0\n",(unsigned long long)fr,nh,n1);
-  for(int k=0;k<2;k++) for(int i=0;i<40 && i<(k?n1:nh);i++) LOG("memscan:   %s %08x %g\n",k?"1.0":"0.5",ex[k][i],*(float*)GP(ex[k][i]));
+    if(!(p>=0.f && p<100000.f && c>p && c<100000.f)) continue; float d=(c-p)/(float)fr; u32 a=(u32)(g_ahr[r].addr+o);
+    for(int k=0;k<5;k++) if(fabsf(d-ST[k])<ST[k]*0.06f){ if(nn[k]<40) ex[k][nn[k]]=a; nn[k]++; if(f) fprintf(f,"%g %08x %g %g\n",ST[k],a,p,c); break; } }
+  if(f) fclose(f);
+  LOG("memscan: anih over %llu frames: per frame 0.25: %d, 0.5: %d, 1.0: %d, 2.0: %d, 4.0: %d (all in anih.txt)\n",(unsigned long long)fr,nn[0],nn[1],nn[2],nn[3],nn[4]);
   free(g_ah); g_ah=NULL; }
 #ifdef KOPPILE_PGO_TRAIN
 extern int __llvm_profile_write_file(void);   /* the training build (tools/pgo.py): the counts are written every 15 s, the runtime's exit doesn't */

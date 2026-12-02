@@ -82,7 +82,8 @@ KSCALE = {0xDE3D00, 0xDE3D18,             # the rate in the animation frame calc
           # reads of the global frame time (1/30) that only go to per-frame units and back
           0x5E73C, 0x28E7E8, 0x291EAC, 0x304208, 0x3CB484, 0x3CB638,
           0x643654, 0x6C1F9C, 0x7C46DC, 0x81C5C8, 0x9793B0, 0x979704, 0x978038,
-          0x367B88}                       # one creature's acceleration per frame
+          0x367B88,                       # one creature's acceleration per frame
+          0x8E3868, 0x8E3874}             # the step handed to the particle system each frame (main+100B044)
 
 
 def kimm(g):

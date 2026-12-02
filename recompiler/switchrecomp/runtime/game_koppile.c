@@ -128,7 +128,7 @@ static void movers_find(void){
   int n=0; u64 lo=g_lo? g_lo : 0x10000000u, hi=g_hi? g_hi : 0xC0000000u, l2=~0ull, h2=0; static Mov nw[MOVN];
   for(u64 a=lo; a<hi && n<MOVN; ){ MemBlock mb; mem_query(a,&mb); if(!mb.size) break; u64 s=mb.addr<lo? lo : mb.addr, e=mb.addr+mb.size>hi? hi : mb.addr+mb.size;
     if(mb.state!=MS_FREE && mb.state!=MS_IO && (mb.perm&PERM_W))
-      for(u64 p=s; p+0x20<=e && n<MOVN; p+=4){ if(gr32(p)!=0x3E99999Au) continue; u32 dt=gr32(p+4); if(dt!=0x3D088889u && dt!=0x3C888889u) continue; if(p<s+0x7C) continue;
+      for(u64 p=s; p+0x20<=e && n<MOVN; p+=4){ if(gr32(p)!=0x3E99999Au) continue; u32 dt=gr32(p+4); if(dt!=0x3D088889u && dt!=0x3C888889u && dt!=0x3C088889u) continue;   /* 1/30, 1/60, 1/120 */ if(p<s+0x7C) continue;
         u32 m=(u32)p-0x7C, ow=0; if(gr32(m)!=g_base+0x16D7C44u) continue; int k; for(k=0;k<g_nm;k++) if(g_m[k].m==m) break;
         int c= k<g_nm? g_m[k].cls : classify(m,&ow); if(c==C_NONE) continue;
         nw[n]= k<g_nm? g_m[k] : (Mov){m,ow,c,0,0}; n++; if(p<l2) l2=p; if(p>h2) h2=p; }

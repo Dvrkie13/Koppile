@@ -4,6 +4,20 @@ Read this at the start of every session; update it at the end (what changed, wha
 
 ## 2026-12-02 (later): settings check, and 60/120 looking sped up
 
+**State: 60 and 120 now run at the game's real speed in everything measured, the camera included. Performance and the settings check out. The game must be rebuilt once (the launcher's build does it), and your installed copy in D:\Downloads\test predates all of the 60/120 work: reinstall from the new setup.**
+
+What looked sped up, and what was done (all in our files unless noted above):
+- **The camera turned 2x too fast at 60 and 4x at 120.** The right stick sets the camera's target half a radian ahead every frame, and a smoothing fraction (about 0.15 a frame) pulls the camera toward it, so the turn speed was "per frame". The camera's smoothing comes from 42 groups of named values (`type`, `coefficient`, `coefficient2`, `coefficient3`). `frames_koppile.c` now converts them at 60/120 like the frame counts: fractions per frame become the same per 1/30 s, accelerations are divided by the multiplier squared. Measured (right stick held 0.3 / 0.6 / 1.2 s, Mission stage 1): 60 / 99 / 176 degrees at 30, 60 / 101 / 178 at 60, 60 / 100 / 177 at 120. Same in the Story area at 60. This also covers the camera's following and zooming, which use the same smoothing.
+- **Other animations (8 class tables) ran 2x/4x:** their frame step comes through one function (`main`+`0xFCC380`), now scaled when called through a class table. Animation counters now advance about 30 a second at every rate.
+- **Particle effects ran 2x/4x:** the frame step handed to the particle system (two `KSCALE` sites, note above) is halved by `patches/fps60.txt` (applied twice at 120). Needs the recompiled game.
+- **Size options at 120 did nothing:** the size code only knew a 1/30 or 1/60 s step. Fixed: at 120, 104 Pikmin, 1 captain and 7 enemies resized, as at 30 and 60.
+
+**Checked, fine:** 30.0 / 60.0 / about 119.5 FPS in Mission stage 1, frame times 99% under 10-18 ms. Walking, throwing, timers, Pikmin and creatures at real speed at 60 and 120. Every cheat and silly option applies at all three rates. Screenshots: `build/shots/fps60c/camfixsheet.png` (camera turn before, then at 30/60/120), `storycfsheet.png`, `camfix*`, `storycf*`, `optcf120.png`. Real saves untouched.
+
+**Known limits:** the Story area at 120 reaches about 90 FPS on this PC, so the game runs about 25% slow there (never fast). 120 needs a PC that holds 120. Not measured one by one: small per-frame turn limits in creatures' heads and bodies (e.g. `mNeckJoint_MaxRotDeg`); nothing looked off in play.
+
+**Next step:** reinstall from the new setup and play at 60. Then your call on going public.
+
 **Note before the change, as asked (SwitchRECOMP):** two more sites go into `KSCALE` in the vendored `a32.py` (the list of single-precision values the recompiler multiplies by a patchable factor, 1.0 unless a patch sets it): `main`+`0x8E3868` and `main`+`0x8E3874`, the 1.0 the game hands its particle system as the frame step each frame. `patches/fps60.txt` then sets them to 0.5 (applied twice at 120). It needs the game recompiled once; with no patch the code does exactly what it did. The Vulkan renderer is untouched.
 
 **Second note before the change:** the vendored `main.c` gets one text change: the help line for `fps_mode` in the ini still says some enemies and waits may run fast at 60 and 120. Only the text changes.

@@ -152,6 +152,8 @@ imm 00DE3D00 3F800000 3F000000   ; every model animation (main+DE3CE0)
 imm 00DE3D18 3F800000 3F000000   ; the same, animations with a set length
 imm 00E2DE70 3F800000 3F000000   ; UI layout animations
 imm 00E2DEB8 3F800000 3F000000   ; UI layout animations, looping
+imm 008E3868 3F800000 3F000000   ; particle effects' step each frame (main+100B044; needs a code DLL recompiled 2026-12-02 or later)
+imm 008E3874 3F800000 3F000000   ; the same, other caller
 imm 00367B88 3F800000 3F000000   ; a hopping creature's acceleration per frame (main+367B88)
 ; thrown Pikmin: share of half the distance flown each frame (main+C61EF4), by type and past the top
 main 00C62304 3D99999A 3D19999A   ; 0.075

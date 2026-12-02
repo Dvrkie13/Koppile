@@ -95,10 +95,10 @@ int kip_show(const VpJob* j){
     next= (next && now<next+step)? next+step : now+step; }
   { static u64 t0, s0, k0; u64 now=plat_ns(); if(!t0){ t0=now; s0=g_kip_shown; k0=snxv_g_kip_stats[0]; }
     if(now-t0>=10000000000ull){ double dt=(now-t0)/1e9;
-      LOG("hfr: %.1f frames shown a second, %.1f game ticks; %llu replays, %llu cuts, draws matched %llu / not %llu, %llu buffers interpolated, %llu ticks shown plain, %.2f ms a tick on the GPU thread; replay reads %llu, changed %llu; held fences let go early: %llu (GPU wait), %llu (game wait); %llu draws snapped; longest tick on the GPU thread %.1f ms\n",
+      LOG("hfr: %.1f frames shown a second, %.1f game ticks; %llu replays, %llu cuts, draws matched %llu / not %llu, %llu buffers interpolated, %llu ticks shown plain, %.2f ms a tick on the GPU thread; replay reads %llu, changed %llu; held fences let go early: %llu (GPU wait), %llu (game wait); %llu draws snapped; longest tick on the GPU thread %.1f ms; %llu frames a tick now\n",
         (g_kip_shown-s0)/dt,(snxv_g_kip_stats[0]-k0)/dt,(unsigned long long)snxv_g_kip_stats[1],(unsigned long long)snxv_g_kip_stats[2],
         (unsigned long long)snxv_g_kip_stats[3],(unsigned long long)snxv_g_kip_stats[4],(unsigned long long)snxv_g_kip_stats[5],(unsigned long long)snxv_g_kip_stats[6],
-        snxv_g_kip_stats[0]? snxv_g_kip_stats[7]/1000.0/(double)snxv_g_kip_stats[0] : 0.0,(unsigned long long)snxv_g_kip_stats[8],(unsigned long long)snxv_g_kip_stats[9],(unsigned long long)snxv_g_kip_stats[10],(unsigned long long)snxv_g_kip_stats[11],(unsigned long long)snxv_g_kip_stats[12],snxv_g_kip_stats[13]/1000.0); snxv_g_kip_stats[13]=0;
+        snxv_g_kip_stats[0]? snxv_g_kip_stats[7]/1000.0/(double)snxv_g_kip_stats[0] : 0.0,(unsigned long long)snxv_g_kip_stats[8],(unsigned long long)snxv_g_kip_stats[9],(unsigned long long)snxv_g_kip_stats[10],(unsigned long long)snxv_g_kip_stats[11],(unsigned long long)snxv_g_kip_stats[12],snxv_g_kip_stats[13]/1000.0,(unsigned long long)snxv_g_kip_stats[14]); snxv_g_kip_stats[13]=0;
       t0=now; s0=g_kip_shown; k0=snxv_g_kip_stats[0]; } }
   return 1; }
 
@@ -106,6 +106,7 @@ void interp_cmd(const char* line){
   unsigned ms=200; char fn[100]="gpucap.bin";
   if(sscanf(line,"hfr dump %u",&ms)==1){ extern int snxv_g_kip_dump; g_kip_dumping=1; snxv_g_kip_dump=(int)ms; LOG("hfr: dumping %u frames\n",ms); return; }
   if(!strncmp(line,"hfr snapd ",10)){ extern float snxv_g_kip_snapd; snxv_g_kip_snapd=(float)atof(line+10); LOG("hfr: snapd %s\n",line+10); return; }
+  if(!strncmp(line,"hfr check ",10)){ extern int snxv_g_kip_check; snxv_g_kip_check=atoi(line+10); return; }
   if(!strncmp(line,"hfr nolerp ",11)){ extern int snxv_g_kip_nolerp; snxv_g_kip_nolerp=atoi(line+11); return; }
   if(!strncmp(line,"hfr shots ",10)){ g_kip_shot_t=0; snprintf(g_kip_shots,sizeof g_kip_shots,"%s",line+10); return; }
   if(!strncmp(line,"hfr mode ",9)){ interp_ini("frame_mode",line+9); kip_post_flush(); LOG("hfr: frame_mode %s\n",line+9); return; }

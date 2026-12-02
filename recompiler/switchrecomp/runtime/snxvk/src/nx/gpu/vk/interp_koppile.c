@@ -31,6 +31,7 @@ int g_kip_on;           /* frame_mode=interp: logging and replays (set by the ru
 volatile int g_kip_m = 1; /* frames shown per tick: 1 (30 FPS), 2 (60), 4 (120); set by the runtime, read each tick */
 int g_kip_replay;       /* a replay is running */
 int g_kip_nolerp;       /* test: replays with the tick's own constants, nothing interpolated */
+int g_kip_check;        /* test: count the replays' reads whose guest memory changed since the tick ("hfr check 1") */
 volatile u64 g_kip_stats[16]; /* ticks, replays, cuts, draws matched, draws not, lerped buffers, skipped ticks, ms*1000,
                                  replay reads, changed, early lets go (GPU, game), draws snapped (too far apart) */
 float g_kip_snapd = 40.0f;    /* two same-looking draws further apart than this (their own constants) aren't one thing moving */
@@ -215,7 +216,7 @@ int kip_cb(const GpuChannel* ch, int stage, int i, u32 sz, VkBuffer* buf, u64* o
         u8* o = vk_stage(sz, vk_stage_align(), buf, off);
         if (!o) return 0;
         const u8* bb = t->pool + b->off;
-        { static u8 chk[65536]; if (sz <= sizeof chk && b->addr) { gmem_read(b->addr, chk, sz); g_kip_stats[8]++; if (memcmp(chk, bb, sz)) g_kip_stats[9]++; } } /* test: guest memory changed under the replay */
+        if (g_kip_check) { static u8 chk[65536]; if (sz <= sizeof chk && b->addr) { gmem_read(b->addr, chk, sz); g_kip_stats[8]++; if (memcmp(chk, bb, sz)) g_kip_stats[9]++; } } /* test: guest memory changed under the replay */
         if (!q || g_kip_nolerp || !memcmp(bb, p->pool + q->off, sz))
             memcpy(o, bb, sz);
         else {
@@ -362,12 +363,28 @@ static int camera_cut(void) {
     const float* fa = (const float*)(p->pool + a->off);
     const float* fb = (const float*)(t->pool + b->off);
     float rot = 0, mov = 0;
-    for (int k = 0; k < 12; k++) {
-        float dd = fabsf(fa[k] - fb[k]);
-        if ((k & 3) == 3) mov = dd > mov ? dd : mov;
-        else rot = dd > rot ? dd : rot;
+    for (int k = 0; k < 12; k++)
+        if ((k & 3) != 3) {
+            float dd = fabsf(fa[k] - fb[k]);
+            rot = dd > rot ? dd : rot;
+        }
+    /* the camera's position, -R^T t (the matrix's translation alone changes a lot when the camera turns far from the
+       world's origin) */
+    for (int j = 0; j < 3; j++) {
+        float ea = 0, eb = 0;
+        for (int i = 0; i < 3; i++) ea -= fa[i * 4 + j] * fa[i * 4 + 3], eb -= fb[i * 4 + j] * fb[i * 4 + 3];
+        float dd = fabsf(ea - eb);
+        mov = dd > mov ? dd : mov;
     }
-    return rot > 0.3f || mov > 150.0f || rot != rot || mov != mov;
+    int cut = rot > 0.3f || mov > 150.0f || rot != rot || mov != mov;
+    static int nlog;
+    if (cut && nlog < 40) {
+        nlog++;
+        LOG("hfr: cut: view %llx (%u bytes, %u draws) was %llx (%u); turned %.3f moved %.1f; m0 %.3f %.3f %.3f %.1f -> %.3f %.3f %.3f %.1f\n",
+            (unsigned long long)t->va, b->size, t->nd, (unsigned long long)p->va, a->size, rot, mov, fa[0], fa[1], fa[2], fa[3],
+            fb[0], fb[1], fb[2], fb[3]);
+    }
+    return cut;
 }
 
 /* ---------------------------------------------------------------- the frames shown */
@@ -470,6 +487,38 @@ static void tick_reset(KTick* t) {
     t->va = 0;
 }
 
+/* frames a tick, as many as the GPU thread has time for. The game must keep its 30 ticks a second: when the ticks come
+   further apart than that (the GPU thread is the one holding them up: the game's own work plus the replays), one
+   in-between fewer; when they're on time again, one more is tried now and then (less often each time it didn't hold) */
+static int adapt_m(u64 now) {
+    static int eff, want, probing, nt;
+    static u32 wait_n = 150, since;
+    static u64 last, sum;
+    int m = g_kip_m;
+    if (m != want) want = m, eff = m, probing = 0, wait_n = 150, since = 0, nt = 0, sum = 0;
+    if (last && now - last < 100000000ull) sum += now - last, nt++; /* a pause or a load isn't a slow tick */
+    last = now;
+    since++;
+    if (nt == 30) {
+        double avg = sum / 30.0 / 1e6;
+        if (avg > 34.3 && eff > 1) {
+            eff--;
+            if (probing) wait_n = wait_n * 2 > 1800 ? 1800 : wait_n * 2;
+            probing = 0;
+            since = 0;
+            LOG("hfr: the GPU thread is behind (a tick every %.1f ms): %d frames a tick for now\n", avg, eff);
+        } else if (avg < 33.8 && eff < want && since >= wait_n) {
+            eff++;
+            probing = 1;
+            since = 0;
+        } else if (probing && since >= 60) probing = 0, wait_n = 150;
+        nt = 0;
+        sum = 0;
+    }
+    g_kip_stats[14] = (u64)eff;
+    return eff;
+}
+
 /* the frame mark: the GPU thread has run every command of the tick (gpu_call from the runtime's QueueBuffer). addr,
    w, h: the buffer the game presents it from */
 void kip_frame(u32 seq, u64 addr, u32 w, u32 h) {
@@ -501,7 +550,7 @@ void kip_frame(u32 seq, u64 addr, u32 w, u32 h) {
         r3d_pending_flush();
     }
     KTick *t = &g_t[g_cur], *p = &g_t[g_cur ^ 1];
-    int m = g_kip_m, q = seq % KQ, n = 0;
+    int m = adapt_m(t0), q = seq % KQ, n = 0;
     g_kip_stats[0]++;
     pm_lock(&g_out_lk);
     g_out[q].seq = 0;

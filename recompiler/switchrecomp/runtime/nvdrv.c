@@ -208,6 +208,7 @@ static u32 ioctl_ctrl(u32 cmd, u8* d, u32 n){
     case 0x14: { u32 id; memcpy(&id,d,4); u32 v=syncpt_read(id); memcpy(d+4,&v,4); return 0; }
     case 0x15: { u32 id; memcpy(&id,d,4); syncpt_incr(id); return 0; }
     case 0x16: case 0x19: { u32 id, th; i32 to; memcpy(&id,d,4); memcpy(&th,d+4,4); memcpy(&to,d+8,4);
+      { extern void kip_cpu_wait(u32,u32); kip_cpu_wait(id,th); }   /* Koppile: interp_koppile.c */
       int ok=syncpt_wait(id,th,to<0? -1 : (i64)to*1000000); if(n>=16){ u32 v=syncpt_read(id); memcpy(d+12,&v,4); } return ok? 0 : 5; }
     case 0x1A: { u32 id; memcpy(&id,d,4); u32 v=syncpt_max[id&255]; memcpy(d+4,&v,4); return 0; }
     case 0x1B: { memset(d+0x41,0,0x41); return 0; }
@@ -218,6 +219,7 @@ static u32 ioctl_ctrl(u32 cmd, u8* d, u32 n){
       { static int said; if(said<2){ said++; LOG("nvdrv: event %u signaled by the game\n",slot); } }
       return 0; }
     case 0x1D: case 0x1E: { u32 id, th; i32 to; u32 ev; memcpy(&id,d,4); memcpy(&th,d+4,4); memcpy(&to,d+8,4); memcpy(&ev,d+12,4);
+      { extern void kip_cpu_wait(u32,u32); kip_cpu_wait(id,th); }   /* Koppile: interp_koppile.c */
       if(syncpt_wait(id,th,0)){ u32 v=syncpt_read(id); memcpy(d+12,&v,4); return 0; }
       if((cmd&0xFF)==0x1D && to!=0){ int ok=syncpt_wait(id,th,to<0? -1 : (i64)to*1000000); if(ok){ u32 v=syncpt_read(id); memcpy(d+12,&v,4); return 0; } }
       u32 slot=ev&63; if(nvev[slot].ev){ nvev_lock(); kevent_clear(nvev[slot].ev); nvev[slot].id=id; nvev[slot].thresh=th; nvev[slot].armed=1; nvev_unlock(); nv_events_check(); }

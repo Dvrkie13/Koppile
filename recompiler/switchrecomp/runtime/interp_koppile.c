@@ -1,0 +1,121 @@
+/* Koppile: frame_mode=interp, the game at its own 30 ticks a second and the frames in between drawn by interpolation
+   (docs/settings/FPS_AND_FRAMERATE_PROMPT.md). Part of Koppile (AGPL-3.0).
+
+   This file is the runtime's side: the settings, the frame mark QueueBuffer queues on the GPU thread behind each
+   tick's commands, and the presenter thread's part (showing the tick's images 1/m of a tick apart). The renderer's
+   side (logging, replays, interpolation) is runtime/snxvk/src/nx/gpu/vk/interp_koppile.c.
+
+     fps_mode     30 / 60 / 120 / uncapped: the frames shown a second
+     frame_mode   interp (default) = the game at 30, the frames in between interpolated ("Motion smoothing" on)
+                  off = 30 frames a second, as on the console ("Motion smoothing" off)
+                  legacy60 = the old way: the game itself steps 60 or 120 times a second (patches/fps60.txt) */
+#include "rt.h"
+#include <string.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include "present_koppile.h"
+#ifdef _WIN32
+#include <windows.h>
+
+extern int g_fps_mode;          /* the legacy path's rate (patch_koppile.c): 30 unless frame_mode=legacy60 */
+int g_kfps=60;                  /* fps_mode: 30, 60, 120, 0 = uncapped */
+int g_kframe_mode=1;            /* 0 off, 1 interp, 2 legacy60 */
+extern int snxv_g_kip_on; extern volatile int snxv_g_kip_m; extern volatile u64 snxv_g_kip_stats[16]; extern volatile u64 g_kip_cpu_flushes;
+
+static void interp_apply(void){
+  g_fps_mode= g_kframe_mode==2? (g_kfps==60? 60 : g_kfps==30? 30 : 120) : 30;
+  int m= g_kfps==30? 1 : g_kfps==60? 2 : 4;
+  snxv_g_kip_m= g_kframe_mode==1? m : 1;
+  snxv_g_kip_on= g_kframe_mode==1 && m>1; }
+int interp_ini(const char* k, const char* v){
+  if(!strcmp(k,"fps_mode")){ g_kfps= !_stricmp(v,"uncapped") || !strcmp(v,"0")? 0 : atoi(v)==120? 120 : atoi(v)==30? 30 : 60; interp_apply(); return 1; }
+  if(!strcmp(k,"frame_mode")){ g_kframe_mode= !_stricmp(v,"legacy60")? 2 : !_stricmp(v,"off")? 0 : 1; interp_apply(); return 1; }
+  return 0; }
+int interp_on(void){ return snxv_g_kip_on; }
+
+/* "hfr cap <ms> <file>": every GPU method (class, method, value) for that long, with a marker at each present */
+#define CAP_N (24u<<20)
+static u32* g_cap; static volatile LONG g_capn; volatile int g_kcap; static char g_capf[120]; static u64 g_capend;
+static void cap_put(u32 a, u32 b){ LONG i=InterlockedExchangeAdd(&g_capn,2); if((u32)i+2>CAP_N){ g_kcap=0; return; } g_cap[i]=a; g_cap[i+1]=b; }
+void kcap_m(u32 cls, u32 m, u32 v){ cap_put((cls<<16)|m,v); if(plat_ns()>g_capend) g_kcap=0; }
+void kcap_present(void){ if(g_kcap) cap_put(0xFFFF0000u,(u32)(plat_ns()/1000)); }
+static DWORD WINAPI cap_save(void* p){ (void)p; while(g_kcap) Sleep(20); Sleep(50);
+  FILE* f=fopen(g_capf,"wb"); if(f){ fwrite(g_cap,4,(size_t)g_capn,f); fclose(f); } LOG("hfr: %ld method words saved in %s\n",(long)g_capn,g_capf); return 0; }
+
+/* the channels the game submits on (snxvk_glue.c), for the frame mark's place in the GPU thread's order */
+static u32 g_ich[4]; static volatile int g_nich; static int g_kip_dumping;
+void kip_note_channel(u32 c){ int n=g_nich; for(int i=0;i<n;i++) if(g_ich[i]==c) return; if(n<4){ g_ich[n]=c; g_nich=n+1; LOG("hfr: GPU channel %u\n",c); } }
+typedef struct { u64 addr; u32 w, h, seq; } KMark;
+#define KM_N 16
+static KMark g_marks[KM_N];
+static void mark_fn(void* a){ const KMark* k=(const KMark*)a; extern void snxv_kip_frame(u32,u64,u32,u32); snxv_kip_frame(k->seq,k->addr,k->w,k->h); }
+/* QueueBuffer: the game has submitted all of this frame's commands. The tick's number (0: no mark) */
+u32 kip_queue(u32 nvmap_id, u32 offset, u32 w, u32 h){ static u32 seq; extern int g_snxvk_on; extern u64 nvmap_addr_by_id(u32);
+  static int init; if(!init){ init=1; interp_apply(); }   /* the defaults, when the .ini names neither */
+  if((!snxv_g_kip_on && !g_kip_dumping) || !g_snxvk_on || !g_nich) return 0;
+  u64 a=nvmap_addr_by_id(nvmap_id); if(!a) return 0;
+  seq++; if(!seq) seq++; KMark* k=&g_marks[seq%KM_N]; k->addr=a+offset; k->w=w; k->h=h; k->seq=seq;
+  extern void snxv_gpu_call(void (*)(void*), void*, const u32*, u32); snxv_gpu_call(mark_fn,k,g_ich,(u32)g_nich); return snxv_g_kip_on? seq : 0; }
+
+/* the game asks about a syncpoint whose increments are held for the tick's replays: they go now (on the GPU thread,
+   behind the channel's work) */
+static volatile LONG g_flush_posted; volatile u64 g_kip_cpu_flushes;
+static void flush_fn(void* a){ (void)a; extern void snxv_kip_flush_call(void*); snxv_kip_flush_call(NULL); InterlockedExchange(&g_flush_posted,0); }
+static void kip_post_flush(void){ if(!g_nich || InterlockedExchange(&g_flush_posted,1)) return; extern void snxv_gpu_call(void (*)(void*), void*, const u32*, u32); snxv_gpu_call(flush_fn,NULL,g_ich,(u32)g_nich); }
+void kip_cpu_wait(u32 id, u32 th){ extern volatile u32 snxv_g_kip_held[256]; extern u32 syncpt_read(u32);
+  if(!snxv_g_kip_held[id&255] || (i32)(syncpt_read(id)-th)>=0 || !g_nich) return;
+  if(InterlockedExchange(&g_flush_posted,1)) return;
+  g_kip_cpu_flushes++; extern void snxv_gpu_call(void (*)(void*), void*, const u32*, u32); snxv_gpu_call(flush_fn,NULL,g_ich,(u32)g_nich); }
+
+/* the presenter thread (present_koppile.c): the tick's images, 1/m of a tick apart. 0 = none (the game's buffer is
+   shown as before) */
+volatile int g_kip_backlog;   /* ticks waiting behind the one being shown */
+static char g_kip_shots[64]; static int g_kip_shot_t;  /* test ("hfr shots <name>"): the next 3 ticks' images saved as captures/<name>_<tick><i>.ppm */
+volatile u64 g_kip_shown;     /* frames shown (the overlay's present rate) */
+int kip_show(const VpJob* j){
+  if(!j->kseq) return 0;
+  extern int snxv_kip_images(u32, void**, int, u64); extern void snxv_kip_present_surf(void*, u32, u32, const i32*, u32);
+  extern void vi_job_release(const VpJob*);
+  void* img[8]; int n=snxv_kip_images(j->kseq,img,8,500000000ull);
+  if(!n) return 0;
+  vi_job_release(j);   /* the game's buffer was copied: it can draw into it again */
+  static u64 next; const u64 tick=33333333ull; u64 step= tick/(u64)n;
+  for(int i=0;i<n;i++){
+    u64 now=plat_ns();
+    if(i<n-1 && !g_kip_shots[0]){ void* nx[8]; if(snxv_kip_images(j->kseq+1,nx,8,0)) continue; }   /* behind (the next tick is ready): straight to this one's own frame */
+    if(next && now<next && next-now<tick) plat_sleep_ns((i64)(next-now));
+    now=plat_ns();
+    snxv_kip_present_surf(img[i],j->w,j->h,j->crop,j->transform); g_kip_shown++;
+    if(g_kip_shots[0]){ extern u64 snxvk_screenshot(const char*); char p[200]; snprintf(p,sizeof p,"captures/%s_%d%d.ppm",g_kip_shots,g_kip_shot_t,i); snxvk_screenshot(p); if(i==n-1 && ++g_kip_shot_t==3) g_kip_shots[0]=0; }
+    next= (next && now<next+step)? next+step : now+step; }
+  { static u64 t0, s0, k0; u64 now=plat_ns(); if(!t0){ t0=now; s0=g_kip_shown; k0=snxv_g_kip_stats[0]; }
+    if(now-t0>=10000000000ull){ double dt=(now-t0)/1e9;
+      LOG("hfr: %.1f frames shown a second, %.1f game ticks; %llu replays, %llu cuts, draws matched %llu / not %llu, %llu buffers interpolated, %llu ticks shown plain, %.2f ms a tick on the GPU thread; replay reads %llu, changed %llu; held fences let go early: %llu (GPU wait), %llu (game wait); %llu draws snapped\n",
+        (g_kip_shown-s0)/dt,(snxv_g_kip_stats[0]-k0)/dt,(unsigned long long)snxv_g_kip_stats[1],(unsigned long long)snxv_g_kip_stats[2],
+        (unsigned long long)snxv_g_kip_stats[3],(unsigned long long)snxv_g_kip_stats[4],(unsigned long long)snxv_g_kip_stats[5],(unsigned long long)snxv_g_kip_stats[6],
+        snxv_g_kip_stats[0]? snxv_g_kip_stats[7]/1000.0/(double)snxv_g_kip_stats[0] : 0.0,(unsigned long long)snxv_g_kip_stats[8],(unsigned long long)snxv_g_kip_stats[9],(unsigned long long)snxv_g_kip_stats[10],(unsigned long long)snxv_g_kip_stats[11],(unsigned long long)snxv_g_kip_stats[12]);
+      t0=now; s0=g_kip_shown; k0=snxv_g_kip_stats[0]; } }
+  return 1; }
+
+void interp_cmd(const char* line){
+  unsigned ms=200; char fn[100]="gpucap.bin";
+  if(sscanf(line,"hfr dump %u",&ms)==1){ extern int snxv_g_kip_dump; g_kip_dumping=1; snxv_g_kip_dump=(int)ms; LOG("hfr: dumping %u frames\n",ms); return; }
+  if(!strncmp(line,"hfr snapd ",10)){ extern float snxv_g_kip_snapd; snxv_g_kip_snapd=(float)atof(line+10); LOG("hfr: snapd %s\n",line+10); return; }
+  if(!strncmp(line,"hfr nolerp ",11)){ extern int snxv_g_kip_nolerp; snxv_g_kip_nolerp=atoi(line+11); return; }
+  if(!strncmp(line,"hfr shots ",10)){ g_kip_shot_t=0; snprintf(g_kip_shots,sizeof g_kip_shots,"%s",line+10); return; }
+  if(!strncmp(line,"hfr mode ",9)){ interp_ini("frame_mode",line+9); kip_post_flush(); LOG("hfr: frame_mode %s\n",line+9); return; }
+  if(!strncmp(line,"hfr fps ",8)){ interp_ini("fps_mode",line+8); LOG("hfr: fps_mode %s\n",line+8); return; }
+  if(sscanf(line,"hfr cap %u %99s",&ms,fn)>=1){ if(g_kcap) return;
+    if(!g_cap) g_cap=malloc((size_t)CAP_N*4); if(!g_cap) return;
+    snprintf(g_capf,sizeof g_capf,"%s",fn); g_capn=0; g_capend=plat_ns()+(u64)ms*1000000ull; g_kcap=1;
+    CloseHandle(CreateThread(NULL,0,cap_save,NULL,0,NULL)); return; } }
+#else
+void kcap_m(u32 cls, u32 m, u32 v){ (void)cls; (void)m; (void)v; }
+void kcap_present(void){}
+void interp_cmd(const char* line){ (void)line; }
+volatile int g_kcap;
+int interp_ini(const char* k, const char* v){ (void)k; (void)v; return 0; }
+u32 kip_queue(u32 a, u32 b, u32 c, u32 d){ (void)a; (void)b; (void)c; (void)d; return 0; }
+int kip_show(const VpJob* j){ (void)j; return 0; }
+void kip_note_channel(u32 c){ (void)c; }
+#endif

@@ -51,6 +51,9 @@ void vi_job_show(const VpJob* j){
   for(int i=0;i<4;i++) g_vi_crop[i]=j->crop[i]; g_vi_transform=j->transform;
   extern void vi_show_buffer(u32 nvmap_id, u32 offset, u32 w, u32 h, u32 pitch, u32 layout, u32 bhl, u32 fmt);
   vi_show_buffer(j->nvmap_id,j->offset,j->w,j->h,j->pitch,j->layout,j->bhl,j->fmt); g_present_count++;
+  vi_job_release(j); }
+/* Koppile: its buffer is free again (frame_mode=interp frees it once it is copied, interp_koppile.c) */
+void vi_job_release(const VpJob* j){
   pm_lock(&g_vilock); slots[j->slot].queued=0; pc_broadcast(&g_free_cv); pm_unlock(&g_vilock);
   kevent_signal(g_bufavail_ev); }
 
@@ -112,12 +115,12 @@ static int binder_transact(u32 id, u32 code, PR* in, PW* out){
       if(len>=0x28){ extern volatile i32 g_vi_crop[4]; extern volatile u32 g_vi_transform; i32 cr[4]; memcpy(cr,qi+0x0C,16); memcpy(vj.crop,cr,16); memcpy(&vj.transform,qi+0x20,4); if(!async){ for(int i=0;i<4;i++) g_vi_crop[i]=cr[i]; g_vi_transform=vj.transform; }
         { static u32 lt=0xFFFFFFFFu; static i32 lc[4]; if(lt!=vj.transform || memcmp(lc,cr,16)){ lt=vj.transform; memcpy(lc,cr,16); LOG("vi: crop (%d,%d)-(%d,%d) transform %x\n",cr[0],cr[1],cr[2],cr[3],lt); } } }
       if(ft) ft_mark(1);
-      g_present_n++;
+      g_present_n++; { extern void kcap_present(void); kcap_present(); }
       { static u64 t0; static u32 n; u64 now=plat_ns(); n++; if(!t0) t0=now;
         if(now-t0>=10000000000ull){ LOG("vi: %.1f presents a second\n",n*1e9/(double)(now-t0)); n=0; t0=now; } }
       u32 swapi=1;
       if(len>=0x30){ memcpy(&swapi,qi+0x2C,4); static u32 lsi=0xFFFFFFFFu; if(swapi!=lsi){ lsi=swapi; LOG("vi: swap interval %u\n",swapi); } }
-      if(async){ Slot* s=&slots[slot]; vj.slot=slot; vj.nvmap_id=s->nvmap_id; vj.offset=s->offset; vj.w=s->w; vj.h=s->h; vj.pitch=s->pitch; vj.layout=s->layout; vj.bhl=s->bhl; vj.fmt=s->afmt; }
+      if(async){ Slot* s=&slots[slot]; vj.slot=slot; vj.nvmap_id=s->nvmap_id; vj.offset=s->offset; vj.w=s->w; vj.h=s->h; vj.pitch=s->pitch; vj.layout=s->layout; vj.bhl=s->bhl; vj.fmt=s->afmt; { extern u32 kip_queue(u32,u32,u32,u32); vj.kseq=kip_queue(s->nvmap_id,s->offset,s->w,s->h); } }   /* Koppile: frame_mode=interp's frame mark */
       else if(slot>=0 && slot<64) present_slot(slot);
       if(ft) ft_mark(2);
       { /* hold each frame for its swap interval (x 1/60 s) like the console does. Pikmin 3 Deluxe asks for 2 and

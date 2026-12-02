@@ -20,7 +20,7 @@ static void vp_thread(void* arg){ (void)arg;
     pm_lock(&g_vplk); while(g_vph==g_vpt) pc_wait(&g_vpcv,&g_vplk,-1);
     VpJob j=g_vpq[g_vpt%VP_N]; g_vpt++; g_vpbusy=1; pm_unlock(&g_vplk);
     for(u32 i=0;i<j.nf;i++) if(j.id[i]!=0xFFFFFFFFu) syncpt_wait(j.id[i],j.val[i],100000000);
-    vi_job_show(&j); g_vplast=j; g_vphas=1;
+    { extern int kip_show(const VpJob*); extern volatile int g_kip_backlog; g_kip_backlog=(int)(g_vph-g_vpt); if(!kip_show(&j)) vi_job_show(&j); } g_vplast=j; g_vphas=1;   /* frame_mode=interp: the tick's images */
     pm_lock(&g_vplk); g_vpbusy=0; pc_broadcast(&g_vpdone); pm_unlock(&g_vplk); } }
 
 int vp_on(void){

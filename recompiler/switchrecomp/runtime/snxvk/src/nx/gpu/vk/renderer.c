@@ -679,6 +679,36 @@ static void vkr_present_buffer(u64 cpu_addr, u32 w, u32 h, u32 pitch, u32 layout
     }
 }
 
+/* Koppile (interp_koppile.c): one of frame_mode=interp's images shown as a game frame, with its buffer's crop */
+void kip_present_surf(Surf* src, u32 w, u32 h, const i32 crop[4], u32 transform) {
+    vk_lock();
+    vk_buf_writable_abort();
+    vk_render_end();
+    u32 x0 = 0, y0 = 0, x1 = w, y1 = h;
+    if (crop[2] > crop[0] && crop[3] > crop[1] && crop[0] >= 0 && crop[1] >= 0) {
+        x0 = (u32)crop[0] < w ? (u32)crop[0] : 0;
+        y0 = (u32)crop[1] < h ? (u32)crop[1] : 0;
+        x1 = (u32)crop[2] < w ? (u32)crop[2] : w;
+        y1 = (u32)crop[3] < h ? (u32)crop[3] : h;
+    }
+    if (x1 > src->w) x1 = src->w;
+    if (y1 > src->h) y1 = src->h;
+    if (x1 <= x0 || y1 <= y0) {
+        x0 = y0 = 0;
+        x1 = w < src->w ? w : src->w;
+        y1 = h < src->h ? h : src->h;
+    }
+    g_last = src;
+    g_last_transform = transform;
+    g_last_x = (u32)((u64)src->sw * x0 / src->w);
+    g_last_y = (u32)((u64)src->sh * y0 / src->h);
+    g_last_w = (u32)((u64)src->sw * x1 / src->w) - g_last_x;
+    g_last_h = (u32)((u64)src->sh * y1 / src->h) - g_last_y;
+    show(src, x1 - x0, y1 - y0, transform, 1);
+    __atomic_store_n(&g_shown_ns, plat_ns(), __ATOMIC_RELAXED);
+    vk_unlock();
+}
+
 /* The last frame again, under the controls and the menu, while the game shows none: a game loading, stuck, or drawing
    nothing still has them. Not before a quarter second without a frame (a slow game's own come between), at 30 a second
    at most, and only when the GPU thread holds no Vulkan work: then the next call tries again */

@@ -11,6 +11,8 @@ Read this at the start of every session; update it at the end (what changed, wha
 - `svc_vi.c` / `snxvk_glue.c` / `backend_win32.c` / `main.c`: the presents of the in-between frames, the `frame_mode` setting and a test command.
 With `frame_mode=legacy60` (today's literal patches) or 30 FPS, none of the hooks do anything.
 
+**Addendum, more small hooks than first listed** (each a line or two, all inactive unless `frame_mode=interp` at 60/120): `snxvk/src/nx/gpu/maxwell/engines.c` (a replay doesn't write query reports; a tick's syncpoint increments wait until its replays are recorded), `snxvk/src/nx/gpu/vk/renderer.c` (a function to show one of our images the way the game's buffer is shown), `nvdrv.c` (the game waiting on a held syncpoint lets it go at once), `present_koppile.c/.h` (the presenter shows the in-betweens).
+
 ## 2026-12-02 (later): settings check, and 60/120 looking sped up
 
 **State: 60 and 120 now run at the game's real speed in everything measured, the camera included. Performance and the settings check out. The game must be rebuilt once (the launcher's build does it), and your installed copy in D:\Downloads\test predates all of the 60/120 work: reinstall from the new setup.**

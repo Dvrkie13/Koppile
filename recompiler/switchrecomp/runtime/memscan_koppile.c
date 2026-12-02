@@ -218,6 +218,7 @@ void memscan_frame(void){
   if(now>=g_ag_end){ fclose(g_agf); g_agf=NULL; LOG("memscan: recording done, %.1f frames a second presented\n",(double)(g_present_n-g_ag_f0)/((now-g_ag_t0)*1e-9)); } }
 
 void memscan_cmd(const char* line){
+  if(!strncmp(line,"hfr",3)){ extern void interp_cmd(const char*); interp_cmd(line); return; }
   if(!strncmp(line,"params",6)){ params_dump(); return; }
   if(!strncmp(line,"pset",4)){ param_set(line); return; }
   if(!strncmp(line,"anih",4)){ anih_start(line); return; }

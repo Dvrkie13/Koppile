@@ -33,6 +33,7 @@ static KOpt g_ko[]={
   {"aspect","Picture","16:9 = the game's own shape with black bars, stretch = fills the window","16:9"},
   {"brightness","Picture","0 to 100, 50 = as the game made it","50"},
   {"show_fps","Picture","1 = a small frame counter in the corner","0"},
+  {"frame_mode","Motion smoothing","interp = the game runs at its own 30 steps a second and the frames in between are drawn smoothly (fps_mode sets how many).\n;   off = 30 frames a second, as on the console. legacy60 = the old way: the game itself steps 60 or 120 times a second","interp"},
   {"texture_filtering","Picture","Anisotropic filtering: 0 = the game's own, 2, 4, 8 or 16 (after a restart)","16"},
 #include "game_options_koppile.h"
 };
@@ -46,6 +47,7 @@ int kopt_i(const char* k, int def){ KOpt* o=ko(k); if(o) return atoi(kval(o)); c
 static int ko_apply(const char* k, const char* v){ KOpt* o=ko(k); if(!o) return 0; snprintf(o->val,sizeof o->val,"%s",v);
   if(!strcmp(k,"aspect")) kopp_stretch=!_stricmp(v,"stretch"); else if(!strcmp(k,"brightness")) kopp_brightness=clampi(atoi(v),0,100);
   else if(!strcmp(k,"texture_filtering")){ int a=atoi(v); g_opt_aniso= a<2? 0 : a>16? 16 : a; }
+  else if(!strcmp(k,"frame_mode")){ extern int interp_ini(const char*, const char*); interp_ini(k,v); }
   game_option(k,v); return 1; }
 void kopt_set(const char* k, const char* v){   /* from the menu: live, and into the file */
   ini_set(k,v); koppile_ini_apply(k,v);
@@ -55,6 +57,7 @@ void kopt_set(const char* k, const char* v){   /* from the menu: live, and into 
 static void ko_write(FILE* f){ const char* sec=""; for(int i=0;i<NKO;i++){ if(strcmp(sec,g_ko[i].sec)){ sec=g_ko[i].sec; fprintf(f,"\n[%s]\n",sec); } fprintf(f,"; %s\n%s=%s\n",g_ko[i].help,g_ko[i].key,kval(&g_ko[i])); } }
 
 int koppile_ini_apply(const char* k, const char* v){
+  { extern int interp_ini(const char*, const char*); if(!strcmp(k,"fps_mode")) return interp_ini(k,v); }   /* interp_koppile.c */
   if(ko_apply(k,v)) return 1;
   if(!strcmp(k,"resolution")){
     if(!*v || !_stricmp(v,"native")) g_res_native=1;

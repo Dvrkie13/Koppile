@@ -29,7 +29,7 @@ SRC = ('gpu/gpu.c gpu/maxwell/engines.c gpu/maxwell/mme.c gpu/maxwell/mme_hle.c 
        'gpu/vk/query.c gpu/vk/compute.c gpu/vk/pending_pages.c gpu/vk/memory.c gpu/vk/renderdoc.c gpu/vk/astc.c '
        'gpu/vk/blocklinear.c gpu/vk/texconv.c gpu/vk/owned.c gpu/vk/dma.c gpu/vk/blit.c gpu/vk/ui.c '
        'gpu/texture/blocklinear.c gpu/texture/depth.c gpu/texture/etc2.c gpu/vk/vic.c gpu/vk/gpuprof.c '
-       'gpu/vk/hdr.c gpu/vk/swr_settings.c gpu/vk/dlss_stub.c').split()
+       'gpu/vk/hdr.c gpu/vk/swr_settings.c gpu/vk/dlss_stub.c gpu/vk/interp_koppile.c').split()
 REDIRECT = {'g_opt_vsync': 'snxvk_opt_vsync'}
 SPV = [('gpu/texture/astc.comp', 'astc_spv', 'nx/gpu/texture/astc_spv.h', []),
        ('gpu/texture/blocklinear.comp', 'blocklinear_spv', 'nx/gpu/texture/blocklinear_spv.h', []),

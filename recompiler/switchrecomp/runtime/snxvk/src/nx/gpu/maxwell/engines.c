@@ -108,6 +108,7 @@ static void counter_report(GpuChannel* ch, u64 a, u32 sel, u32 payload, int one)
     madeup_set(a, 1);
 }
 void query_get(GpuChannel* ch, u32* r, int base, u32 v) {
+    { extern int g_kip_replay; if (g_kip_replay) return; } /* Koppile: a replayed frame reports nothing (interp_koppile.c) */
     u64 a = ((u64)(r[base] & 0xFF) << 32) | r[base + 1];
     u32 payload = r[base + 2];
     int one = (v >> 28) & 1; /* bit 4 is the release's timing (after reads or writes), not its size */
@@ -466,6 +467,8 @@ static void method_acts(GpuChannel* ch, u32 m, u32 v, int last) {
         case 0xB2: /* SYNC_INFO: the syncpoint (low 16 bits) once the work before it is done, when bit 20 is set */
             if (!(v & (1u << 20)))
                 LOG_LIMIT(4, "gpu: SyncInfo %08x without bit 20 doesn't increment\n", v);
+            else if (({ int kip_incr(u32); kip_incr(v & 0xFFFF); })) /* Koppile: held for the replays */
+                ;
             else if (g_renderer->stream_incr)
                 g_renderer->stream_incr(v & 0xFFFF);
             break;

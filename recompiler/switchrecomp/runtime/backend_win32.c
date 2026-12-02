@@ -55,7 +55,7 @@ static void ctrl_poll(u64* mask, long* mdx, long* mdy){
         else if(!strcmp(cmd,"pad2")){ extern volatile int g_pad2_fake; g_pad2_fake=atoi(line+4)!=0; }   /* plug the fake second controller in or out */
         else if(!strcmp(cmd,"threads")){ extern void kernel_dump_threads_stall(void); kernel_dump_threads_stall(); }
         else if(!strcmp(cmd,"watch")||!strcmp(cmd,"unwatch")||!strcmp(cmd,"trace")||!strcmp(cmd,"tracevt")){ extern void watch_cmd(const char*); watch_cmd(line); }
-        else if(!strcmp(cmd,"msnap")||!strcmp(cmd,"mfil")||!strcmp(cmd,"mlist")||!strcmp(cmd,"params")||!strcmp(cmd,"agents")||!strcmp(cmd,"dts")||!strcmp(cmd,"anih")||!strcmp(cmd,"pset")||!strcmp(cmd,"sgp")||!strcmp(cmd,"movers")||!strcmp(cmd,"game")||!strcmp(cmd,"pown")||!strcmp(cmd,"mem")||!strcmp(cmd,"agrec")){ extern void memscan_cmd(const char*); memscan_cmd(line); }
+        else if(!strcmp(cmd,"msnap")||!strcmp(cmd,"mfil")||!strcmp(cmd,"mlist")||!strcmp(cmd,"params")||!strcmp(cmd,"agents")||!strcmp(cmd,"dts")||!strcmp(cmd,"anih")||!strcmp(cmd,"pset")||!strcmp(cmd,"sgp")||!strcmp(cmd,"movers")||!strcmp(cmd,"game")||!strcmp(cmd,"pown")||!strcmp(cmd,"mem")||!strcmp(cmd,"agrec")||!strcmp(cmd,"hfr")){ extern void memscan_cmd(const char*); memscan_cmd(line); }
         else if(!strcmp(cmd,"swap")){ extern volatile int g_swap_force; g_swap_force=atoi(line+5); LOG("ctrl: swap interval forced to %d\n",g_swap_force); }
         else if(!strcmp(cmd,"scan") && sscanf(line,"%*s %llx",&a)==1){ /* every writable guest word equal to a [lo hi] */
           unsigned long long slo=0x1000, shi=0xFFFFF000ull; sscanf(line,"%*s %*llx %llx %llx",&slo,&shi);

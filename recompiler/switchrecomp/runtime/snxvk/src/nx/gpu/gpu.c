@@ -202,6 +202,7 @@ void gpu_signal_point(void) {
     if (g_gpu_before_write) g_gpu_before_write(0, 0);
 }
 void gpu_release_write(u64 gva, const void* data, u32 len) {
+    { extern int g_kip_replay; if (g_kip_replay) return; } /* Koppile: a replayed frame writes nothing the game sees */
     if (g_renderer->release_write) {
         g_renderer->release_write(gva, data, len);
         return;
@@ -216,7 +217,12 @@ static void may_have_changed(void) {
     if (g_renderer->mem_may_have_changed) g_renderer->mem_may_have_changed();
 }
 /* a syncpoint increment of the stream, after the work before it */
+void kip_stream_incr_now(u32 id);
 static void stream_incr(u32 id) {
+    { int kip_incr(u32); if (kip_incr(id)) return; } /* Koppile: held until the tick's replays (interp_koppile.c) */
+    kip_stream_incr_now(id);
+}
+void kip_stream_incr_now(u32 id) {
     if (g_renderer->stream_incr) {
         g_renderer->stream_incr(id);
         return;
@@ -474,6 +480,11 @@ static void puller_method(GpuChannel* ch, u32 sub, u32 m, u32 v) {
     }
 }
 static void method_call(GpuChannel* ch, u32 sub, u32 m, u32 v, int last) {
+    { /* Koppile: frame_mode=interp logs the tick's methods and drops what a replay mustn't do (interp_koppile.c) */
+        extern int g_kip_on, g_kip_replay;
+        int kip_method(GpuChannel*, u32, u32, u32, int);
+        if ((g_kip_on || g_kip_replay) && kip_method(ch, sub, m, v, last)) return;
+    }
     swr_vk_crumb_m(ch->sub_class[sub], m, v); /* SWR: vk_trace */
     int eng = m < 0x40 ? ENG_NONE : engine_of(ch->sub_class[sub]);
     if (eng != ENG_3D) { /* the 3D engine's batched constants and merged draw come before what follows */
@@ -513,6 +524,7 @@ void gpu_park(GpuChannel* ch, u32 kind, u64 addr, u32 val, int geq) {
                    SYNCPT_IDS);
         return;
     }
+    if (kind == GPU_PARK_SYNCPOINT || kind == GPU_PARK_FENCE) { void kip_gpu_wait(u32); kip_gpu_wait((u32)addr); } /* Koppile */
     ch->park = kind;
     ch->park_addr = addr;
     ch->park_val = val;
@@ -649,7 +661,8 @@ static void job_end(const GpuItem* j, GpuChannel* ch) {
     for (i = 0; i < j->incs; i++) stream_incr(j->chan);
     if (g_renderer->stream_end) g_renderer->stream_end();
     v = g_renderer->release_value ? g_renderer->release_value(j->chan) : syncpt_read(j->chan);
-    if ((i32)(v - j->expect) < 0)
+    extern volatile u32 g_kip_held[256]; /* Koppile: increments held for the tick's replays (interp_koppile.c) */
+    if ((i32)(v - j->expect) < 0 && !g_kip_held[j->chan & 255])
         WARN_LIMIT(8, "gpu: channel %u ended a submission at syncpoint value %u, short of the %u it promised\n",
                    j->chan, v, j->expect);
 }
@@ -1034,3 +1047,6 @@ void gpu_channel_close(u32 channel) {
 void gpu_release_retire(u32 channel) {
     if (g_renderer->release_retire) g_renderer->release_retire(channel);
 }
+
+/* Koppile: interp_koppile.c replays a tick's logged methods through the same path */
+void kip_method_call(GpuChannel* ch, u32 sub, u32 m, u32 v, int last) { method_call(ch, sub, m, v, last); }

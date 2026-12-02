@@ -175,6 +175,7 @@ int snxvk_start(void){
   return 1; }
 
 void snxvk_submit(const void* entries, u32 n, u32 channel, u32 host_incs, u32 wait_id, u32 wait_val, u32 promised){
+  { extern void kip_note_channel(u32); kip_note_channel(channel); }   /* Koppile: interp_koppile.c */
   snxv_gpu_submit(entries,n,channel,host_incs,wait_id,wait_val,promised); }
 void snxvk_kick(void){ if(g_snxvk_on) snxv_gpu_kick(); }
 void snxvk_channel_close(u32 id){ if(g_snxvk_on){ snxv_gpu_release_retire(id); snxv_gpu_channel_close(id); } }
@@ -251,7 +252,8 @@ static void vkt_line(const char* fmt, va_list a){
   b[k+n]='\n'; vkt_put(b,(u32)(k+n+1)); }
 void swr_vk_crumb(const char* fmt, ...){ if(!g_vk_trace) return; va_list a; va_start(a,fmt); vkt_line(fmt,a); va_end(a); }
 static void vkt_f(const char* fmt, ...){ va_list a; va_start(a,fmt); vkt_line(fmt,a); va_end(a); }
-void swr_vk_crumb_m(u32 cls, u32 m, u32 v){ if(g_vk_trace) vkt_f("method class %x reg %x = %x",cls,m,v); }
+extern volatile int g_kcap; extern void kcap_m(u32,u32,u32);   /* Koppile: interp_koppile.c test capture */
+void swr_vk_crumb_m(u32 cls, u32 m, u32 v){ if(g_kcap) kcap_m(cls,m,v); if(g_vk_trace) vkt_f("method class %x reg %x = %x",cls,m,v); }
 void swr_vk_crumb_fn(const void* fn){ extern char __ImageBase; if(g_vk_trace) vkt_f("rec +%llx",(unsigned long long)((const char*)fn-&__ImageBase)); }
 
 #else   /* built without the library: the option is ignored */

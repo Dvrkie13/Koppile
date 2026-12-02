@@ -1001,7 +1001,9 @@ VkSampler vk_tex_bind_sampler(const u32* tsc, const ShTex* st, int num, const Su
 }
 
 /* a constant buffer's bytes for this draw, reused while the guest can't have changed them */
+int kip_cb(const GpuChannel* ch, int stage, int i, u32 sz, VkBuffer* buf, u64* off); /* Koppile: interp_koppile.c */
 static int cb_get(const GpuChannel* ch, int stage, int i, u32 sz, VkBuffer* buf, u64* off) {
+    { int kr = kip_cb(ch, stage, i, sz, buf, off); if (kr >= 0) return kr; } /* Koppile */
     static struct {
         u64 a, gw, frame, cs_adds, gfx_adds;
         u32 sz, epoch;
@@ -2241,6 +2243,7 @@ void vk_render_draw(GpuChannel* ch, int indexed, u32 topology, u32 first, u32 co
     VkSh *vs, *tcs, *tes, *gs, *between[3];
     VkDescriptorSet bset[3];
     if (!count || !instances) return;
+    { void kip_draw(GpuChannel*, int, u32, u32, u32, u32); kip_draw(ch, indexed, first, count, base_vertex, instances); } /* Koppile */
     vk_frame_check();
     if (g_draw.check < 0) {
         const char* e = getenv("SNX_DIRTY_CHECK");

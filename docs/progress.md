@@ -2,6 +2,19 @@
 
 Read this at the start of every session; update it at the end (what changed, what's broken, next step). `docs/HANDOFF.md` is the source of truth.
 
+## 2026-12-02: the second creature, and the legal side
+
+**State: the legal checklist for going public is done, apart from your go-ahead. The second creature is understood better but still not fixed.**
+
+**Legal (Milestone 12):**
+- **Found and fixed: the SwitchRECOMP startup screen wasn't shown.** Its NOTICE.txt (AGPL section 7 terms) requires the logo and "SwitchRECOMP (c) 2026 MZ Labs" at every start. Only the OpenGL renderer played it, and Koppile uses Vulkan. It is now drawn through the menu's overlay for the first second, the same way the OpenGL renderer plays it (`menu_koppile.c`; our file, the renderer is unchanged). Checked on screen: `build/shots/fps60c/after_startup_screen.png`. The F1 menu still works after it (`after_menu_f1.png`).
+- **The setup now carries every license:** besides what it had, the licenses of libopus, libvpx, SPIRV-Cross, texture2ddecoder and Cisco's OpenH264 headers, the two fonts' OFL, SwitchRecomp's LICENSE and NOTICE, and Koppile's own.
+- **README:** the status now says Milestone 12, and the features list is current. Credits now cover what the setup bundles (nstool, llvm-mingw, its Python) and the libraries SwitchRecomp vendors.
+- **Checked, nothing to change:** the disclaimer is in the README, the launcher's footer and the setup. The license (AGPL-3.0) covers only our code. The art is original, with no Nintendo logos or characters. "Pikmin 3 Deluxe" appears only as the game's name, always next to "not affiliated with Nintendo". Git history: no file over 1 MB and no game, key or binary file ever committed (keys scanned earlier: none).
+- **Not done, your call:** making the repository public, and publishing a release. Nothing has been pushed.
+
+**Second creature (class table `main`+`0x1608C80`), more found:** each walk is a chain of steps, each step one loop of a root-motion walking animation (about 34 units). The creature stops when an arrival check (node `main`+`0x41337C`: squared distance to the target under a value at +0x1964 of its parameters) asks the animation to end after the current loop. At 30 that request lands a frame or two before the loop ends. At 60 it lands a frame or two after the loop restarted, so a whole extra step plays. The creature overshoots by one step, turns, overshoots again, and walks back and forth (recorded: -649 to -717 and back, four times) until something else ends the chain. Why the request is later at 60 isn't found yet: the position used is the plain position, not a prediction. Next: compare the order of the arrival node and the animation update within one frame at 30 and 60.
+
 ## 2026-12-01 (later): creatures' rests at 60 and 120
 
 **State: one kind of creature fixed, a second kind still walks too much at 60 and 120.** Default still 30. Only our files changed (`frames_koppile.c`, `memscan_koppile.c`).

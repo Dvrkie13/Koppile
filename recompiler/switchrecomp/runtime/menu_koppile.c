@@ -244,7 +244,17 @@ static u32* g_buf[2]; static int g_front, g_aw, g_ah; static float g_ak; static 
 static int g_have;   /* a picture exists */
 extern void ui_lock(void); extern void ui_unlock(void);
 static const u32 g_px1[1]={0};
-const u32* ui_atlas(int* w, int* h, u32* version){ if(!g_have){ *w=*h=1; *version=1; return g_px1; } *w=g_aw; *h=g_ah; *version=g_ver; return g_buf[g_front]; }
+/* the SwitchRECOMP startup screen (NOTICE.txt, AGPL section 7 terms: kept, shown at startup). The OpenGL renderer plays
+   it in gpu_gl.c; with the Vulkan renderer it is drawn here, through the same overlay, as gpu_gl.c's splash_play(1.0)
+   does it: the logo and notice on black, fading in, then fading out while growing a little, over the first second */
+#include "splash_img.h"
+static u32* g_spl; static int g_spl_st; static u64 g_spl_t0;   /* 0 not yet, 1 showing, 2 done */
+const u32* ui_atlas(int* w, int* h, u32* version){
+  if(g_spl_st<2){ if(!g_spl){ u8* a=malloc(SPLASH_W*SPLASH_H); g_spl=a? malloc((size_t)SPLASH_W*SPLASH_H*4) : NULL;
+      if(!g_spl){ free(a); g_spl_st=2; LOG("menu: no memory for the startup screen\n"); }
+      else { splash_unpack(a); for(int i=0;i<SPLASH_W*SPLASH_H;i++) g_spl[i]=a[i]*0x010101u|0xFF000000u; free(a); } }
+    if(g_spl){ *w=SPLASH_W; *h=SPLASH_H; *version=0x80000001u; return g_spl; } }
+  if(!g_have){ *w=*h=1; *version=1; return g_px1; } *w=g_aw; *h=g_ah; *version=g_ver; return g_buf[g_front]; }
 void ui_atlas_done(void){}
 
 /* atlas: the device 1280x720 at the top, the content 992x518 under it, then (right of the content) a white block, the
@@ -277,7 +287,15 @@ static int fps_now(void){ extern volatile u64 g_present_n; static u64 t0,n0; sta
   if(t-t0>=500000000ull){ v=(int)((g_present_n-n0)*1e9/(double)(t-t0)+.5); t0=t; n0=g_present_n; } return v; }
 
 void overlay_draw(void* lp, int sw, int sh){   /* the presenting thread, under ui_lock */
-  UiList* l=lp; g_winw=sw; g_winh=sh; if(!g_have) return;
+  UiList* l=lp; g_winw=sw; g_winh=sh;
+  if(g_spl_st<2 && g_spl){ u64 n=plat_ns(); if(!g_spl_st){ g_spl_st=1; g_spl_t0=n; LOG("menu: SwitchRECOMP startup screen\n"); }
+    float t=(n-g_spl_t0)/1e9f, a= t<.12f? t/.12f : t<.55f? 1 : 1-(t-.55f)/.45f, g= t<.55f? 1 : 1+.06f*(t-.55f)/.45f;
+    float s=fminf(sw/1280.f,sh/720.f)*g, w=1280*s, h=720*s;
+    quad(l,0,0,sw,sh,0,0,1,1,0xFFFFFF,1);   /* the corner texel is black: the whole window */
+    if(t<1.0f) quad(l,(sw-w)/2,(sh-h)/2,w,h,0,0,SPLASH_W,SPLASH_H,0xFFFFFF,c01(a));
+    else { g_spl_st=2; free(g_spl); g_spl=NULL; g_ver++; }   /* then the menu's atlas again (a new version: uploaded anew) */
+    return; }
+  if(!g_have) return;
   float k=g_ak, s=fminf(sw/1280.f,sh/720.f), ox=(sw-1280*s)/2, oy=(sh-720*s)/2, H1=floorf(720*k), ex=(int)(CW*k)+8;
   static int showfps=-1; static u64 chk; { u64 n=plat_ns(); if(showfps<0 || n-chk>250000000ull){ chk=n; showfps=kopt_i("show_fps",0); } }
   if(showfps){ int f=fps_now(); char b[8]; snprintf(b,sizeof b,"%d",f); float x=ox+14*s;

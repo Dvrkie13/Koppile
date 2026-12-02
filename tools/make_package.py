@@ -126,6 +126,11 @@ def main():
     # licenses and the source (AGPL-3.0 and GPL-3.0 ask for it)
     p.add(os.path.join(llvm, 'LICENSE.TXT'), 'licenses/llvm-mingw.txt'); p.add(os.path.join(py, 'LICENSE.txt'), 'licenses/python.txt')
     for n in ('LICENSE', 'LICENSE.apache', 'NOTICE'): p.add(os.path.join(ROOT, REC, 'runtime', 'snxvk', n), 'licenses/scarletnx-vulkan-' + n + '.txt')
+    for d, n in (('opus', 'LICENSE'), ('oh264', 'LICENSE'), ('vp9', 'LICENSE-libvpx.txt'), ('spvc', 'LICENSE-SPIRV-Cross.txt'), ('bcn', 'LICENSE_texture2ddecoder.txt')):
+        p.add(os.path.join(ROOT, REC, 'runtime', d, n), 'licenses/%s-%s.txt' % (d, os.path.splitext(n)[0]))
+    for n in ('Fredoka-OFL.txt', 'Nunito-OFL.txt'): p.add(os.path.join(ROOT, 'art', 'fonts', n), 'licenses/' + n)
+    for n in ('LICENSE.txt', 'NOTICE.txt'): p.add(os.path.join(ROOT, REC, n), 'licenses/switchrecomp-' + n)
+    p.add(os.path.join(ROOT, 'LICENSE'), 'licenses/koppile-LICENSE.txt')
     deps = os.path.join(ROOT, REC, 'runtime', 'snxvk', 'deps')
     for d in sorted(os.listdir(deps)):
         for x in glob.glob(os.path.join(deps, d, 'LICENSE*')):

@@ -14,7 +14,7 @@ Everything built from your dump goes into a local, git-ignored `build/` folder o
 
 ## Status
 
-**Milestone 8 of 12 (in game).** The recompiled game runs natively on Windows and the first areas are playable: walking, whistling, throwing, plucking, lock-on and building, with any SDL3 gamepad or keyboard and mouse. Story, Mission and Bingo Battle play with two players in split screen (two gamepads, or keyboard and mouse plus one gamepad), at 30 FPS; Side Stories start too. Mouse aim works through the game's own pointer mode: in the pause menu, Other Settings > Gyro, set Gyro Function to On and Cursor Control to Pointer. Rendering uses SwitchRecomp's Vulkan renderer (its OpenGL renderer crashes in AMD's driver with this game), at your screen's own resolution by default, with optional FXAA. Everything is set in one commented file, `Koppile.ini`, next to the exe: display, graphics, frame rate and the controls. Saves work both ways: a save from a real console loads, and a day ended in Koppile saves and loads again after a restart. Movies play once you've fetched Cisco's OpenH264 decoder (`python tools\fetch_openh264.py`). 60 and 120 FPS are experimental options (real frames, a new game step each): timers, movement and Pikmin are right, some kinds of enemy still walk more than they should. 120 is for one player. F1 opens the settings menu in the game. The launcher (Milestone 11) goes from your dump to Play in one window, with mods, saves and settings. The setup brings every tool it needs.
+**Milestone 12 of 12 (co-op and polish).** The recompiled game runs natively on Windows and is playable: walking, whistling, throwing, plucking, lock-on and building, with any SDL3 gamepad or keyboard and mouse. Story, Mission and Bingo Battle play with two players in split screen (two gamepads, or keyboard and mouse plus one gamepad), at 30 FPS; Side Stories start too. Mouse aim works through the game's own pointer mode: in the pause menu, Other Settings > Gyro, set Gyro Function to On and Cursor Control to Pointer. Rendering uses SwitchRecomp's Vulkan renderer (its OpenGL renderer crashes in AMD's driver with this game), at your screen's own resolution by default, with optional FXAA. Everything is set in one commented file, `Koppile.ini`, next to the exe: display, graphics, frame rate and the controls. Saves work both ways: a save from a real console loads, and a day ended in Koppile saves and loads again after a restart. Movies play once you've fetched Cisco's OpenH264 decoder (`python tools\fetch_openh264.py`). 60 and 120 FPS are experimental options (real frames, a new game step each): timers, movement and Pikmin are right, some kinds of enemy still walk more than they should. 120 is for one player. F1 opens the settings menu in the game. The launcher (Milestone 11) goes from your dump to Play in one window, with mods, saves and settings. The setup brings every tool it needs.
 
 ## Checking your dump
 
@@ -32,7 +32,7 @@ The launcher does this for you, with XCI dumps too.
 
 There is no public release yet. To make the setup yourself: `python tools\make_package.py`, see [launcher/README.md](launcher/README.md).
 
-Planned features: 60 FPS, higher resolutions, mouse aim instead of motion controls, controller support, and two-player co-op on one PC. Windows first.
+Features: 30 FPS as on the console, 60 and 120 FPS as experimental options, your screen's own resolution, mouse aim instead of motion controls, controllers, and two-player co-op on one PC. Windows only for now.
 
 ## Building (developers)
 
@@ -68,7 +68,9 @@ All art in this repository is original. No Pikmin characters, game logos or ripp
 - **Fredoka** and **Nunito** (SIL Open Font License 1.1, licenses in `art/fonts/`): the settings menu's and the launcher's lettering.
 - **Microsoft WebView2** shows the launcher's page. Its SDK is needed to build the launcher and is not in this repository.
 - **[SDL3](https://github.com/libsdl-org/SDL)** (zlib): windowing, input and audio.
-- **[nstool](https://github.com/jakcron/nstool)** by jakcron (MIT): decrypts your dump during verification. Not included; you supply it.
+- **[nstool](https://github.com/jakcron/nstool)** by jakcron (MIT): decrypts your dump during verification. The setup includes it; building from source, you supply it.
+- **[llvm-mingw](https://github.com/mstorsjo/llvm-mingw)** (Apache-2.0 with LLVM exceptions, plus the mingw-w64 licenses) and the small **Python** it carries (PSF license): the setup includes a trimmed copy, which compiles the game on your PC.
+- Libraries SwitchRecomp vendors in `recompiler/switchrecomp/runtime/`, each with its license file there: **libopus** (BSD), **libvpx** (BSD), **SPIRV-Cross** (Apache-2.0), **texture2ddecoder** by K0lb3 (MIT), and Cisco's **OpenH264** headers (BSD).
 - **OpenH264 Video Codec provided by Cisco Systems, Inc.** Movies are decoded with Cisco's prebuilt OpenH264 DLL, which `python tools\fetch_openh264.py` downloads from Cisco's own server (`ciscobinary.openh264.org`) and checks against Cisco's published checksum. It's never built from source, shipped or committed; without it the game runs and skips its movies.
 
 ## License

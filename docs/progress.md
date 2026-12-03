@@ -9,15 +9,22 @@ Read this at the start of every session; update it at the end (what changed, wha
 - `snxvk/src/nx/gpu/vk/gpuprof.c`: its per-pass Vulkan timestamps also run while the overlay is Detailed, and keep a running total the overlay reads (the GPU ms bar). The log report stays as it was (`vk_gpu_profile=1`).
 - `backend_win32.c`: **F7 now cycles the overlay (Off, Compact, Detailed), as the prompt asks; video recording moves from F7 to F9.** The help texts in `main.c` and `input_koppile.c` say so.
 
+**State: Part 2 done (commit 15e855f).**
+- F7 cycles Off, Compact, Detailed and saves `show_fps` to Koppile.ini (checked: 1, 2, 0, 1). F1 > Display: Show FPS, Overlay corner, size 75-150%, opacity 40-100%, Include overlay in screenshots (off by default).
+- Compact: dot and FPS, green at 95% of the target or more, yellow at 80%, red below. Detailed: FPS with 1% and 0.1% lows over 10 s, a 2 s frame-time graph with the target dashed, KOPPILE (Logic 30 Hz, Game, Graphics, GPU ms from Vulkan timestamps), THIS PC (CPU, GPU, VRAM, RAM; no temperatures).
+- Checked in Mission stage 1 at 120 and 60 (screenshots with the overlay composited, Detailed top right and Compact bottom left at 150% / 60%). Logic reads 30 Hz. The target is 30 while a movie is decoding frames and back to 120 right after (the game keeps its decoder alive after a movie, so frames are stamped, not decoders counted).
+- Screenshots leave the overlay out while F1 is open.
+- Not checked: the overlay as drawn on the live screen and the new F1 rows by eye (no screen access overnight; the screenshot composite uses the same picture). The Story area with the overlay on.
+- Test aid: `menu f7` in the SWR_CTRL file does what F7 does. `SWR_PERF_DEBUG=1` logs the frame intervals every 5 s.
+
 **State: Part 1 done. Motion smoothing is on by default at 60 FPS. The game stays at its own 30 ticks a second at every rate, so the day, juice, walking, throws and AI take exactly the real time they take at 30. The frames in between are interpolated on the GPU.**
-- Measured, Mission stage 1 turning the camera, 60 s each: 30.0 game ticks a second at 30, 60, 120 and uncapped (every 10 s sample); 60.0 and 120.0 frames shown. The day counts ticks (`docs/research.md`), so its length is the same at every rate. Story area: see the timing line below.
+- Measured, Mission stage 1 turning the camera, 60 s each: 30.0 game ticks a second at 30, 60, 120 and uncapped (every 10 s sample); 60.0 and 120.0 frames shown. The day counts ticks (`docs/research.md`), so its length is the same at every rate. Story area: 30.0 ticks at 30 and 60 (2 min each); at 120, 29.9-30.1 ticks with 60-93 frames shown (fewer in-betweens where the PC can't fit them).
 - Smooth at 60/120: the camera, captains, Pikmin, creatures and objects. HUD, minimap and effects made anew each tick still move at 30. All of what's left is in `docs/HFR_KNOWN_ISSUES.md`.
 - When the PC can't fit all the in-betweens (the Story area at 120 here), it shows fewer (90, then 60) instead of slowing the game, and tries more again later.
 - Camera cuts show the new frame at once (no smear); the check uses the camera's position.
 - `frame_mode=legacy60` (the old real 60/120 game steps) still runs: 60.0 presents at 60. `frame_mode=off` is 30 as on the console. F1 > Display: "Frame rate" 30/60/120/Uncapped, "Motion smoothing" Off/On; both change live.
 - Also fixed on the way: the log is written by a low-priority thread (`runtime/log_koppile.c`); a slow disk flush had been stalling the GPU thread for up to 270 ms.
 - Not done: two-player split screen at 60/120 isn't checked; uncapped shows 120.
-- Next: Part 2, the performance overlay.
 
 **Note before the change, as asked (SwitchRECOMP and the Vulkan renderer):** the new frame mode keeps the game at 30 ticks a second and draws the frames in between by replaying each tick's GPU commands with the matrices interpolated between the last two ticks. That needs a few small hooks in vendored code; everything else goes in our own files (`runtime/interp_koppile.c`, `runtime/snxvk/src/nx/gpu/vk/interp_koppile.c`):
 - `snxvk/src/nx/gpu/gpu.c`: one call per 3D method into our capture, and a place between jobs where our replay runs on the GPU thread.

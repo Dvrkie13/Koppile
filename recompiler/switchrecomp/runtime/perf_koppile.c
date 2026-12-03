@@ -48,7 +48,7 @@ int kperf_place(float s, float* sz, int* corner, float* alpha){ (void)s; if(!g_m
 
 /* ------------------------------------------------------------ what is measured */
 typedef struct {
-  int fps, low1, low01, target, logic; float now_ms;
+  int fps, low1, low01, target, logic; float now_ms, even;   /* even: the slowest 1% of present intervals over 10 s, in target intervals */
   float game, gfx, gpu, budget; int have_gpu;
   float cpu, gpuu; int have_pc_gpu; double vram, vram_total, ram, ram_total;
   int ng; float g[512];
@@ -75,8 +75,9 @@ static void frames(void){
   /* the graph oldest first */
   for(int i=0;i<ng/2;i++){ float t=D.g[i]; D.g[i]=D.g[ng-1-i]; D.g[ng-1-i]=t; } D.ng=ng; D.now_ms= ng? D.g[ng-1] : 0;
   { static u64 lg; if(getenv("SWR_PERF_DEBUG") && now-lg>5000000000ull && ng>8){ lg=now; LOG("perf: %d intervals in 2 s: %.2f %.2f %.2f %.2f %.2f %.2f %.2f %.2f ms\n",ng,D.g[0],D.g[1],D.g[2],D.g[3],D.g[4],D.g[5],D.g[6],D.g[7]); } }
-  if(ni){ qsort(iv,(size_t)ni,4,cmp_u32); u32 a=iv[(int)(ni*0.01)], b=iv[(int)(ni*0.001)]; D.low1= a? (int)(1e6/a+.5) : 0; D.low01= b? (int)(1e6/b+.5) : 0; }
-  else D.low1=D.low01=0;
+  if(ni){ qsort(iv,(size_t)ni,4,cmp_u32); u32 a=iv[(int)(ni*0.01)], b=iv[(int)(ni*0.001)]; D.low1= a? (int)(1e6/a+.5) : 0; D.low01= b? (int)(1e6/b+.5) : 0;
+    D.even= D.target>0? a*D.target/1e6f : 0; }
+  else { D.low1=D.low01=0; D.even=0; }
   if(D.low1>D.fps) D.low1=D.fps; if(D.low01>D.low1) D.low01=D.low1; }
 
 /* per tick of the game's logic: the game's thread, the GPU thread and the GPU, from the last 250 ms */
@@ -192,7 +193,7 @@ static void compact(Cv* c, float* cw, float* ch){
 
 /* Detailed: 260 wide */
 static void detailed(Cv* c, float* cw, float* ch){
-  const float w=260, h=360; *cw=w; *ch=h; char b[32];
+  const float w=260, h=382; *cw=w; *ch=h; char b[32];
   Col st=status(D.fps,D.target); card_back(c,w,h);
   /* the top: the rate, its lows */
   snprintf(b,sizeof b,"%d",D.fps); float nw=cv_text(c,F_HEAD,44,b,M+12,M+32,0,st,0,col_a(st,.5f),8);
@@ -215,7 +216,10 @@ static void detailed(Cv* c, float* cw, float* ch){
   snprintf(b,sizeof b,"%.1f ms",D.game); row(c,y,"Game",b,TXT); bar(c,bx,y,bw,D.game/tb,hexc(0xf7b45c)); y+=22;
   snprintf(b,sizeof b,"%.1f ms",D.gfx); row(c,y,"Graphics",b,TXT); bar(c,bx,y,bw,D.gfx/tb,hexc(0xb596f0)); y+=22;
   if(D.have_gpu) snprintf(b,sizeof b,"%.1f ms",D.gpu); else snprintf(b,sizeof b,"-");
-  row(c,y,"GPU",b,TXT); bar(c,bx,y,bw,D.gpu/tb,hexc(0x7fd3e0));
+  row(c,y,"GPU",b,TXT); bar(c,bx,y,bw,D.gpu/tb,hexc(0x7fd3e0)); y+=22;
+  /* pacing: 1.0x is perfectly even; green under 1.25x, yellow under 1.5x */
+  { Col pc= D.even<1.25f? GOOD : D.even<1.5f? WARNC : BAD; if(D.even>0) snprintf(b,sizeof b,"%.2fx",D.even); else snprintf(b,sizeof b,"-");
+    row(c,y,"Pacing",b,pc); bar(c,bx,y,bw,D.even>0? 1/D.even : 0,pc); }
   /* this PC */
   y+=28; section(c,y,"THIS PC"); y+=24;
   snprintf(b,sizeof b,"%.0f%%",D.cpu); row(c,y,"CPU",b,TXT); spark(c,bx,y,bw,g_cpu_h,g_hn,hexc(0xf7b45c)); y+=22;
@@ -237,7 +241,7 @@ static void draw(void){
   float s= ww&&wh? fminf(ww/1280.f,wh/720.f) : 1, ps=s*g_size/100.f, mx=menu_perf_max_scale(); if(ps>mx) ps=mx; if(ps<.5f) ps=.5f;
   colors();
   /* the card's size first (a scratch canvas would cost a second draw: the sizes are known) */
-  float cw=260, ch=360;
+  float cw=260, ch=382;
   if(g_mode==1){ char b[16]; snprintf(b,sizeof b,"%d",D.fps); float nw=cv_text_w(F_HEAD,26,b,0,ps); if(nw<40) nw=40; cw=11+11+9+nw+9+cv_text_w(F_HEAD,13,"FPS",1,ps)+14; ch=38; }
   int W=(int)ceilf((cw+2*M)*ps), H=(int)ceilf((ch+2*M)*ps); if((size_t)W*H>PIC_MAX) return;
   static u32* buf; if(!buf) buf=malloc((size_t)PIC_MAX*4); if(!buf) return;

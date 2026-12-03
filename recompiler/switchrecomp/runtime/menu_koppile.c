@@ -257,12 +257,32 @@ const u32* ui_atlas(int* w, int* h, u32* version){
   if(!g_have){ *w=*h=1; *version=1; return g_px1; } *w=g_aw; *h=g_ah; *version=g_ver; return g_buf[g_front]; }
 void ui_atlas_done(void){}
 
+/* the performance overlay's strip (perf_koppile.c draws the card on its own thread): rows g_ph0.. of the atlas, as wide
+   as the atlas. Only its rectangle is uploaded when it changes (ui.c's ui_atlas_part), 8 times a second at most */
+static int g_ph0, g_ph, g_pw_used, g_ph_used; static float g_pps; static volatile int g_ppart;
+#define PERF_DESIGN_H 440   /* the Detailed card with its shadow's margin, in stage pixels */
+void menu_win_size(int* w, int* h){ *w=g_winw; *h=g_winh; }
+float menu_perf_max_scale(void){ return g_ak>0? 1.5f*g_ak : 1.5f; }
+/* the card's picture, ps image pixels a stage pixel: into the strip of both buffers (a menu redraw keeps it) */
+void menu_perf_put(const u32* px, int w, int h, float ps){
+  ui_lock();
+  if(g_buf[0] && g_buf[1] && w<=g_aw && h<=g_ph){
+    for(int b=0;b<2;b++) for(int y=0;y<h;y++){ u32* d=g_buf[b]+(size_t)(g_ph0+y)*g_aw; memcpy(d,px+(size_t)y*w,(size_t)w*4); if(g_pw_used>w) memset(d+w,0,(size_t)(g_pw_used-w)*4); }
+    for(int b=0;b<2;b++) for(int y=h;y<g_ph_used;y++) memset(g_buf[b]+(size_t)(g_ph0+y)*g_aw,0,(size_t)(g_pw_used>w? g_pw_used : w)*4);
+    int pw=g_pw_used>w? g_pw_used : w, ph=g_ph_used>h? g_ph_used : h; g_pw_used=w; g_ph_used=h; g_pps=ps; g_ppart= pw | ph<<16; }
+  ui_unlock(); }
+/* the renderer, under ui_lock: the strip's rectangle when only it changed */
+const u32* ui_atlas_part(int* x, int* y, int* w, int* h, int* stride){
+  if(!g_ppart || !g_have || g_spl_st<2) return NULL;
+  *x=0; *y=g_ph0; *w=g_ppart&0xFFFF; *h=g_ppart>>16; *stride=g_aw; return g_buf[g_front]+(size_t)g_ph0*g_aw; }
+void ui_atlas_part_done(void){ g_ppart=0; }
+
 /* atlas: the device 1280x720 at the top, the content 992x518 under it, then (right of the content) a white block, the
-   CRT line and dot, and the frame counter's digits */
+   CRT line and dot, and the frame counter's digits; under all of it the performance overlay's strip */
 static void render(void){
   float k=g_winw&&g_winh? fminf(g_winw/1280.f,g_winh/720.f) : 1; if(k<1) k=1; if(k>2) k=2;
-  k=floorf(k*1280+.5f)/1280; int W=(int)(1280*k), H1=(int)(720*k), H2=(int)(CH*k)+2, H=H1+H2;
-  if(W!=g_aw || H!=g_ah || !g_buf[0]){ ui_lock(); free(g_buf[0]); free(g_buf[1]); g_buf[0]=calloc((size_t)W*H,4); g_buf[1]=calloc((size_t)W*H,4); g_have=0; g_aw=W; g_ah=H; g_ak=k; g_dev_k=0; ui_unlock(); if(!g_buf[0]||!g_buf[1]) return; }
+  k=floorf(k*1280+.5f)/1280; int W=(int)(1280*k), H1=(int)(720*k), H2=(int)(CH*k)+2, H3=(int)ceilf(PERF_DESIGN_H*1.5f*k)+2, H=H1+H2+H3;
+  if(W!=g_aw || H!=g_ah || !g_buf[0]){ ui_lock(); free(g_buf[0]); free(g_buf[1]); g_buf[0]=calloc((size_t)W*H,4); g_buf[1]=calloc((size_t)W*H,4); g_have=0; g_aw=W; g_ah=H; g_ak=k; g_dev_k=0; g_ph0=H1+H2; g_ph=H3; g_pw_used=g_ph_used=0; ui_unlock(); if(!g_buf[0]||!g_buf[1]) return; }
   colors(); int bk=!g_front; u32* p=g_buf[bk]; Cv c;
   if(g_dev_ac!=accent() || g_dev_k!=k){ memset(p,0,(size_t)W*H1*4); cv_init(&c,p,W,H1,W,k,0,0); draw_device(&c);
     int cx=(int)(CW*k)+8; for(int y=H1;y<H;y++) memset(p+(size_t)y*W+cx,0,(size_t)(W-cx)*4);
@@ -271,7 +291,7 @@ static void render(void){
     cv_glow(&c,30,40,180,4,rrad(2),40,AC); cv_glow(&c,30,40,180,4,rrad(2),14,AC); cv_rr(&c,20,40,200,4,rrad(0),solid(AC2));   /* the middle of the line, stretched */
     cv_ellipse_glow(&c,40,110,140,26,WHITE,AC2,.4f,.72f);
     static const char* dg="0123456789 FPS"; (void)dg; for(int i=0;i<10;i++){ char s[2]={(char)('0'+i),0}; cv_text(&c,F_BODY,22,s,20+i*20,170,1,WHITE,0,col_hex(0,1),4); } cv_text(&c,F_BODY,22,"FPS",30,205,1,WHITE,0,col_hex(0,1),4);
-    ui_lock(); memcpy(g_buf[!bk],p,(size_t)W*H*4); ui_unlock(); g_dev_ac=accent(); g_dev_k=k; }
+    ui_lock(); memcpy(g_buf[!bk],p,(size_t)(H1+H2)*W*4); ui_unlock(); g_dev_ac=accent(); g_dev_k=k; }
   for(int y=0;y<H2;y++) memset(p+(size_t)(H1+y)*W,0,(size_t)(CW*k)*4+16);
   cv_init(&c,p+(size_t)H1*W,(int)(CW*k),(int)(CH*k),W,k,CX,CY); draw_content(&c);
   ui_lock(); g_front=bk; g_ver++; g_have=1; ui_unlock(); }
@@ -297,9 +317,13 @@ void overlay_draw(void* lp, int sw, int sh){   /* the presenting thread, under u
     return; }
   if(!g_have) return;
   float k=g_ak, s=fminf(sw/1280.f,sh/720.f), ox=(sw-1280*s)/2, oy=(sh-720*s)/2, H1=floorf(720*k), ex=(int)(CW*k)+8;
-  static int showfps=-1; static u64 chk; { u64 n=plat_ns(); if(showfps<0 || n-chk>250000000ull){ chk=n; showfps=kopt_i("show_fps",0); } }
-  if(showfps){ int f=fps_now(); char b[8]; snprintf(b,sizeof b,"%d",f); float x=ox+14*s;
-    for(int i=0;b[i];i++){ int d=b[i]-'0'; quad(l,x,oy+10*s,20*s,30*s,ex+(10+d*20)*k,H1+155*k,20*k,30*k,0xFFFFFF,1); x+=13*s; } quad(l,x+6*s,oy+10*s,60*s,30*s,ex,H1+190*k,60*k,30*k,0xFFFFFF,1); }
+  (void)fps_now; (void)ex;
+  /* the performance overlay (perf_koppile.c): its card from the strip, in a corner of the game's picture, hidden while
+     the menu is on screen */
+  if(g_st==ST_CLOSED && g_pw_used && g_pps>0){ extern int kperf_place(float s, float* sz, int* corner, float* alpha); float sz, a; int corner;
+    if(kperf_place(s,&sz,&corner,&a)){ float f=s*sz/g_pps, w=g_pw_used*f, h=g_ph_used*f, m=(16-24)*s*sz;   /* 16 from the edge; the picture has a 24 margin */
+      float x= corner&1? ox+1280*s-w-m : ox+m, y= corner&2? oy+720*s-h-m : oy+m;
+      quad(l,x,y,w,h,0,g_ph0,g_pw_used,g_ph_used,0xFFFFFF,a); } }
   if(g_st==ST_CLOSED) { float dt=(plat_ns()-g_closed_t)/1e9f; if(!g_closed_t || dt>.3f) return; }
   float t=(plat_ns()-g_st_t)/1e9f, dim=1, da=1, dsc=1, dty=0, cs=1, cx=1, la=0, lx=1, dota=0; int st=g_st;
   if(st==ST_OPENING || st==ST_OPEN){
@@ -431,7 +455,7 @@ static void pad_tick(void){
 
 void kmenu_tick(void){
   extern int g_snxvk_on; if(!g_snxvk_on) return;
-  static int first=1; if(first){ first=0; g_dirty=1; extern void menu_rows_init(void); menu_rows_init(); { extern void kdisplay_place(HWND,int); extern HWND backend_hwnd(void); if(kopt_i("monitor",0)>0 || kopt_i("window_native",0)) PostMessageA(backend_hwnd(),WM_APP+11,0,0); } }
+  static int first=1; if(first){ first=0; g_dirty=1; extern void menu_rows_init(void); menu_rows_init(); { extern void kperf_start(void); kperf_start(); } { extern void kdisplay_place(HWND,int); extern HWND backend_hwnd(void); if(kopt_i("monitor",0)>0 || kopt_i("window_native",0)) PostMessageA(backend_hwnd(),WM_APP+11,0,0); } }
   { extern void game_tick(void); game_tick(); extern void kpads_tick(void); kpads_tick(); }
   for(; g_et!=g_eh; g_et++){ Ev e=g_ev[g_et%EVN];
     if(e.kind==E_F1){ kmenu_toggle(); continue; } if(g_st==ST_CLOSED || g_st==ST_CLOSING) continue;
@@ -454,4 +478,5 @@ void kmenu_tick(void){
 void kmenu_test(const char* line){ char c[16]; int a=0,b=0; if(sscanf(line,"%*s %15s %d %d",c,&a,&b)<1) return;
   if(!strcmp(c,"toggle")) ev(E_F1,0,0); else if(!strcmp(c,"key")) ev(E_KEY,a,0);
   else if(!strcmp(c,"click")||!strcmp(c,"move")){ float s=fminf(g_winw/1280.f,g_winh/720.f); int x=(int)((g_winw-1280*s)/2+a*s), y=(int)((g_winh-720*s)/2+b*s); ev(E_MOVE,x,y); if(*c=='c'){ ev(E_DOWN,x,y); ev(E_UP,x,y); } }
-  else if(!strcmp(c,"wheel")) ev(E_WHEEL,a,0); }
+  else if(!strcmp(c,"wheel")) ev(E_WHEEL,a,0);
+  else if(!strcmp(c,"f7")){ extern void kperf_cycle(void); kperf_cycle(); } }   /* what F7 does: the overlay's next mode */

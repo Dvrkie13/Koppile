@@ -387,6 +387,17 @@ static int camera_cut(void) {
     return cut;
 }
 
+/* the performance overlay (runtime/perf_koppile.c): the graphics card's own memory, its largest device-local heap */
+u64 kip_vram_total(void) {
+    if (!g_vk.phys) return 0;
+    VkPhysicalDeviceMemoryProperties mp;
+    vkGetPhysicalDeviceMemoryProperties(g_vk.phys, &mp);
+    u64 b = 0;
+    for (u32 i = 0; i < mp.memoryHeapCount; i++)
+        if ((mp.memoryHeaps[i].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) && mp.memoryHeaps[i].size > b) b = mp.memoryHeaps[i].size;
+    return b;
+}
+
 /* ---------------------------------------------------------------- the frames shown */
 typedef struct { Surf s; int made; } KImg;
 #define KQ 4 /* ticks in flight to the presenter */

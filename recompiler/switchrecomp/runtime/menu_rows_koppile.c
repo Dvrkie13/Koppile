@@ -37,7 +37,11 @@ static Row DISPLAY_ROWS[]={
   {R_TOG,"VSync","forced_vsync"},
   {R_SEG,"Aspect ratio","aspect","16:9|Stretch","16:9|stretch"},
   {R_SLD,"Brightness","brightness",NULL,NULL,0,100},
-  {R_TOG,"Show FPS counter","show_fps"},
+  {R_SEG,"Show FPS (F7)","show_fps","Off|Compact|Detailed","0|1|2"},
+  {R_SEG,"Overlay corner","overlay_corner","Top left|Top right|Bottom left|Bottom right","0|1|2|3"},
+  {R_SLD,"Overlay size","overlay_size",NULL,NULL,75,150,"%"},
+  {R_SLD,"Overlay opacity","overlay_opacity",NULL,NULL,40,100,"%"},
+  {R_TOG,"Include overlay in screenshots","overlay_screenshots"},
   {R_END}};
 
 /* ------------------------------------------------------------ Graphics */

@@ -52,12 +52,17 @@ static const char* const g_mix_name[3] = {"buffer copies only", "with buffer-ima
 static u64 g_mix_ns[3], g_mixes[3], g_mix_bytes[3], g_mix_n[3];
 static int g_in_pass;
 
+/* Koppile: the performance overlay (runtime/perf_koppile.c) asks for the passes' times while it shows the GPU's ms,
+   and reads their running total */
+volatile int g_kperf_gpu;
+volatile u64 g_kperf_gpu_ns;
+static int g_broken;
 static int gp_on(void) {
     if (g_on < 0) {
         g_on = g_settings.gpu_profile && g_vk.props.limits.timestampComputeAndGraphics;
         if (g_settings.gpu_profile && !g_on) WARN("vulkan: vk_gpu_profile: the device has no timestamps on its graphics queue\n");
     }
-    return g_on;
+    return !g_broken && (g_on || (g_kperf_gpu && g_vk.props.limits.timestampComputeAndGraphics));
 }
 static GpSlot* gp_slot(void) {
     u32 s = vk_frame_slot();
@@ -68,6 +73,7 @@ static GpSlot* gp_slot(void) {
         if (!g || !VK_OK(vkCreateQueryPool(g_vk.dev, &qi, NULL, &g->pool))) {
             free(g);
             g_on = 0;
+            g_broken = 1;
             return NULL;
         }
         g_slot[s] = g;
@@ -132,7 +138,7 @@ static GpKey* gp_key(const GpPass* p) {
 }
 /* the slot's work is done (frame_recycle, before the slot records again): its times into the sums */
 void vk_gpuprof_frame_done(u32 slot) {
-    GpSlot* g = g_on > 0 ? g_slot[slot] : NULL;
+    GpSlot* g = slot < VK_FRAMES ? g_slot[slot] : NULL; /* Koppile: also while only the overlay asks */
     if (!g || !g->reset) return;
     g->reset = 0;
     if (!g->used) return;
@@ -144,6 +150,7 @@ void vk_gpuprof_frame_done(u32 slot) {
         u64 ns = (u64)((double)(ts[i + 1] - ts[i]) * period);
         GpKey* k = gp_key(&g->pass[i / 2]);
         g_pass_ns += ns;
+        g_kperf_gpu_ns += ns; /* Koppile */
         if (!k) continue;
         k->ns += ns;
         k->passes++;
@@ -170,7 +177,8 @@ void vk_gpuprof_frame_done(u32 slot) {
     if (!last) last = now;
     if (now - last >= 10000000000ull) {
         last = now;
-        gp_report();
+        if (g_on > 0) gp_report(); /* Koppile: the log only for vk_gpu_profile */
+        else memset(g_key, 0, sizeof g_key), g_pass_ns = g_span_ns = g_frames = g_lost = 0;
     }
 }
 static int key_cmp(const void* a, const void* b) {

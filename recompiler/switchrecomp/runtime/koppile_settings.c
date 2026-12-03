@@ -32,9 +32,13 @@ static KOpt g_ko[]={
   {"monitor","Picture","The monitor the game opens on, 0 = the primary one","0"},
   {"aspect","Picture","16:9 = the game's own shape with black bars, stretch = fills the window","16:9"},
   {"brightness","Picture","0 to 100, 50 = as the game made it","50"},
-  {"show_fps","Picture","1 = a small frame counter in the corner","0"},
   {"frame_mode","Motion smoothing","interp = the game runs at its own 30 steps a second and the frames in between are drawn smoothly (fps_mode sets how many).\n;   off = 30 frames a second, as on the console. legacy60 = the old way: the game itself steps 60 or 120 times a second","interp"},
   {"texture_filtering","Picture","Anisotropic filtering: 0 = the game's own, 2, 4, 8 or 16 (after a restart)","16"},
+  {"show_fps","Performance overlay","F7 cycles it: 0 = off, 1 = compact (the frames shown a second), 2 = detailed (lows, frame times,\n;   the game's ticks and this PC's CPU, GPU and memory)","0"},
+  {"overlay_corner","Performance overlay","0 = top left, 1 = top right, 2 = bottom left, 3 = bottom right","1"},
+  {"overlay_size","Performance overlay","75 to 150 (%)","100"},
+  {"overlay_opacity","Performance overlay","40 to 100 (%)","90"},
+  {"overlay_screenshots","Performance overlay","1 = F3 screenshots show the overlay too","0"},
 #include "game_options_koppile.h"
 };
 #define NKO ((int)(sizeof g_ko/sizeof g_ko[0]))

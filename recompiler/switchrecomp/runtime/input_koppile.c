@@ -63,7 +63,7 @@ static const char g_default_bindings[]=
   "#   Up Down Left Right (arrows), Insert Delete Home End PageUp PageDown, F2 F6 F9 F10 F12, Num0-Num9,\n"
   "#   Comma Period Minus Equals Semicolon Slash Backquote LBracket Backslash RBracket Quote,\n"
   "#   MouseLeft MouseRight MouseMiddle Mouse4 Mouse5 WheelUp WheelDown.\n"
-  "# F1, F3, F4, F5, F7, F8 and F11 belong to the runtime (help, screenshot, frame limit, dumps, recording, fullscreen).\n"
+  "# F1, F3, F4, F5, F7, F8, F9 and F11 belong to the runtime (help, screenshot, frame limit, dumps, overlay, capture, recording, fullscreen).\n"
   "\n"
   "[keys]\n"
   "MoveUp = W\n"
@@ -200,7 +200,7 @@ void kin_ini_write(FILE* f){
   fprintf(f,";   Up Down Left Right (arrows), Insert Delete Home End PageUp PageDown, F2 F6 F9 F10 F12, Num0-Num9,\n");
   fprintf(f,";   Comma Period Minus Equals Semicolon Slash Backquote LBracket Backslash RBracket Quote,\n");
   fprintf(f,";   MouseLeft MouseRight MouseMiddle Mouse4 Mouse5 WheelUp WheelDown. Leave a value empty for no key.\n");
-  fprintf(f,";   F1, F3, F4, F5, F7, F8 and F11 belong to the runtime (help, screenshot, frame limit, dumps, recording, fullscreen).\n");
+  fprintf(f,";   F1, F3, F4, F5, F7, F8, F9 and F11 belong to the runtime (help, screenshot, frame limit, dumps, overlay, capture, recording, fullscreen).\n");
   for(int t=0;t<T_N;t++){ char line[200]; int o=0; line[0]=0;
     for(int k=0;k<MAXK && g_bind[t][k];k++){ char b[4]; o+=snprintf(line+o,sizeof line-o,"%s%s",k?", ":"",key_name(g_bind[t][k],b)); }
     fprintf(f,"%s=%s\n",t_names[t],line); }

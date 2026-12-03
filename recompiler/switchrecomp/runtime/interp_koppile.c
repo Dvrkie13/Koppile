@@ -55,7 +55,11 @@ static void mark_fn(void* a){ KMark* k=(KMark*)a; extern void snxv_kip_frame(u32
   snxv_kip_frame(k->seq,k->addr,k->w,k->h);
   void* img[8]; if(snxv_kip_images(k->seq,img,8,0) && !InterlockedExchange(&k->freed,1)){ VpJob j; memset(&j,0,sizeof j); j.slot=k->slot; vi_job_release(&j); } }
 /* QueueBuffer: the game has submitted all of this frame's commands. The tick's number (0: no mark) */
+volatile DWORD g_kperf_game_tid;   /* the thread that presents (the game's main loop), for the overlay's Game ms */
+/* the overlay: fn on the GPU thread, behind the game's work there. 0 = no channel yet */
+int kip_gpu_post(void (*fn)(void*), void* a){ if(!g_nich) return 0; extern void snxv_gpu_call(void (*)(void*), void*, const u32*, u32); snxv_gpu_call(fn,a,g_ich,(u32)g_nich); return 1; }
 u32 kip_queue(u32 nvmap_id, u32 offset, u32 w, u32 h, u32 slot){ static u32 seq; extern int g_snxvk_on; extern u64 nvmap_addr_by_id(u32);
+  g_kperf_game_tid=GetCurrentThreadId();
   static int init; if(!init){ init=1; interp_apply(); }   /* the defaults, when the .ini names neither */
   if((!snxv_g_kip_on && !g_kip_dumping) || !g_snxvk_on || !g_nich) return 0;
   u64 a=nvmap_addr_by_id(nvmap_id); if(!a) return 0;
@@ -90,7 +94,7 @@ int kip_show(const VpJob* j){
     if(i<n-1 && !g_kip_shots[0]){ void* nx[8]; if(snxv_kip_images(j->kseq+1,nx,8,0)) continue; }   /* behind (the next tick is ready): straight to this one's own frame */
     if(next && now<next && next-now<tick) plat_sleep_ns((i64)(next-now));
     now=plat_ns();
-    snxv_kip_present_surf(img[i],j->w,j->h,j->crop,j->transform); g_kip_shown++;
+    snxv_kip_present_surf(img[i],j->w,j->h,j->crop,j->transform); g_kip_shown++; { extern void kperf_present(void); kperf_present(); }
     if(g_kip_shots[0]){ extern u64 snxvk_screenshot(const char*); char p[200]; snprintf(p,sizeof p,"captures/%s_%d%d.ppm",g_kip_shots,g_kip_shot_t,i); snxvk_screenshot(p); if(i==n-1 && ++g_kip_shot_t==3) g_kip_shots[0]=0; }
     next= (next && now<next+step)? next+step : now+step; }
   { static u64 t0, s0, k0; u64 now=plat_ns(); if(!t0){ t0=now; s0=g_kip_shown; k0=snxv_g_kip_stats[0]; }

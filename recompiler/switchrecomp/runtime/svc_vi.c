@@ -42,7 +42,7 @@ static void present_slot(int i){
   Slot* s=&slots[i]; if(!s->used) return;
   extern void vi_show_buffer(u32 nvmap_id, u32 offset, u32 w, u32 h, u32 pitch, u32 layout, u32 bhl, u32 fmt);
   vi_show_buffer(s->nvmap_id,s->offset,s->w,s->h,s->pitch,s->layout,s->bhl,s->afmt);
-  g_present_count++;
+  g_present_count++; { extern void kperf_present(void); kperf_present(); }   /* Koppile: the overlay */
 }
 
 /* Koppile, on the presenter thread: the frame is shown and its buffer is free again */

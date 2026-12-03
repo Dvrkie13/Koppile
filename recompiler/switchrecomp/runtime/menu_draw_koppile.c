@@ -176,8 +176,13 @@ static Glyph* glyph(int font, int px, u32 cp){
 static const char* utf8(const char* s, u32* cp){ const u8* p=(const u8*)s; if(*p<0x80){ *cp=*p; return s+1; }
   if(*p<0xE0){ *cp=(p[0]&31)<<6|(p[1]&63); return s+2; } *cp=(p[0]&15)<<12|(p[1]&63)<<6|(p[2]&63); return s+3; }
 static float textpx(int font, int px, const char* s, float sp){ float w=0; while(*s){ u32 cp; s=utf8(s,&cp); Glyph* g=glyph(font,px,cp); if(g) w+=g->adv+sp; } return w; }
-float cv_text_w(int font, float size, const char* s, float sp, float k){ return textpx(font,(int)(size*k+0.5f),s,sp*k)/k; }
+/* the glyph cache and GDI's DC are shared: the menu (frontend thread) and the performance overlay (its own thread) */
+static SRWLOCK g_tlk=SRWLOCK_INIT;
+float cv_text_w(int font, float size, const char* s, float sp, float k){ AcquireSRWLockExclusive(&g_tlk); float r=textpx(font,(int)(size*k+0.5f),s,sp*k)/k; ReleaseSRWLockExclusive(&g_tlk); return r; }
+static float cv_text_(Cv* c, int font, float size, const char* s, float x, float y, int align, Col q, float sp, Col gl, float blur);
 float cv_text(Cv* c, int font, float size, const char* s, float x, float y, int align, Col q, float sp, Col gl, float blur){
+  AcquireSRWLockExclusive(&g_tlk); float r=cv_text_(c,font,size,s,x,y,align,q,sp,gl,blur); ReleaseSRWLockExclusive(&g_tlk); return r; }
+static float cv_text_(Cv* c, int font, float size, const char* s, float x, float y, int align, Col q, float sp, Col gl, float blur){
   int px=(int)(size*c->k+0.5f); Face* f=face(font,px); float w=textpx(font,px,s,sp*c->k), X=(x-c->ox)*c->k, Y=(y-c->oy)*c->k+(f->asc-f->desc)*0.5f;
   if(align==1) X-=w*0.5f; else if(align==2) X-=w;
   int cx0=(int)floorf((c->c0-c->ox)*c->k), cy0=(int)floorf((c->d0-c->oy)*c->k), cx1=(int)ceilf((c->c1-c->ox)*c->k), cy1=(int)ceilf((c->d1-c->oy)*c->k);

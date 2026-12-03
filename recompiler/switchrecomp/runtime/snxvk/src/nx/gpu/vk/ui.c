@@ -217,6 +217,42 @@ static void atlas_upload(VkCommandBuffer cb) {
     LOG("vulkan: the on-screen controls' atlas is %dx%d\n", w, h);
 }
 
+/* Koppile: only a rectangle of the atlas changed (the performance overlay's card, runtime/menu_koppile.c): that
+   rectangle alone, into the atlas already on the GPU (under ui_lock) */
+const u32* ui_atlas_part(int* x, int* y, int* w, int* h, int* stride);
+void ui_atlas_part_done(void);
+static void atlas_part(VkCommandBuffer cb) {
+    int x, y, w, h, stride;
+    const u32* px = ui_atlas_part(&x, &y, &w, &h, &stride);
+    if (!px) return;
+    ui_atlas_part_done();
+    if (!g_atlas || w <= 0 || h <= 0 || x < 0 || y < 0 || (float)(x + w) > g_atlas_w || (float)(y + h) > g_atlas_h) return;
+    VkBuffer buf;
+    VmaAllocation mem;
+    VmaAllocationInfo info;
+    VkBufferCreateInfo bci = {.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
+                              .size = (VkDeviceSize)w * (VkDeviceSize)h * 4,
+                              .usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+                              .sharingMode = VK_SHARING_MODE_EXCLUSIVE};
+    VmaAllocationCreateInfo bai = {.flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT |
+                                            VMA_ALLOCATION_CREATE_MAPPED_BIT,
+                                   .usage = VMA_MEMORY_USAGE_AUTO};
+    if (!VK_OK(vmaCreateBuffer(g_vk.vma, &bci, &bai, &buf, &mem, &info))) return;
+    for (int r = 0; r < h; r++) memcpy((u8*)info.pMappedData + (size_t)r * w * 4, px + (size_t)r * stride, (size_t)w * 4);
+    vmaFlushAllocation(g_vk.vma, mem, 0, VK_WHOLE_SIZE);
+    vk_defer_buffer(buf, mem);
+    VkBufferImageCopy copy = {.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
+                              .imageOffset = {x, y, 0},
+                              .imageExtent = {(u32)w, (u32)h, 1}};
+    vk_barrier(cb, g_atlas, VK_IMAGE_ASPECT_COLOR_BIT, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
+               VK_ACCESS_2_SHADER_SAMPLED_READ_BIT, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+               VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+    rec_CmdCopyBufferToImage(cb, buf, g_atlas, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copy);
+    vk_barrier(cb, g_atlas, VK_IMAGE_ASPECT_COLOR_BIT, VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
+               VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
+               VK_ACCESS_2_SHADER_SAMPLED_READ_BIT, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+}
+
 /* the swapchain image's view, made once per image */
 static VkImageView sc_view(VkImage sc) {
     u32 i;
@@ -266,6 +302,7 @@ void vk_ui_draw(VkCommandBuffer cb, VkImage sc, const int safe[4]) {
     if (!layout_make()) return;
     ui_lock();
     atlas_upload(cb);
+    atlas_part(cb); /* Koppile */
     /* the screen before the game starts, under the menu, hides the on-screen controls: they aren't drawn under it,
        where they would take quads for nothing (nor do they take fingers then, sdl3.c's press_event) */
     if (prepare_screen_shown())

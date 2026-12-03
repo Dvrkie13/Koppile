@@ -272,7 +272,7 @@ static const IniOpt INI_AUDIO[]={
   {"audio_slowdown","1","1 = slow live audio smoothly when the PC cannot keep up; retain every queued sample (F1)"},
   {NULL,NULL,NULL}};
 static const IniOpt INI_REC[]={
-  {"smooth_recording","1","1 = F7 recordings are always smooth: the game runs in slow motion while recording\n;   if the PC can't keep up, but the exported video plays at normal speed with no stutter"},
+  {"smooth_recording","1","1 = F9 recordings are always smooth: the game runs in slow motion while recording\n;   if the PC can't keep up, but the exported video plays at normal speed with no stutter"},
   {"recording_fps","60","FPS of the exported video (constant)"},
   {NULL,NULL,NULL}};
 
@@ -299,7 +299,7 @@ void ini_write(void){
   fprintf(f,";  Edit a value and save: most settings apply live while the game runs\n");
   fprintf(f,";  (docked, language, fullscreen and frame generation apply on restart).\n");
   fprintf(f,";  Keys in game: F1 help, F3 screenshot, F4 FPS limit, F5 trace,\n");
-  fprintf(f,";  F7 record video, F8 full-res screenshot, F11 fullscreen.\n");
+  fprintf(f,";  F7 performance overlay, F8 full-res screenshot, F9 record video, F11 fullscreen.\n");
   fprintf(f,"; =====================================================================\n");
   for(int s=0;INI_SECS[s].title;s++){
     fprintf(f,"\n[%s]\n",INI_SECS[s].title);

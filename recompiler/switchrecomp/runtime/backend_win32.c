@@ -213,7 +213,7 @@ static const char* const cw_keys[][2]={
   {"L  R  ZL  ZR","Q  E  1  3"}, {"+  -","Enter  Backspace"}, {"Controller","Xbox (XInput) pad"}};
 static const char* const cw_fkeys[][2]={
   {"F1","This page"}, {"F3","Screenshot"}, {"F4","FPS limit on/off"}, {"F5","Diagnostic trace"},
-  {"F7","Record video"}, {"F8","Full resolution capture"}, {"F11","Fullscreen"}, {"Esc","Quit the game"}};
+  {"F7","Performance overlay"}, {"F8","Full resolution capture"}, {"F9","Record video"}, {"F11","Fullscreen"}, {"Esc","Quit the game"}};
 static int cw_sel;
 /* the renderer row: picked here, used from the next start (the game restarts when the page closes) */
 static int cw_vk_pick=-1;
@@ -267,7 +267,7 @@ static void cw_paint(HWND h){
   cw_text(dc,fs,"KEYBOARD",64,ky,300,24,DT_LEFT,dim); cw_text(dc,fs,"KEYS",410,ky,300,24,DT_LEFT,dim);
   for(int i=0;i<7;i++){ int y=ky+28+i*28;
     cw_text(dc,fs,cw_keys[i][0],64,y,120,28,DT_LEFT,text); cw_text(dc,fs,cw_keys[i][1],170,y,220,28,DT_LEFT,accent); }
-  for(int i=0;i<8;i++){ int y=ky+28+i*28;
+  for(int i=0;i<(int)(sizeof cw_fkeys/sizeof cw_fkeys[0]);i++){ int y=ky+28+i*28;
     cw_text(dc,fs,cw_fkeys[i][0],410,y,50,28,DT_LEFT,accent); cw_text(dc,fs,cw_fkeys[i][1],460,y,260,28,DT_LEFT,text); }
   cw_rect(dc,30,CW_H-60,CW_W-60,1,text);
   int x=cw_hint(dc,fk,fb,CW_W-40,CW_H-30,"A","Change");
@@ -349,12 +349,13 @@ static LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM w, LPARAM l){
   case WM_KEYDOWN:
     /* a held key auto repeats (bit 30), the one shot actions below only fire on the first press or holding F7
        would start and stop the recording every frame */
-    if((l&(1<<30)) && (w==VK_ESCAPE||w==VK_F1||w==VK_F3||w==VK_F4||w==VK_F5||w==VK_F7||w==VK_F8||w==VK_F11)) return 0;
+    if((l&(1<<30)) && (w==VK_ESCAPE||w==VK_F1||w==VK_F3||w==VK_F4||w==VK_F5||w==VK_F7||w==VK_F8||w==VK_F9||w==VK_F11)) return 0;
     if(w==VK_ESCAPE && !g_kin){ g_quit=1; return 0; }   /* with Koppile input Esc is a binding (Plus) */
     if(w==VK_F11){ set_fullscreen(!g_fullscreen); return 0; }
     if(w==VK_F1){ show_controls(); return 0; }
     if(w==VK_F3){ g_shot_req=1; return 0; }
-    if(w==VK_F7){ g_rec_toggle=1; return 0; }
+    if(w==VK_F7){ extern void kperf_cycle(void); kperf_cycle(); return 0; }   /* Koppile: the performance overlay */
+    if(w==VK_F9){ g_rec_toggle=1; return 0; }   /* Koppile: recording moved here from F7 */
     if(w==VK_F8){ extern volatile int g_shot8_req; g_shot8_req=1; return 0; }
     if(w==VK_F5){ extern void gpu_gl_dump_rts(void); extern void kernel_dump_threads(void); extern __thread FILE* g_log_redirect;
       CreateDirectoryA("captures",NULL); FILE* f=fopen("captures/threads.txt","w");   /* written next to the trace */
@@ -370,7 +371,7 @@ static LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM w, LPARAM l){
       InterlockedExchangeAdd(&g_mouse_dx,raw.data.mouse.lLastX); InterlockedExchangeAdd(&g_mouse_dy,raw.data.mouse.lLastY);
     }break;
   }
-  case WM_APP+8: { char t[300]; if(w) snprintf(t,sizeof t,"%s  |  RECORDING (F7 to stop)",g_title); else snprintf(t,sizeof t,"%s  |  Video saved in the recordings folder",g_title); SetWindowTextA(h,t); return 0; }
+  case WM_APP+8: { char t[300]; if(w) snprintf(t,sizeof t,"%s  |  RECORDING (F9 to stop)",g_title); else snprintf(t,sizeof t,"%s  |  Video saved in the recordings folder",g_title); SetWindowTextA(h,t); return 0; }
   case WM_APP+7: { char t[160]; if(w) snprintf(t,sizeof t,"%s  |  LSFG ON x%d (frame generation)",g_title,(int)l); else snprintf(t,sizeof t,"%s  |  LSFG standby",g_title); SetWindowTextA(h,t); return 0; }
   case WM_MOUSEWHEEL: if(g_kin) kin_wheel(GET_WHEEL_DELTA_WPARAM(w)); return 0;
   case WM_SETCURSOR: if((g_fullscreen || (MOUSE_ON() && !g_controls_open && GetForegroundWindow()==h)) && LOWORD(l)==HTCLIENT){ SetCursor(NULL); return TRUE; } break;
@@ -563,8 +564,8 @@ void video_poll(void){
 void frontend_frame(void){
   extern u64 gpu_gl_screenshot(const char* path);
   if(g_shot_req){ g_shot_req=0; char p[MAX_PATH]; SYSTEMTIME t; GetLocalTime(&t); CreateDirectoryA("captures",NULL);
-    snprintf(p,sizeof p,"captures/screenshot_%04d%02d%02d_%02d%02d%02d",t.wYear,t.wMonth,t.wDay,t.wHour,t.wMinute,t.wSecond); gpu_gl_screenshot(p); }
-  if(g_ctrl_shot[0]){ char p[128]; snprintf(p,sizeof p,"%s",g_ctrl_shot); g_ctrl_shot[0]=0; CreateDirectoryA("captures",NULL); gpu_gl_screenshot(p); }
+    snprintf(p,sizeof p,"captures/screenshot_%04d%02d%02d_%02d%02d%02d",t.wYear,t.wMonth,t.wDay,t.wHour,t.wMinute,t.wSecond); gpu_gl_screenshot(p); { extern void kperf_screenshot(const char*); kperf_screenshot(p); } }
+  if(g_ctrl_shot[0]){ char p[128]; snprintf(p,sizeof p,"%s",g_ctrl_shot); g_ctrl_shot[0]=0; CreateDirectoryA("captures",NULL); gpu_gl_screenshot(p); { extern void kperf_screenshot(const char*); kperf_screenshot(p); } }
   { /* test aid: SWR_SHOT_AT=ms,ms,... takes captures/at_<segment>_<ms> at those times; '|' starts the next
        script segment (SWR_ANCHORS), like --script */
     static u64 taken; const char* at=getenv("SWR_SHOT_AT");

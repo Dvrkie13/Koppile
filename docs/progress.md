@@ -2,6 +2,10 @@
 
 Read this at the start of every session; update it at the end (what changed, what's broken, next step). `docs/HANDOFF.md` is the source of truth.
 
+## 2026-12-03: 144, the display's rate, and a speed trace (the second FPS prompt)
+
+**Note before the change (SwitchRecomp):** `main.c`'s help text for `fps_mode` in Koppile.ini gains the new values (90, 144, display). Nothing else in vendored code: the rates, the fractional frames per tick and the `KOPPILE_TRACE=perf` log are in our own files (`runtime/interp_koppile.c`, `runtime/snxvk/src/nx/gpu/vk/interp_koppile.c`, `runtime/perf_koppile.c`).
+
 ## 2026-12-03 (overnight): the performance overlay (Part 2 of docs/settings/FPS_AND_FRAMERATE_PROMPT.md)
 
 **Note before the change (SwitchRecomp and the Vulkan renderer):** the overlay is drawn in our own file (`runtime/perf_koppile.c`, with the menu's rasterizer) on a low-priority thread. Three small hooks in vendored code:

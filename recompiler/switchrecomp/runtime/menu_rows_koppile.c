@@ -32,7 +32,7 @@ static Row DISPLAY_ROWS[]={
   {R_SEG,"Window mode",NULL,"Windowed|Borderless",NULL,0,0,NULL,0,wm_get,wm_set},
   {R_SEL,"Resolution",NULL,"Native (match monitor)|1280 \xC3\x97 720|1600 \xC3\x97 900|1920 \xC3\x97 1080|2560 \xC3\x97 1440|3840 \xC3\x97 2160",NULL,0,0,NULL,0,res_get,res_set},
   {R_SEL,"Monitor",NULL,g_monopts,NULL,0,0,NULL,0,mon_get,mon_set},
-  {R_SEG,"Frame rate","fps_mode","30|60|120|144|Display|Uncapped","30|60|120|144|display|uncapped"},
+  {R_SEL,"Frame rate","fps_mode","30|60|90|120|144|165|240|Uncapped|Match display","30|60|90|120|144|165|240|uncapped|display"},
   {R_SEG,"Motion smoothing","frame_mode","Off|On","off|interp"},
   {R_TOG,"VSync","forced_vsync"},
   {R_SEG,"Aspect ratio","aspect","16:9|Stretch","16:9|stretch"},

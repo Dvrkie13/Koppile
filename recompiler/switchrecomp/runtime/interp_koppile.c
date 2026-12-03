@@ -5,7 +5,7 @@
    tick's commands, and the presenter thread's part (showing the tick's images 1/m of a tick apart). The renderer's
    side (logging, replays, interpolation) is runtime/snxvk/src/nx/gpu/vk/interp_koppile.c.
 
-     fps_mode     30 / 60 / 90 / 120 / 144 (any rate 30-240) / display (the monitor's refresh rate) / uncapped (240):
+     fps_mode     30 / 60 / 90 / 120 / 144 (any rate 30-240) / display (the monitor's refresh rate, halved until it is 240 or less) / uncapped (240):
                   the frames shown a second. Rates that aren't a multiple of 30 work too: each frame sits at its own
                   point between two ticks
      frame_mode   interp (default) = the game at 30, the frames in between interpolated ("Motion smoothing" on)
@@ -36,7 +36,8 @@ static int display_hz(void){ static int hz; static u64 at;
 /* the frames shown a second the settings ask for (the overlay's target) */
 int kip_target_fps(void){
   if(g_kframe_mode==0) return 30; if(g_kframe_mode==2) return g_fps_mode;
-  int f= g_kfps==0? 240 : g_kfps<0? display_hz() : g_kfps; return f<30? 30 : f>240? 240 : f; }
+  int f= g_kfps==0? 240 : g_kfps; if(g_kfps<0){ f=display_hz(); while(f>240) f/=2; }   /* display: its rate, or half of it (a third...) above 240 */
+  return f<30? 30 : f>240? 240 : f; }
 static void interp_apply(void){
   g_fps_mode= g_kframe_mode==2? (g_kfps==30? 30 : g_kfps>0 && g_kfps<=90? 60 : 120) : 30;   /* legacy60 knows 60 and 120 only */
   float r= kip_target_fps()/30.f;

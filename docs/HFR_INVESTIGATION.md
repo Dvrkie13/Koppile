@@ -65,6 +65,70 @@ That is the `frame_mode=legacy60` path, kept behind the flag.
 
 Each of these was found one at a time, and `docs/research.md` lists what is known to be still wrong at 60 (enemies' own per-frame accelerations, unnamed counters, float frame counts). That is why the literal path doesn't scale to 120 or 144.
 
+## Ghosting above 30 (2026-12-03)
+
+**Culprit:** not a post-process pass by itself, but render targets that **carry over from one tick to the next**. The game's own frame samples targets it drew the tick before. With interpolation on, the in-between replays draw into those same targets, so the game's next frame read a replay's picture instead of its own last tick.
+
+How it was found:
+
+- Every render-target sample was logged with the tick and pass that last wrote the target (`hfr rtlog <ticks>`; `kip_wtag` on each surface, set in `vk_surf_wrote`).
+- Turning replays off (`hfr norep 1`) at 60 gives the 30 picture back. So the replays, not the interpolation maths, were the cause.
+
+The targets read across ticks (formats as the GPU sees them):
+
+| Size | What it is (by its use) |
+|---|---|
+| 4x1 (three pairs) | light adaptation / exposure, read and written each tick |
+| 256x256 ping-pong pair | a blur or bloom history |
+| 48x48 and 16x8 | luminance reductions |
+
+**Fix** (`runtime/snxvk/src/nx/gpu/vk/interp_koppile.c`, `hist_save`/`hist_restore`):
+
+- The runtime learns which targets the game's own frame reads after a replay wrote them in an earlier tick (`kip_rt_sampled`).
+- It copies them before the tick's replays and puts them back after. So the game always reads its own last tick, as at 30.
+- After the fix, 0 of 3,656 own-frame samples read a replay's picture, against hundreds before.
+
+What this does not settle:
+
+- **The owner's crisp double image wasn't reproduced** in captures, before or after the fix. A screen recording at 60 from the owner's PC is the next thing to compare with.
+- The title's warm vs green tint changes from boot to boot. It is the title's own lighting, not this bug.
+- The game's own temporal blends weren't touched. Logic stays at 30, so they keep their 30 FPS weights, and `w = 1-(1-w30)^(30*dt)` isn't needed.
+- `frame_mode=legacy60` (the literal patches) also looked ghosted once. It runs the game's temporal effects twice per 30 FPS of time. Not fixed: it's the old path, kept behind the flag.
+
+Screenshots at 30/60/120/144 (title, after the fix, plus one before at 60) are in `docs/hfr_shots/`. That folder is git-ignored because they're game pictures.
+
+## The frame loop (Step 2)
+
+- The present interval is set once at boot (`+0x10C56B0`) and never changed or read (table above).
+- The frame loop is `+0x8CD8`. It reads the clock, calls the frame's work (vfunc `+0x90`) and stores the measured frame length, which nothing reads.
+- The frame's work both updates and draws. Its present is at `+0x956C` (`nvnQueuePresentTexture`).
+- **The split between update and draw inside vfunc `+0x90` was not traced.** Route 3B doesn't need it: it replays the draw's GPU commands rather than calling the game's draw code again.
+
+## Step 3 (one real dt) or 3B (interpolation)? 3B.
+
+Step 3, one host-written `koppile_dt` that every literal reads, can't be made correct for this game:
+
+- **Integer frame counts.** About 343 named values count 30 FPS frames (waits, cooldowns, rests), plus unnamed counters in creature behaviour trees. Some come from creature data files. At 144 (4.8 frames a tick), an integer count can't be scaled. A wait of 7 frames becomes 33.6, and rounding drifts timing per creature.
+- **Thousands of sites.** Over 3,700 per-frame increments (`+= 1`, `frame += rate`, countdowns), 152 `#30.0` immediates, 16 built 1/30s, 69 literal-pool words. Each would need its own patch, checked one at a time. The 60 FPS literal path took weeks for 2x and still has known wrong spots (`docs/research.md`).
+- **Per-frame blends and accelerations** (camera smoothing, enemies' own accelerations) need their own `1-(1-w)^k` per site.
+
+So the `dtkeep` bisect, the variable-dt pacer and the physics stress at 1/240, 1/144 and 1/120 weren't built. They'd test a path that can't ship.
+
+Route 3B is what Koppile does: logic at 30 ticks a second and in-betweens drawn by replaying each tick's GPU commands with constants interpolated. It's the LAS interp.c idea, done at the GPU-command level because the game's draw code can't be called twice.
+
+- **The camera is never interpolated alone.** The objects' matrices and bones are interpolated with it, or the world would judder against the camera.
+- **Draw matches:**
+
+| Place | Matched |
+|---|---|
+| Title | 99.6% |
+| Mission stage 1 | 97.1% |
+| Story area | about 88.7% |
+
+The Story area is below the 95% target. Its unmatched draws are mostly particles and sprites made anew each tick, which show at 30 (`docs/HFR_KNOWN_ISSUES.md`).
+
+**Physics cap: not needed.** Physics and all game logic stay at 1/30 at every frame rate.
+
 ## Decision
 
 - **Render interpolation, game logic at 30.** This is `frame_mode=interp` (the default since 2026-12-02): `runtime/interp_koppile.c` and `runtime/snxvk/src/nx/gpu/vk/interp_koppile.c`. Known leftovers are in `docs/HFR_KNOWN_ISSUES.md`.

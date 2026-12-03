@@ -142,6 +142,21 @@ static void sizes_apply(void){
     float k= v->cls==C_PIK? g_pik : v->cls==C_CAP? g_cap : g_enemy, want=v->base*k; if(k==1 && v->wrote==0) continue;
     if(cur!=want){ wf(v->m+0x64,want); wf(v->m+0x68,want); wf(v->m+0x6C,want); } v->wrote= k==1? 0 : want; } }
 
+/* KOPPILE_TRACE=perf: the captains' ground positions (x, z of the position record at +0x40, +0x60; up is +0x50), for
+   their speed. Its own short list, found again when it goes stale, so it never touches the size options' list. Returns
+   how many it wrote (at most max) */
+int captains_xz(float* xz, int max){
+  static u32 cm[8]; static int nc; static u64 last;
+  int ok=0; for(int i=0;i<nc;i++) if(readable(cm[i],0xA0) && gr32(cm[i])==g_base+0x16D7C44u && is_cap(cm[i])) ok++;
+  u64 now=plat_ns(); if((!nc || ok<nc) && now-last>3000000000ull){ last=now; nc=0;
+    for(u64 a=0x10000000u; a<0xC0000000u && nc<8; ){ MemBlock mb; mem_query(a,&mb); if(!mb.size) break;
+      if(mb.state!=MS_FREE && mb.state!=MS_IO && (mb.perm&PERM_W))
+        for(u64 p=mb.addr; p+0x20<=mb.addr+mb.size && nc<8; p+=4){ if(gr32(p)!=0x3E99999Au) continue; u32 dt=gr32(p+4); if(dt!=0x3D088889u && dt!=0x3C888889u && dt!=0x3C088889u) continue; if(p<mb.addr+0x7C) continue;
+          u32 m=(u32)p-0x7C, ow=0; if(gr32(m)!=g_base+0x16D7C44u) continue; if(classify(m,&ow)==C_CAP) cm[nc++]=m; }
+      a=mb.addr+mb.size; } }
+  int n=0; for(int i=0;i<nc && n<max;i++){ if(!readable(cm[i],0xA0) || gr32(cm[i])!=g_base+0x16D7C44u) continue; xz[2*n]=rf(cm[i]+0x40); xz[2*n+1]=rf(cm[i]+0x60); n++; }
+  return n; }
+
 /* a captain's health is at +0x3A8 of their object and its most at +0x3AC: kept full */
 static void captains_hold(void){ for(int i=0;i<g_nm;i++){ if(g_m[i].cls!=C_CAP || !readable(g_m[i].owner,0x400) || gr32(g_m[i].owner)!=g_base+0x16E3160u) continue; u32 a=g_m[i].owner+0x3A8; float f=rf(a), mx=rf(a+4); if(mx>=1 && mx<=2000 && f>0 && f<mx) wf(a,mx); } }
 /* low gravity: thrown Pikmin cover their path a share at a time, read from four constants in the code (docs/research.md) */

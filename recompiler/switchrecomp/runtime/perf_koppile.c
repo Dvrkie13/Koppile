@@ -259,25 +259,41 @@ static DWORD WINAPI perf_thread(void* p){ (void)p;
     frames(); draw();
     Sleep(g_mode==2? 125 : 250); }
   return 0; }
-/* KOPPILE_TRACE=perf (a comma list; "perf" turns this on): every 5 s, how fast the game runs against the wall clock.
-   Game time two ways: the game's ticks / 30, and its own clock (GameTimerMgr: the elapsed fraction +68 of a length in
-   minutes +228; a mission's timer, or the day in Story), which stops while the game is paused. Totals since the start
-   only count spans where the clock ran from start to end, so pauses and loads don't count against it. */
+/* KOPPILE_TRACE=perf (a comma list; "perf" turns this on): every 120 presents, how fast the game runs against the wall
+   clock. Game time two ways: the game's ticks / 30, and its own clock (GameTimerMgr: the elapsed fraction +68 of a length
+   in minutes +228; a mission's timer, or the day in Story), which stops while the game is paused. The captains' fastest
+   ground speed in units a second of wall time (160 walking at 30 FPS). Present evenness: the 99th percentile of the
+   span's present intervals against the target's. Totals since the start only count spans where the clock ran from
+   start to end, so pauses and loads don't count against it. */
 static float trace_rf(u32 a){ float f; memcpy(&f,GP(a),4); return f; }
+static int cmp_u32a(const void* a, const void* b){ u32 x=*(const u32*)a, y=*(const u32*)b; return x<y? -1 : x>y; }
 static DWORD WINAPI trace_thread(void* p){ (void)p;
   SetThreadPriority(GetCurrentThread(),THREAD_PRIORITY_BELOW_NORMAL);
-  extern volatile u64 g_present_n; extern u32 game_timer_mgr(u32); extern u32 game_base(void); extern int kip_target_fps(void);
+  extern volatile u64 g_present_n; extern u32 game_timer_mgr(u32); extern u32 game_base(void); extern int kip_target_fps(void); extern int captains_xz(float*,int);
   u64 t=plat_ns(), n=g_present_n; LONG f=g_prn; u32 obj=0; double gs=-1, run_wall=0, run_game=0, run_ticks=0; int ran=0;
-  for(;;){ Sleep(5000);
+  float cxz[16]; int nc=0; static u32 iv[256];
+  for(;;){
+    while(g_prn-f<120 && plat_ns()-t<10000000000ull) Sleep(20);   /* 120 presents, or 10 s while nothing is shown */
     u64 t1=plat_ns(), n1=g_present_n; LONG f1=g_prn; double dt=(t1-t)/1e9, ticks=(double)(n1-n);
     double gs1=-1; u32 base=game_base(), o= base? game_timer_mgr(base) : 0;
     if(o){ float fr=trace_rf(o+68), len=trace_rf(o+228); if(fr>=0 && fr<=1.5f && len>0 && len<1e6f) gs1=(double)fr*len*60.0; }
     double dg= (o && o==obj && gs>=0 && gs1>=0)? gs1-gs : -1;
     if(dg>0.01 && ran){ run_wall+=dt; run_game+=dg; run_ticks+=ticks; }   /* the span before ran too: the clock ran all through this one */
     ran= dg>0.01;
-    char b[160]; if(dg>=0) snprintf(b,sizeof b,"game clock %.2f s (x%.3f)",dg,dg/dt); else snprintf(b,sizeof b,"game clock not running or not found");
-    LOG("perf: %.1f s: %.1f game ticks a second (game time by ticks x%.3f), %.1f frames shown (target %d); %s; since the start, while the clock ran: %.1f s of game clock in %.1f s (x%.4f), by ticks x%.4f\n",
-        dt,ticks/dt,ticks/30.0/dt,(f1-f)/dt,kip_target_fps(),b,run_game,run_wall,run_wall>0? run_game/run_wall : 0.0,run_wall>0? run_ticks/30.0/run_wall : 0.0);
+    /* the captains' fastest ground speed over the span */
+    float c1[16]; int n1c= base? captains_xz(c1,8) : 0; double sp=-1;
+    if(n1c && n1c==nc) for(int i=0;i<nc;i++){ double dx=c1[2*i]-cxz[2*i], dz=c1[2*i+1]-cxz[2*i+1], v=sqrt(dx*dx+dz*dz)/dt; if(v<5000 && v>sp) sp=v; }
+    memcpy(cxz,c1,sizeof c1); nc=n1c;
+    /* present intervals over the span */
+    int ni=0; LONG lo= f1-(LONG)(sizeof iv/sizeof *iv)>f? f1-(LONG)(sizeof iv/sizeof *iv) : f; for(LONG i=lo+1;i<f1;i++){ u64 a=g_pr[(u32)(i-1)&(PR_N-1)], b=g_pr[(u32)i&(PR_N-1)]; if(b>a && b-a<1000000000ull) iv[ni++]=(u32)((b-a)/1000); }
+    double p50=0, p99=0; if(ni>4){ qsort(iv,ni,sizeof *iv,cmp_u32a); p50=iv[ni/2]/1000.0; p99=iv[(int)(ni*0.99)<ni? (int)(ni*0.99) : ni-1]/1000.0; }
+    int tg=kip_target_fps(); double tgt_ms= tg>0? 1000.0/tg : 0;
+    char b[160], c[96], e[128];
+    if(dg>=0) snprintf(b,sizeof b,"game clock %.2f s (x%.3f)",dg,dg/dt); else snprintf(b,sizeof b,"game clock not running or not found");
+    if(sp>=0) snprintf(c,sizeof c,"captain %.0f units/s",sp); else snprintf(c,sizeof c,"captain not found");
+    if(ni>4) snprintf(e,sizeof e,"presents every %.2f ms (99%% under %.2f, %.2fx the target's %.2f)",p50,p99,tgt_ms>0? p99/tgt_ms : 0.0,tgt_ms); else snprintf(e,sizeof e,"no presents");
+    LOG("perf: %.2f s: %.1f FPS (target %d), %.1f game ticks a second (x%.3f by ticks); %s; %s; %s; since the start, while the clock ran: %.1f s of game clock in %.1f s (x%.4f), by ticks x%.4f\n",
+        dt,(f1-f)/dt,tg,ticks/dt,ticks/30.0/dt,b,c,e,run_game,run_wall,run_wall>0? run_game/run_wall : 0.0,run_wall>0? run_ticks/30.0/run_wall : 0.0);
     t=t1; n=n1; f=f1; obj=o; gs=gs1; }
   return 0; }
 static void trace_start(void){ static int on; const char* e=getenv("KOPPILE_TRACE"); if(on || !e || !strstr(e,"perf")) return; on=1;

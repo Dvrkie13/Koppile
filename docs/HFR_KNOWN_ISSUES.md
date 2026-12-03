@@ -1,5 +1,17 @@
 # 60/120/144 FPS by interpolation: known issues
 
+## Summary (2026-12-03 overnight)
+
+- **Route:** interpolation (3B). The game logic stays at 30 ticks a second, so its speed is right at every rate. `docs/HFR_INVESTIGATION.md` explains why one real dt (route 3) can't work for this game.
+- **Ghosting:** the replays drew into render targets the game reads again next tick (light adaptation, a bloom history, luminance reductions). They're now saved and put back around the replays. The owner's crisp double image wasn't reproduced here, so please check the title at 60 on your screen.
+- **Speed:** game time matches real time within 0.5%, and the captain runs at the same speed, at 30/60/120/144/uncapped.
+- **Not met on this PC:** even frame spacing at 144 and uncapped (p99 2.2x and 3.0x of the target). The GPU can't hold that many replays, so the renderer falls back to 120 and keeps retrying. 30, 60 and 120 pass.
+- **Still at 30:** particles and other effects made anew each tick, the HUD's own animations. The Story area matches about 89% of draws (target 95%).
+- **Smoke tests:** 10 minutes each at 60 and 144 in the Story area (Day 35), walking and turning the camera. No crash, and the game clock stayed at x1.000 and x0.999. 60 held 60. At 144 this PC showed 60-140 depending on the view.
+- **New, not fixed: the Plasm Wraith turns partly or fully black at 144.** Its shiny golden body showed solid black patches, or a black silhouette, in 5 screenshots across two runs at 144 (git-ignored, `build\shots\black\`). Two runs at 60 and 30 showed it fine, but they mostly didn't get close to it, so that comparison is weak. A controlled run (replays off, ghosting fix off, back to back) never reached the creature. I stopped after three attempts, as asked.
+  - Likely cause: its mirror-like surface samples a render target the replays or the save/restore leave wrong. Candidates: the 864x480, 176x176 and 64x64 targets newly listed as carried over in the Story area.
+  - Next step: walk to the Wraith by hand at 144, then compare `hfr norep 1` and `hfr hist 0`.
+
 `frame_mode=interp` (the default, "Motion smoothing" On in F1 > Display) keeps the game at its own 30 ticks a second and draws the frames in between by replaying each tick's GPU commands with the constants (camera, object matrices, bones) interpolated between the last two ticks. How it works: `docs/research.md`, "Frame rate by interpolation". This file lists what still doesn't look right. Checked in Mission stage 1 and the Story area (Day 35), at 60 and 120, camera turning; Mission stage 1 also at 144 (2026-12-03).
 
 ## Looks right

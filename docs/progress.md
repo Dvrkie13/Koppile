@@ -4,7 +4,7 @@ Read this at the start of every session; update it at the end (what changed, wha
 
 ## 2026-12-03 (night): ghosting above 30, and the HFR overhaul prompt
 
-**State: done, except two things: the Plasm Wraith black at 144 (open), and even pacing at 144 and uncapped on this PC.** Summary at the top of `docs/HFR_KNOWN_ISSUES.md`; reasons and findings in `docs/HFR_INVESTIGATION.md`.
+**State: done, except even pacing at 144 and uncapped on this PC.** The Plasm Wraith turning black is fixed (below). Summary at the top of `docs/HFR_KNOWN_ISSUES.md`; reasons and findings in `docs/HFR_INVESTIGATION.md`.
 - Step 1, ghosting: the replays drew into render targets the game reads again next tick. They're now saved and put back around the replays (notes below). The owner's crisp double image wasn't reproduced here: check the title at 60.
 - Steps 2 and 3: the frame loop is recorded. Route 3B (interpolation, logic at 30), because one real dt can't reach this game's integer frame counts. No physics cap is needed.
 - Step 4: F1 Frame rate offers 30/60/90/120/144/165/240/Uncapped/Match display. `KOPPILE_TRACE=perf` logs every 120 presents, with the captain's speed and present p99. Speed and clock pass at every rate; even pacing fails at 144 and uncapped on this PC's GPU.
@@ -12,7 +12,11 @@ Read this at the start of every session; update it at the end (what changed, wha
 - Installer rebuilt: `build\package\KoppileSetup.exe` (70 MB). It needs `--nstool`: the earlier package's copy in `build\package\Koppile\toolchain\` works.
 - Not looked at on screen: the new Frame rate row in F1 (no screen access overnight). The values were checked in the settings parser.
 - Smoke tests: 10 minutes at 60 and 144 in the Story area. No crash, and the clock stayed right.
-- **Open: the Plasm Wraith turns black (patches or whole) at 144.** Seen in 5 screenshots at 144 and not seen at 30 or 60, but those runs rarely got close to it. Not reproduced on demand; stopped after three attempts. Details and next step are in `docs/HFR_KNOWN_ISSUES.md`. Screenshots (git-ignored) are in `build\shots\black\`.
+- **Fixed (owner said to dig in): the Plasm Wraith turning black above 30.**
+  - The game writes five cameras to the camera buffer's address each tick. Interpolation blended all of them towards the last tick's first one, so the shadow and reflection passes were drawn from a wrong viewpoint in every in-between frame.
+  - Each camera is now paired with its own counterpart from the last tick.
+  - Texture handles in constant buffers are no longer blended as floats.
+  - All in our `runtime/snxvk/src/nx/gpu/vk/interp_koppile.c`. Details are in `docs/HFR_KNOWN_ISSUES.md`.
 - No reference repos were cloned or used, so there are no new third-party notices.
 
 **Note before the change (the Vulkan renderer), a test aid first:** to find the ghosting (a see-through second copy of the 3D scene above 30 FPS, on the title screen), three small additions: `vk.h` gives a surface one more field (which tick, or which replay of it, last drew to it), `surface.c`'s `vk_surf_wrote` fills it in, and `texture.c` logs, while `hfr rtlog <ticks>` is set, each render target a draw samples as a texture with that tag and the current one. Inactive unless the test command is given.

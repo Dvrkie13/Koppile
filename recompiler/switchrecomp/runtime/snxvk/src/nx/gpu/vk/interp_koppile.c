@@ -46,6 +46,9 @@ void kip_rtlog(u64 gva, u32 w, u32 h, u32 rw, u32 rh, u32 wtag, u32 now, u32 fmt
         d == 0 ? "this tick's " : d == 1 ? "LAST tick's " : "an older tick's ", wtag & 15 ? "replay " : "own frame ", wtag & 15, (wtag & 15) != 0 && d > 0 ? " <- a replay's picture read by a later tick" : "");
 }
 int g_kip_nolerp;       /* test: replays with the tick's own constants, nothing interpolated */
+int g_kip_qlog;         /* test (hfr qlog N): log the next N flipped unit 4-vectors in lerped buffers */
+int g_kip_lerpmask = ~0;  /* test (hfr lerpmask N): what is interpolated, bit 0 the camera buffer, bit 1+stage a draw's own buffers of that stage */
+int g_kip_camdump;       /* test (hfr camdump N): log the camera buffer words that differ between ticks */
 int g_kip_check;        /* test: count the replays' reads whose guest memory changed since the tick ("hfr check 1") */
 volatile u64 g_kip_stats[17]; /* ticks, replays, cuts, draws matched, draws not, lerped buffers, skipped ticks, ms*1000,
                                  replay reads, changed, early lets go (GPU, game), draws snapped (too far apart) */
@@ -65,6 +68,11 @@ typedef struct {
     u8* pool; u32 np, capp;
     int ok;
     u32 vcb; u64 va; /* the camera's constants (the buffer most draws share): its index in c, ~0 = none; its address */
+    /* the game writes more than one camera at that address in a tick (shadows, the Plasm Wraith's reflection, then
+       the main view): each different content (a version), its first index in c and how many draws used it; and,
+       found when the replays need it, the last tick's version that goes with it (-1: none, -2: not looked up yet) */
+    u32 nv, vi[8], vn[8];
+    int vmap[8];
 } KTick;
 static KTick g_t[2];
 static int g_cur;
@@ -191,13 +199,57 @@ static float g_alpha;
 static struct { u32 a, b, gen; VkBuffer buf; u64 off; } g_lc[LC_N];
 static u32 g_lc_gen;
 
-static int is_num(u32 w) { u32 e = (w >> 23) & 0xFF; return e != 0xFF && (e != 0 || (w & 0x7FFFFFFF) == 0); }
+/* a word worth interpolating: 0, or a float between 2^-63 and 2^64 in size. Constant buffers also hold integers, such
+   as texture handles (texture and sampler numbers, e.g. 09745ca0): read as floats they're tiny (or huge), and
+   blending two of them gives a handle to some other texture (the Plasm Wraith went black or spotted at 144). No
+   real position, colour or weight is that small or large */
+static int is_num(u32 w) { u32 e = (w >> 23) & 0xFF; return (w & 0x7FFFFFFF) == 0 || (e >= 0x40 && e <= 0xBF); }
 static const KCb* find_cb(const KTick* t, const KDraw* d, int stage, int slot) {
     for (u32 j = 0; j < d->ncb; j++) {
         const KCb* c = &t->c[d->cb0 + j];
         if (c->stage == stage && c->slot == slot) return c;
     }
     return NULL;
+}
+
+/* two versions of the camera buffer: how far apart (its floats, summed) */
+static double cam_dist(const KTick* t, u32 kt, const KTick* p, u32 kp) {
+    const KCb *a = &t->c[t->vi[kt]], *b = &p->c[p->vi[kp]];
+    if (a->size != b->size) return 1e30;
+    const u32 *wa = (const u32*)(t->pool + a->off), *wb = (const u32*)(p->pool + b->off);
+    double s = 0;
+    for (u32 j = 0; j < a->size / 4; j++)
+        if (wa[j] != wb[j]) {
+            if (!is_num(wa[j]) || !is_num(wb[j])) return 1e30;
+            float x, y;
+            memcpy(&x, &wa[j], 4);
+            memcpy(&y, &wb[j], 4);
+            s += fabs((double)x - y);
+        }
+    return s;
+}
+/* the last tick's camera buffer to interpolate a draw's from: the version of it closest to the draw's own, if the
+   draw's is also the closest to that one (else none: the draw shows its tick's own, as at 30) */
+static const KCb* cam_pair(KTick* t, const KTick* p, const KCb* b) {
+    u32 kt = 0;
+    for (; kt < t->nv; kt++) {
+        const KCb* v = &t->c[t->vi[kt]];
+        if (v->size == b->size && !memcmp(t->pool + v->off, t->pool + b->off, b->size)) break;
+    }
+    if (kt == t->nv || !p->nv) return NULL;
+    if (t->vmap[kt] == -2) {
+        u32 kp = 0;
+        double best = 1e30;
+        for (u32 k = 0; k < p->nv; k++) {
+            double d = cam_dist(t, kt, p, k);
+            if (d < best) best = d, kp = k;
+        }
+        int ok = best < 1e30;
+        for (u32 k = 0; k < t->nv && ok; k++)
+            if (k != kt && cam_dist(t, k, p, kp) < best) ok = 0;
+        t->vmap[kt] = ok ? (int)kp : -1;
+    }
+    return t->vmap[kt] >= 0 ? &p->c[p->vi[t->vmap[kt]]] : NULL;
 }
 
 /* cb_get's start: -1 = the renderer's own (all but replays) */
@@ -215,10 +267,25 @@ int kip_cb(const GpuChannel* ch, int stage, int i, u32 sz, VkBuffer* buf, u64* o
         u32 fl = t->d[di].flat;
         const KCb* q = NULL;
         if (!(fl & 1)) {
-            if (t->vcb != ~0u && p->vcb != ~0u && b->addr == t->va) q = &p->c[p->vcb];
+            if (t->vcb != ~0u && p->vcb != ~0u && b->addr == t->va) q = cam_pair(t, p, b);
             else if ((fl & 6) == 2 && g_match[di] != ~0u) q = find_cb(p, &p->d[g_match[di]], stage, i);
         }
         if (q && q->size != b->size) q = NULL;
+        if (g_kip_camdump > 0 && q && b->addr == t->va && g_alpha < .3f) {
+            /* test (hfr camdump N): the camera buffer's words that differ between the two ticks, N times */
+            g_kip_camdump--;
+            const u32 *wa = (const u32*)(p->pool + q->off), *wb = (const u32*)(t->pool + b->off);
+            char ln[256]; int o = 0, nd = 0;
+            ln[0] = 0;
+            for (u32 j = 0; j < b->size / 4; j++)
+                if (wa[j] != wb[j]) {
+                    nd++;
+                    o += snprintf(ln + o, sizeof ln - o, " %u:%08x>%08x", j, wa[j], wb[j]);
+                    if (o > 180) { LOG("hfr camdump (size %u):%s\n", b->size, ln); o = 0; ln[0] = 0; }
+                }
+            LOG("hfr camdump (size %u):%s  [%d words differ]\n", b->size, ln, nd);
+        }
+        if (q && !(g_kip_lerpmask & (b->addr == t->va ? 1 : 2 << stage))) q = NULL; /* test bisect */
         u32 h = (b->off * 2654435761u ^ (q ? q->off + 1 : 0)) & (LC_N - 1);
         for (u32 n = 0; n < 8; n++, h = (h + 1) & (LC_N - 1)) {
             if (g_lc[h].gen != g_lc_gen) break;
@@ -238,6 +305,18 @@ int kip_cb(const GpuChannel* ch, int stage, int i, u32 sz, VkBuffer* buf, u64* o
             const u32* wa = (const u32*)(p->pool + q->off);
             const u32* wb = (const u32*)bb;
             u32* wo = (u32*)o;
+            if (g_kip_qlog > 0) { /* test (hfr qlog N): unit 4-vectors whose two ticks point opposite ways */
+                const float* fa = (const float*)wa; const float* fb = (const float*)wb;
+                for (u32 j = 0; j + 4 <= sz / 4; j += 4) {
+                    float la = 0, lb = 0, dt = 0;
+                    for (int c = 0; c < 4; c++) { la += fa[j + c] * fa[j + c]; lb += fb[j + c] * fb[j + c]; dt += fa[j + c] * fb[j + c]; }
+                    if (la > .9f && la < 1.1f && lb > .9f && lb < 1.1f && dt < 0 && g_kip_qlog > 0) {
+                        g_kip_qlog--;
+                        LOG("hfr qlog: draw key %08x stage %d slot %d word %u: %.3f %.3f %.3f %.3f -> %.3f %.3f %.3f %.3f (dot %.2f)\n",
+                            (unsigned)t->d[di].key, stage, i, j, fa[j], fa[j + 1], fa[j + 2], fa[j + 3], fb[j], fb[j + 1], fb[j + 2], fb[j + 3], dt);
+                    }
+                }
+            }
             for (u32 j = 0; j < sz / 4; j++) {
                 u32 x = wa[j], y = wb[j];
                 if (x == y || !is_num(x) || !is_num(y)) wo[j] = y;
@@ -247,6 +326,15 @@ int kip_cb(const GpuChannel* ch, int stage, int i, u32 sz, VkBuffer* buf, u64* o
                     memcpy(&fy, &y, 4);
                     f = fx + (fy - fx) * g_alpha;
                     memcpy(&wo[j], &f, 4);
+                    if (g_kip_qlog > 0) { /* test: lerps of words that may not be floats (huge, tiny, non-finite result) */
+                        float ax = fabsf(fx), ay = fabsf(fy);
+                        int odd = !isfinite(f) ? 1 : (ax > 1e18f || ay > 1e18f) ? 2 : 0;
+                        if (odd) {
+                            g_kip_qlog--;
+                            LOG("hfr qlog: draw key %08x stage %d slot %d word %u: %08x -> %08x (%g -> %g) kind %d\n",
+                                (unsigned)t->d[di].key, stage, i, j, x, y, fx, fy, odd);
+                        }
+                    }
                 }
             }
             g_kip_stats[5]++;
@@ -363,7 +451,32 @@ static void find_view(KTick* t) {
     }
     t->vcb = best_n >= 8 ? bi : ~0u;
     t->va = t->vcb != ~0u ? t->c[bi].addr : 0;
+    t->nv = 0;
     if (t->vcb == ~0u) return;
+    /* its versions; the camera is the one the most draws use */
+    for (u32 i = 0; i < t->nc; i++) {
+        const KCb* c = &t->c[i];
+        if (c->addr != t->va) continue;
+        u32 k = 0;
+        for (; k < t->nv; k++) {
+            const KCb* v = &t->c[t->vi[k]];
+            if (v->size == c->size && !memcmp(t->pool + v->off, t->pool + c->off, c->size)) break;
+        }
+        if (k == t->nv) {
+            if (t->nv == 8) continue;
+            t->vi[k] = i, t->vn[k] = 0, t->vmap[k] = -2, t->nv++;
+        }
+        t->vn[k]++;
+    }
+    u32 bv = 0;
+    for (u32 k = 1; k < t->nv; k++)
+        if (t->vn[k] > t->vn[bv]) bv = k;
+    if (t->nv) t->vcb = t->vi[bv];
+    if (g_kip_camdump > 0 && t->nv > 1) {
+        char ln[160]; int o = 0;
+        for (u32 k = 0; k < t->nv; k++) o += snprintf(ln + o, sizeof ln - o, " %u", t->vn[k]);
+        LOG("hfr camdump: %u camera versions at %llx, draws each:%s (the camera: %u)\n", t->nv, (unsigned long long)t->va, ln, bv);
+    }
     for (u32 d = 0; d < t->nd; d++)
         for (u32 j = 0; j < t->d[d].ncb; j++)
             if (t->c[t->d[d].cb0 + j].addr == t->va) { t->d[d].flat |= 2; break; }

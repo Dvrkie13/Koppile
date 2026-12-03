@@ -131,6 +131,9 @@ void interp_cmd(const char* line){
   if(!strncmp(line,"hfr rtlog ",10)){ extern int snxv_g_kip_rtlog; snxv_g_kip_rtlog=atoi(line+10); return; }
   if(!strncmp(line,"hfr check ",10)){ extern int snxv_g_kip_check; snxv_g_kip_check=atoi(line+10); return; }
   if(!strncmp(line,"hfr nolerp ",11)){ extern int snxv_g_kip_nolerp; snxv_g_kip_nolerp=atoi(line+11); return; }
+  if(!strncmp(line,"hfr qlog ",9)){ extern int snxv_g_kip_qlog; snxv_g_kip_qlog=atoi(line+9); return; }
+  if(!strncmp(line,"hfr lerpmask ",13)){ extern int snxv_g_kip_lerpmask; snxv_g_kip_lerpmask=(int)strtol(line+13,NULL,0); return; }
+  if(!strncmp(line,"hfr camdump ",12)){ extern int snxv_g_kip_camdump; snxv_g_kip_camdump=atoi(line+12); return; }
   if(!strncmp(line,"hfr shots ",10)){ g_kip_shot_t=0; snprintf(g_kip_shots,sizeof g_kip_shots,"%s",line+10); return; }
   if(!strncmp(line,"hfr mode ",9)){ interp_ini("frame_mode",line+9); kip_post_flush(); LOG("hfr: frame_mode %s\n",line+9); return; }
   if(!strncmp(line,"hfr fps ",8)){ interp_ini("fps_mode",line+8); LOG("hfr: fps_mode %s\n",line+8); return; }

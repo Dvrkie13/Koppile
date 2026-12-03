@@ -28,11 +28,13 @@ void r3d_pending_flush(void);
 
 int g_kip_dump;         /* test: frames still to write to the dump file (set by the runtime) */
 int g_kip_on;           /* frame_mode=interp: logging and replays (set by the runtime) */
-volatile int g_kip_m = 1; /* frames shown per tick: 1 (30 FPS), 2 (60), 4 (120); set by the runtime, read each tick */
+volatile float g_kip_r = 1;    /* frames shown per tick: the rate / 30 (2 at 60, 4 at 120, 4.8 at 144); set by the runtime */
+volatile float g_kip_reff = 1; /* what the GPU thread keeps up with now (adapt_r); the presenter spaces frames by it */
 int g_kip_replay;       /* a replay is running */
+u32 g_kip_tickno = 1;   /* counts ticks: buffer.c serves a replay the vertex and index data this tick's own draws used */
 int g_kip_nolerp;       /* test: replays with the tick's own constants, nothing interpolated */
 int g_kip_check;        /* test: count the replays' reads whose guest memory changed since the tick ("hfr check 1") */
-volatile u64 g_kip_stats[16]; /* ticks, replays, cuts, draws matched, draws not, lerped buffers, skipped ticks, ms*1000,
+volatile u64 g_kip_stats[17]; /* ticks, replays, cuts, draws matched, draws not, lerped buffers, skipped ticks, ms*1000,
                                  replay reads, changed, early lets go (GPU, game), draws snapped (too far apart) */
 float g_kip_snapd = 40.0f;    /* two same-looking draws further apart than this (their own constants) aren't one thing moving */
 static FILE* g_kdf;
@@ -400,11 +402,12 @@ u64 kip_vram_total(void) {
 
 /* ---------------------------------------------------------------- the frames shown */
 typedef struct { Surf s; int made; } KImg;
-#define KQ 4 /* ticks in flight to the presenter */
+#define KQ 4   /* ticks in flight to the presenter */
+#define KIMG 8 /* frames a tick at most: 240 a second */
 static struct {
     volatile u32 seq;    /* the tick these hold, once done */
-    u32 n;               /* images: the in-betweens, then the game's frame */
-    KImg img[4];
+    u32 n;               /* images: the in-betweens, then the game's frame (when one lands on the tick) */
+    KImg img[KIMG];
 } g_out[KQ];
 static PMutex g_out_lk = PMUTEX_INIT;
 static PCond g_out_cv;
@@ -501,32 +504,48 @@ static void tick_reset(KTick* t) {
 /* frames a tick, as many as the GPU thread has time for. The game must keep its 30 ticks a second: when the ticks come
    further apart than that (the GPU thread is the one holding them up: the game's own work plus the replays), one
    in-between fewer; when they're on time again, one more is tried now and then (less often each time it didn't hold) */
-static int adapt_m(u64 now) {
-    static int eff, want, probing, nt;
-    static u32 wait_n = 150, since;
-    static u64 last, sum;
-    int m = g_kip_m;
-    if (m != want) want = m, eff = m, probing = 0, wait_n = 150, since = 0, nt = 0, sum = 0;
-    if (last && now - last < 100000000ull) sum += now - last, nt++; /* a pause or a load isn't a slow tick */
+static float adapt_r(u64 now) {
+    static float eff, want, bad; /* bad: a level that was tried and didn't hold (0 none) */
+    static int probing, nt, lnt;
+    static u32 bad_wait = 150, since;
+    static u64 last, sum, lsum;
+    float r = g_kip_r;
+    if (r < 1) r = 1;
+    if (r > KIMG) r = KIMG;
+    if (r != want) want = r, eff = r, bad = 0, bad_wait = 150, probing = 0, since = 0, nt = 0, sum = 0;
+    if (since == 0) lsum = 0, lnt = 0; /* a new rate, or the frames a tick just changed */
+    if (last && now - last < 100000000ull) sum += now - last, nt++, lsum += now - last, lnt++; /* a pause or a load isn't a slow tick */
     last = now;
     since++;
     if (nt == 30) {
         double avg = sum / 30.0 / 1e6;
-        if (avg > 34.3 && eff > 1) {
-            eff--;
-            if (probing) wait_n = wait_n * 2 > 1800 ? 1800 : wait_n * 2;
+        /* and over 5 s: a little slow for long (29.3 ticks a second) is slow too */
+        int slow_long = lnt >= 150 && lsum / (double)lnt / 1e6 > 33.75;
+        if (lnt >= 150) lsum = 0, lnt = 0;
+        float up = floorf(eff) + 1 > want ? want : floorf(eff) + 1;
+        if ((avg > 34.3 || slow_long) && eff > 1) {
+            /* a level that was being tried: tried again less and less often (the Story areas' load changes as you
+               walk, and one that held a few seconds, then slowed the game, every 20 s cost it 7% of its speed at 144
+               on the test PC). Other drops (loading, a busy moment) don't slow the climb back */
+            if (probing) bad = eff, bad_wait = bad_wait * 2 > 3600 ? 3600 : bad_wait * 2;
+            eff = ceilf(eff) - 1; /* whole frames a tick from here down: 4.8 -> 4 -> 3 */
+            if (eff < 1) eff = 1;
             probing = 0;
             since = 0;
-            LOG("hfr: the GPU thread is behind (a tick every %.1f ms): %d frames a tick for now\n", avg, eff);
-        } else if (avg < 33.8 && eff < want && since >= wait_n) {
-            eff++;
+            LOG("hfr: the GPU thread is behind (a tick every %.1f ms): %.1f frames a tick for now\n", avg, eff);
+        } else if (avg < 33.8 && eff < want && since >= (up == bad ? bad_wait : 90u)) {
+            eff = up;
             probing = 1;
             since = 0;
-        } else if (probing && since >= 60) probing = 0, wait_n = 150;
+        } else if (probing && since >= 900) { /* held for 30 s */
+            probing = 0;
+            if (bad && eff >= bad) bad = 0, bad_wait = 150;
+        }
         nt = 0;
         sum = 0;
     }
-    g_kip_stats[14] = (u64)eff;
+    g_kip_stats[14] = (u64)(eff * 100 + .5f);
+    g_kip_reff = eff;
     return eff;
 }
 
@@ -561,7 +580,18 @@ void kip_frame(u32 seq, u64 addr, u32 w, u32 h) {
         r3d_pending_flush();
     }
     KTick *t = &g_t[g_cur], *p = &g_t[g_cur ^ 1];
-    int m = adapt_m(t0), q = seq % KQ, n = 0;
+    /* where this tick's frames fall between the last tick (0) and this one (1): 1/r apart, carried across ticks so the
+       spacing stays even when r isn't whole (4.8 at 144: 5, 5, 5, 5, 4 frames a tick, each at its own point). The one
+       that lands on 1 is the game's own frame; the others are replays at their alpha */
+    float r = adapt_r(t0);
+    int q = seq % KQ, n = 0;
+    static double next_a = 1; /* the next frame's alpha */
+    double d = 1.0 / r;
+    if (next_a > d + 1e-6 || next_a <= 1e-6) next_a = d;
+    float al[KIMG];
+    int na = 0;
+    for (double a = next_a; a <= 1 + 1e-4 && na < KIMG; a += d) al[na++] = a > 1 - 1e-4 ? 1.0f : (float)a;
+    int own = na && al[na - 1] == 1.0f, nrep = own ? na - 1 : na, lerped = 0;
     g_kip_stats[0]++;
     pm_lock(&g_out_lk);
     g_out[q].seq = 0;
@@ -577,7 +607,7 @@ void kip_frame(u32 seq, u64 addr, u32 w, u32 h) {
         g_shown_gva[0] = src->gva;
     }
     if (t->ok) find_view(t);
-    int can = m > 1 && m <= 4 && ch && src && g_have_start && g_log_ok && t->ok && p->ok && t->nd && p->nd &&
+    int can = nrep > 0 && ch && src && g_have_start && g_log_ok && t->ok && p->ok && t->nd && p->nd &&
               g_snap_start && g_snap_end;
     if (can) match_draws();
     if (can && camera_cut()) {
@@ -585,19 +615,20 @@ void kip_frame(u32 seq, u64 addr, u32 w, u32 h) {
         can = 0;
     }
     if (can) {
-        for (int k = 1; k < m; k++)
-            if (!img_ready(&g_out[q].img[k - 1], src)) can = 0;
+        for (int k = 0; k < nrep; k++)
+            if (!img_ready(&g_out[q].img[k], src)) can = 0;
     }
-    int have = src && img_ready(&g_out[q].img[can ? m - 1 : 0], src);
-    if (have) img_copy(&g_out[q].img[can ? m - 1 : 0], src); /* the game's own frame, shown last */
+    int oslot = can ? na - 1 : 0;
+    int have = src && img_ready(&g_out[q].img[oslot], src);
+    if (have && (!can || own)) img_copy(&g_out[q].img[oslot], src); /* the game's own frame, shown last */
     vk_unlock();
     u64 tp[6] = {plat_ns(), 0, 0, 0, 0, 0}; /* test: where a long tick goes */
     if (have) {
         if (can) {
             memcpy(g_snap_end, ch, sizeof *ch);
-            for (int k = 1; k < m; k++) {
+            for (int k = 0; k < nrep; k++) {
                 restore_channel(ch, g_snap_start);
-                g_alpha = (float)k / (float)m;
+                g_alpha = al[k];
                 g_lc_gen++;
                 g_kip_replay = 1;
                 g_draw_n = 0;
@@ -609,17 +640,20 @@ void kip_frame(u32 seq, u64 addr, u32 w, u32 h) {
                 u64 tr = plat_ns();
                 vk_lock();
                 src = vk_rt_for_cpu(addr, w, h); /* the same target, looked up again (nothing held it) */
-                if (src && img_ready(&g_out[q].img[k - 1], src)) img_copy(&g_out[q].img[k - 1], src);
+                if (src && img_ready(&g_out[q].img[k], src)) img_copy(&g_out[q].img[k], src);
                 vk_unlock();
-                if (k < 4) tp[k] = (plat_ns() - tr) << 32 | ((tr - tp[0]) / 1000 & 0xFFFFFFFF);
+                if (k < 3) tp[k + 1] = (plat_ns() - tr) << 32 | ((tr - tp[0]) / 1000 & 0xFFFFFFFF);
                 g_kip_stats[1]++;
             }
             restore_channel(ch, g_snap_end);
-            n = m;
+            n = na;
+            lerped = 1;
         } else
             n = 1;
     } else
         g_kip_stats[6]++;
+    /* the next tick's first alpha: on from this tick's last frame, or from the tick itself when this one was shown plain */
+    next_a = lerped ? (own ? d : al[na - 1] + d - 1) : d;
     kip_flush_incr(); /* the tick's fences, after its replays read its memory */
     pm_lock(&g_out_lk);
     g_out[q].n = (u32)n;
@@ -627,6 +661,7 @@ void kip_frame(u32 seq, u64 addr, u32 w, u32 h) {
     pc_broadcast(&g_out_cv);
     pm_unlock(&g_out_lk);
     /* the next tick starts here: its channel state, a new log, this tick's draws become the last tick's */
+    if (!++g_kip_tickno) g_kip_tickno = 1;
     if (ch && g_snap_start) {
         memcpy(g_snap_start, ch, sizeof *ch);
         g_have_start = 1;

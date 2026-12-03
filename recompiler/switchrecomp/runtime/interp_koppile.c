@@ -5,7 +5,9 @@
    tick's commands, and the presenter thread's part (showing the tick's images 1/m of a tick apart). The renderer's
    side (logging, replays, interpolation) is runtime/snxvk/src/nx/gpu/vk/interp_koppile.c.
 
-     fps_mode     30 / 60 / 120 / uncapped: the frames shown a second
+     fps_mode     30 / 60 / 90 / 120 / 144 (any rate 30-240) / display (the monitor's refresh rate) / uncapped (240):
+                  the frames shown a second. Rates that aren't a multiple of 30 work too: each frame sits at its own
+                  point between two ticks
      frame_mode   interp (default) = the game at 30, the frames in between interpolated ("Motion smoothing" on)
                   off = 30 frames a second, as on the console ("Motion smoothing" off)
                   legacy60 = the old way: the game itself steps 60 or 120 times a second (patches/fps60.txt) */
@@ -18,17 +20,30 @@
 #include <windows.h>
 
 extern int g_fps_mode;          /* the legacy path's rate (patch_koppile.c): 30 unless frame_mode=legacy60 */
-int g_kfps=60;                  /* fps_mode: 30, 60, 120, 0 = uncapped */
+int g_kfps=60;                  /* fps_mode: 30-240, -1 = the display's refresh rate, 0 = uncapped (240) */
 int g_kframe_mode=1;            /* 0 off, 1 interp, 2 legacy60 */
-extern int snxv_g_kip_on; extern volatile int snxv_g_kip_m; extern volatile u64 snxv_g_kip_stats[16]; extern volatile u64 g_kip_cpu_flushes;
+extern int snxv_g_kip_on; extern volatile float snxv_g_kip_r, snxv_g_kip_reff; extern volatile u64 snxv_g_kip_stats[17], snxv_g_kip_kept; extern volatile u64 g_kip_cpu_flushes;
 
+/* the refresh rate of the monitor the window is on (looked up again at most every 2 s: the window may move) */
+static int display_hz(void){ static int hz; static u64 at;
+  u64 now=plat_ns(); if(hz && now-at<2000000000ull) return hz; at=now;
+  extern HWND backend_hwnd(void); HWND w=backend_hwnd(); MONITORINFOEXA mi; memset(&mi,0,sizeof mi); mi.cbSize=sizeof mi;
+  DEVMODEA dm; memset(&dm,0,sizeof dm); dm.dmSize=sizeof dm;
+  const char* dev= w && GetMonitorInfoA(MonitorFromWindow(w,MONITOR_DEFAULTTOPRIMARY),(MONITORINFO*)&mi)? mi.szDevice : NULL;
+  int h= EnumDisplaySettingsA(dev,ENUM_CURRENT_SETTINGS,&dm) && dm.dmDisplayFrequency>1? (int)dm.dmDisplayFrequency : 60;
+  if(h!=hz && hz) LOG("hfr: the display runs at %d Hz now\n",h);
+  hz=h; return hz; }
+/* the frames shown a second the settings ask for (the overlay's target) */
+int kip_target_fps(void){
+  if(g_kframe_mode==0) return 30; if(g_kframe_mode==2) return g_fps_mode;
+  int f= g_kfps==0? 240 : g_kfps<0? display_hz() : g_kfps; return f<30? 30 : f>240? 240 : f; }
 static void interp_apply(void){
-  g_fps_mode= g_kframe_mode==2? (g_kfps==60? 60 : g_kfps==30? 30 : 120) : 30;
-  int m= g_kfps==30? 1 : g_kfps==60? 2 : 4;
-  snxv_g_kip_m= g_kframe_mode==1? m : 1;
-  snxv_g_kip_on= g_kframe_mode==1 && m>1; }
+  g_fps_mode= g_kframe_mode==2? (g_kfps==30? 30 : g_kfps>0 && g_kfps<=90? 60 : 120) : 30;   /* legacy60 knows 60 and 120 only */
+  float r= kip_target_fps()/30.f;
+  snxv_g_kip_r= g_kframe_mode==1? r : 1;
+  snxv_g_kip_on= g_kframe_mode==1 && r>1; }
 int interp_ini(const char* k, const char* v){
-  if(!strcmp(k,"fps_mode")){ g_kfps= !_stricmp(v,"uncapped") || !strcmp(v,"0")? 0 : atoi(v)==120? 120 : atoi(v)==30? 30 : 60; interp_apply(); return 1; }
+  if(!strcmp(k,"fps_mode")){ int f=atoi(v); g_kfps= !_stricmp(v,"uncapped") || !strcmp(v,"0")? 0 : !_stricmp(v,"display")? -1 : f>=30 && f<=240? f : 60; interp_apply(); return 1; }
   if(!strcmp(k,"frame_mode")){ g_kframe_mode= !_stricmp(v,"legacy60")? 2 : !_stricmp(v,"off")? 0 : 1; interp_apply(); return 1; }
   return 0; }
 int interp_on(void){ return snxv_g_kip_on; }
@@ -88,7 +103,7 @@ int kip_show(const VpJob* j){
   void* img[8]; int n=snxv_kip_images(j->kseq,img,8,500000000ull);
   if(!n) return InterlockedExchange(&g_marks[j->kseq%KM_N].freed,1)? 1 : 0;   /* given back already (the game may be drawing in it): nothing to show; else its buffer as before */
   if(!InterlockedExchange(&g_marks[j->kseq%KM_N].freed,1)) vi_job_release(j);   /* unless the frame mark gave it back already */
-  static u64 next; const u64 tick=33333333ull; u64 step= tick/(u64)n;
+  static u64 next; const u64 tick=33333333ull; float re=snxv_g_kip_reff; u64 step= n>1? (u64)(tick/(re>1? re : (float)n)) : tick;   /* 1/rate apart, also across ticks */
   for(int i=0;i<n;i++){
     u64 now=plat_ns();
     if(i<n-1 && !g_kip_shots[0]){ void* nx[8]; if(snxv_kip_images(j->kseq+1,nx,8,0)) continue; }   /* behind (the next tick is ready): straight to this one's own frame */
@@ -99,10 +114,10 @@ int kip_show(const VpJob* j){
     next= (next && now<next+step)? next+step : now+step; }
   { static u64 t0, s0, k0; u64 now=plat_ns(); if(!t0){ t0=now; s0=g_kip_shown; k0=snxv_g_kip_stats[0]; }
     if(now-t0>=10000000000ull){ double dt=(now-t0)/1e9;
-      LOG("hfr: %.1f frames shown a second, %.1f game ticks; %llu replays, %llu cuts, draws matched %llu / not %llu, %llu buffers interpolated, %llu ticks shown plain, %.2f ms a tick on the GPU thread; replay reads %llu, changed %llu; held fences let go early: %llu (GPU wait), %llu (game wait); %llu draws snapped; longest tick on the GPU thread %.1f ms; %llu frames a tick now\n",
+      LOG("hfr: %.1f frames shown a second, %.1f game ticks; %llu replays, %llu cuts, draws matched %llu / not %llu, %llu buffers interpolated, %llu ticks shown plain, %.2f ms a tick on the GPU thread; replay reads %llu, changed %llu; held fences let go early: %llu (GPU wait), %llu (game wait); %llu draws snapped; longest tick on the GPU thread %.1f ms; %.2f frames a tick now; replay vertex/index reads kept from the tick %llu (changed since %llu, missed %llu)\n",
         (g_kip_shown-s0)/dt,(snxv_g_kip_stats[0]-k0)/dt,(unsigned long long)snxv_g_kip_stats[1],(unsigned long long)snxv_g_kip_stats[2],
         (unsigned long long)snxv_g_kip_stats[3],(unsigned long long)snxv_g_kip_stats[4],(unsigned long long)snxv_g_kip_stats[5],(unsigned long long)snxv_g_kip_stats[6],
-        snxv_g_kip_stats[0]? snxv_g_kip_stats[7]/1000.0/(double)snxv_g_kip_stats[0] : 0.0,(unsigned long long)snxv_g_kip_stats[8],(unsigned long long)snxv_g_kip_stats[9],(unsigned long long)snxv_g_kip_stats[10],(unsigned long long)snxv_g_kip_stats[11],(unsigned long long)snxv_g_kip_stats[12],snxv_g_kip_stats[13]/1000.0,(unsigned long long)snxv_g_kip_stats[14]); snxv_g_kip_stats[13]=0;
+        snxv_g_kip_stats[0]? snxv_g_kip_stats[7]/1000.0/(double)snxv_g_kip_stats[0] : 0.0,(unsigned long long)snxv_g_kip_stats[8],(unsigned long long)snxv_g_kip_stats[9],(unsigned long long)snxv_g_kip_stats[10],(unsigned long long)snxv_g_kip_stats[11],(unsigned long long)snxv_g_kip_stats[12],snxv_g_kip_stats[13]/1000.0,snxv_g_kip_stats[14]/100.0,(unsigned long long)snxv_g_kip_kept,(unsigned long long)snxv_g_kip_stats[15],(unsigned long long)snxv_g_kip_stats[16]); snxv_g_kip_stats[13]=0;
       t0=now; s0=g_kip_shown; k0=snxv_g_kip_stats[0]; } }
   return 1; }
 

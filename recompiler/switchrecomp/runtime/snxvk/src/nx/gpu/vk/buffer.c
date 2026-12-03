@@ -32,6 +32,10 @@ typedef struct {
     u64 off;
     u32 own_prev, own_next; /* own buffers, from the least recently used to the most (vk_buf_reclaim); a free entry's
                                next free one in own_next */
+    u32 kip_tick; /* Koppile: the interpolation tick whose own draws last used it (interp_koppile.c) */
+    u32 kcap;     /* Koppile: kcopy's size */
+    u8* kcopy;    /* Koppile: while interpolating, the staged data kept on the CPU, for replays after its submit */
+    u64 kframe;   /* Koppile: the staging frame kcopy matches */
 } Vb;
 /* The cache of guest ranges as buffers: its entries in one array by index (0 is none), and an index of them by range,
    open addressed. Entries live twenty seconds after their last use, and draws make new ranges all the time (constant
@@ -120,6 +124,9 @@ static u32 vb_new(u64 start, u32 len) {
 }
 static void vb_free(u32 idx) {
     vb_index_remove(g_vb[idx].start, (u32)g_vb[idx].len);
+    free(g_vb[idx].kcopy); /* Koppile */
+    g_vb[idx].kcopy = NULL;
+    g_vb[idx].kcap = 0;
     g_vb[idx].len = 0; /* free: the sweep skips it */
     g_vb[idx].own_next = g_vbfree;
     g_vbfree = idx;
@@ -1419,8 +1426,13 @@ int vk_buf_draw_prepare(VkDrawStorage* draw) {
 }
 
 /* the entry's data where draws read it */
+extern int g_kip_on, g_kip_replay, g_kip_check; /* Koppile: interp_koppile.c */
+extern u32 g_kip_tickno;
+extern volatile u64 g_kip_stats[17];
+volatile u64 g_kip_kept; /* Koppile: replay reads served from the tick's own data */
 static void use(u32 i, VkBuffer* buf, u64* off) {
     Vb* e = &g_vb[i];
+    if (!g_kip_replay) e->kip_tick = g_kip_tickno;
     if (e->used != g_vk_present) {
         e->used = g_vk_present;
         if (e->own) { /* to the recent end */
@@ -1511,6 +1523,26 @@ static int buf_get(u64 gva, u64 len, VkBuffer* buf, u64* off, int strict) {
         u32 sl = vb_slot(gva, (u32)len);
         if ((i = g_vbi[sl].idx)) e = &g_vb[i];
     }
+    /* Koppile: an interpolation replay draws with the data the tick's own draw used. The game may be writing its next tick
+       into the same memory already (its HUD text, for one), and a replay must show this tick */
+    if (g_kip_replay && e && e->kip_tick == g_kip_tickno && e->buf) {
+        if (g_kip_check) { const u8* s = guest_bytes(gva, len); if (s && vk_hash(s, len) != e->hash) g_kip_stats[15]++; } /* test: what it kept out */
+        if (e->own || e->frame == vk_submit_number()) {
+            g_kip_kept++;
+            use(i, buf, off);
+            return 1;
+        }
+        /* staged in an earlier submit: staged again from the CPU copy */
+        if (e->kcopy && e->kframe == e->frame) {
+            u8* p = vk_stage(len, vk_stage_align(), buf, off);
+            if (p) {
+                memcpy(p, e->kcopy, len);
+                g_kip_kept++;
+                return 1;
+            }
+        }
+        if (g_kip_check) g_kip_stats[16]++; /* test: kept from the tick, but no copy of it is left */
+    }
     /* Pending results over the range, unless none was added since they were last checked for here (only the sweep in
        vk_buf_frame frees entries, and only this function adds them, so e stays good meanwhile) */
     if (!e || e->cs_adds != vk_compute_adds() || e->gfx_adds != vk_buf_adds()) {
@@ -1598,6 +1630,17 @@ static int buf_get(u64 gva, u64 len, VkBuffer* buf, u64* off, int strict) {
         memcpy(p, src, len);
         if (copy_stats_on()) g_copy_stage += len;
         e->frame = vk_submit_number();
+        if (g_kip_on && !g_kip_replay) { /* Koppile: a replay after this submit stages it again from here */
+            if (e->kcap < len) {
+                free(e->kcopy);
+                e->kcopy = malloc(len);
+                e->kcap = e->kcopy ? (u32)len : 0;
+            }
+            if (e->kcopy) {
+                memcpy(e->kcopy, src, len);
+                e->kframe = e->frame;
+            }
+        }
     }
     use(i, buf, off);
     return 1;

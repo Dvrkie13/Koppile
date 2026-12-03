@@ -106,6 +106,7 @@ static void day_scan(void){
   if(on && st!=wrote) on=0; (void)base_len;
   static float base; if(!on) base=st; float want=base/g_day;
   if(g_day!=1){ if(!on || st!=want){ wf(p+232,want); wrote=want; on=1; } } else if(on){ wf(p+232,base); on=0; } }
+u32 game_base(void){ return g_base; }   /* main's load address once it's loaded, else 0 (KOPPILE_TRACE=perf reads the clock) */
 /* the instance pointer, as main+0xE0BFE0 reads it: a literal at +0xE0C058, relative to the pc, to the GOT's slot */
 u32 game_timer_mgr(u32 base){ u32 got=base+0xE0BFF0u+gr32(base+0xE0C058u); if(!readable(got,4)) return 0; u32 slot=gr32(got); if(!readable(slot,4)) return 0; u32 p=gr32(slot); return readable(p,252)? p : 0; }
 

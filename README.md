@@ -32,7 +32,7 @@ The launcher does this for you, with XCI dumps too.
 
 There is no public release yet. To make the setup yourself: `python tools\make_package.py`, see [launcher/README.md](launcher/README.md).
 
-Features: 30 FPS as on the console, 60 and 120 FPS by motion smoothing, your screen's own resolution, mouse aim instead of motion controls, controllers, and two-player co-op on one PC. Windows only for now.
+Features: 30 FPS as on the console, 60, 120, 144 FPS or your display's own rate by motion smoothing, your screen's own resolution, mouse aim instead of motion controls, controllers, and two-player co-op on one PC. Windows only for now.
 
 ## Building (developers)
 

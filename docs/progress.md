@@ -8,6 +8,15 @@ Read this at the start of every session; update it at the end (what changed, wha
 
 **Note before the change (SwitchRecomp):** `main.c`'s help text for `fps_mode` in Koppile.ini gains the new values (90, 144, display). Nothing else in vendored code: the rates, the fractional frames per tick and the `KOPPILE_TRACE=perf` log are in our own files (`runtime/interp_koppile.c`, `runtime/snxvk/src/nx/gpu/vk/interp_koppile.c`, `runtime/perf_koppile.c`).
 
+**State: done.** Step 0 found no central frame step (`docs/HFR_INVESTIGATION.md`), so interpolation stays, logic at 30.
+- Frame rate in F1 > Display: 30, 60, 120, 144, Display (the monitor's own refresh rate), Uncapped (240). Koppile.ini takes any rate from 30 to 240. 144 is 4.8 frames a tick, spaced evenly (5, 5, 5, 5, 4).
+- `KOPPILE_TRACE=perf` logs every 5 s: game ticks a second, frames shown, and the game's own mission clock against real time. Mission stage 1, 45-60 s each: the clock runs at x1.000 at 30, 60, 120 and 144, with 144.0 frames shown at 144. Story area (Day 35), 2 min at 144: x0.999. This PC fits 60-90 frames there, and shows that many rather than slow the game.
+- **Fixed: scrambled HUD digits** in in-between frames on the tick the mission timer changed (seen at 144). Replays now take the vertex and index data the tick's own draws used (the `buffer.c` hook noted above). Checked: 134 frames over 8 timer changes at 144 and 85 frames over 6 at 120, all reading right.
+- **Fixed: the frames-a-tick adapter** cost the Story area 2-7% of the game's speed at 144. It stepped up every 20 s, held a few seconds, then slowed the game. Now a level that didn't hold is tried again less and less often (10 s, 20 s, up to 2 min), a 5 s average slower than 29.6 ticks a second counts as behind, and drops during loading don't slow the climb back. Mission stage 1 reaches 144 a few seconds after loading.
+- `frame_mode=legacy60` is unchanged behind its flag.
+- **Not removed: the SwitchRECOMP startup screen.** SwitchRecomp's licence terms (`recompiler/switchrecomp/NOTICE.txt`, AGPL section 7(b)) require it in every game built with it, shown at startup with the logo and notice unchanged.
+- Not checked: Display mode in the game (it reads the window's monitor's refresh rate; not run overnight), and two-player split screen at 144.
+
 ## 2026-12-03 (overnight): the performance overlay (Part 2 of docs/settings/FPS_AND_FRAMERATE_PROMPT.md)
 
 **Note before the change (SwitchRecomp and the Vulkan renderer):** the overlay is drawn in our own file (`runtime/perf_koppile.c`, with the menu's rasterizer) on a low-priority thread. Three small hooks in vendored code:

@@ -4,6 +4,8 @@ Read this at the start of every session; update it at the end (what changed, wha
 
 ## 2026-12-03: 144, the display's rate, and a speed trace (the second FPS prompt)
 
+**Note before the change (the Vulkan renderer):** `snxvk/src/nx/gpu/vk/buffer.c` gets a small hook: while an interpolation replay runs, a vertex or index range the tick's own draws already used is served from the copy made then, not read from guest memory again. The game may already be writing its next tick there (seen as scrambled HUD text in in-between frames when the mission timer changes). The flag and the tick counter live in our `interp_koppile.c`.
+
 **Note before the change (SwitchRecomp):** `main.c`'s help text for `fps_mode` in Koppile.ini gains the new values (90, 144, display). Nothing else in vendored code: the rates, the fractional frames per tick and the `KOPPILE_TRACE=perf` log are in our own files (`runtime/interp_koppile.c`, `runtime/snxvk/src/nx/gpu/vk/interp_koppile.c`, `runtime/perf_koppile.c`).
 
 ## 2026-12-03 (overnight): the performance overlay (Part 2 of docs/settings/FPS_AND_FRAMERATE_PROMPT.md)

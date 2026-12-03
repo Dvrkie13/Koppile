@@ -2,6 +2,10 @@
 
 Read this at the start of every session; update it at the end (what changed, what's broken, next step). `docs/HANDOFF.md` is the source of truth.
 
+## 2026-12-03 (night): ghosting above 30, and the HFR overhaul prompt
+
+**Note before the change (the Vulkan renderer), a test aid first:** to find the ghosting (a see-through second copy of the 3D scene above 30 FPS, on the title screen), three small additions: `vk.h` gives a surface one more field (which tick, or which replay of it, last drew to it), `surface.c`'s `vk_surf_wrote` fills it in, and `texture.c` logs, while `hfr rtlog <ticks>` is set, each render target a draw samples as a texture with that tag and the current one. Inactive unless the test command is given.
+
 ## 2026-12-03: 144, the display's rate, and a speed trace (the second FPS prompt)
 
 **Note before the change (the Vulkan renderer):** `snxvk/src/nx/gpu/vk/buffer.c` gets a small hook: while an interpolation replay runs, a vertex or index range the tick's own draws already used is served from the copy made then, not read from guest memory again. The game may already be writing its next tick there (seen as scrambled HUD text in in-between frames when the mission timer changes). The flag and the tick counter live in our `interp_koppile.c`.

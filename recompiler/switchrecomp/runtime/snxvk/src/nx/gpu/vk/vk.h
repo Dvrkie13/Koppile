@@ -379,6 +379,7 @@ typedef struct Surf {
     u64 wseq;       /* when its image last changed, counted across surfaces: of two over the same bytes, the higher
                        holds them (vk_surf_wrote) */
     u32 drawn_at;   /* render targets: g_vk_present when last drawn to */
+    u32 kip_wtag;   /* Koppile: the interpolation tick (x16, plus the replay's number, 0 for the game's own) that last drew to it */
     int in_drawn;   /* in surface.c's list of drawn targets, entered at drawn_from */
     u64 drawn_from;
     u64 draw_gw;    /* guest-memory generation at the first draw this present or since a full replacement */

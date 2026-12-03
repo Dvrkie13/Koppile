@@ -385,7 +385,9 @@ static u64 rt_bytes(const Surf* s) {
 }
 u64 vk_surf_guest_size(const Surf* s) { return s ? rt_bytes(s) : 0; }
 static u64 g_wseq;
+extern u32 g_kip_tickno, g_kip_tag; /* Koppile: interp_koppile.c */
 void vk_surf_wrote(Surf* s) {
+    s->kip_wtag = g_kip_tag;
     s->wgen++;
     s->wseq = ++g_wseq;
 }

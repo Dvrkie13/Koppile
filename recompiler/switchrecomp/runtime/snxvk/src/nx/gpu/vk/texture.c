@@ -762,6 +762,14 @@ static Surf* tex_from_tic(const u32* tic, int raw) {
     /* a render target at that address: read it on the GPU, unless its contents are undefined (never drawn, or memory
        it can't load was written over it): then memory has them */
     Surf* rt = type == 6 ? NULL : vk_rt_find(gva);
+    {   /* Koppile test (hfr rtlog): which tick or replay drew the render target this draw samples */
+        extern int g_kip_rtlog;
+        extern u32 g_kip_tag;
+        extern void kip_rtlog(u64 gva, u32 w, u32 h, u32 rw, u32 rh, u32 wtag, u32 now, u32 fmt);
+        if (g_kip_rtlog && rt) kip_rtlog(gva, w, h, rt->w, rt->h, rt->kip_wtag, g_kip_tag, rt->fkey);
+        extern void kip_rt_sampled(Surf* rt); /* Koppile: interp_koppile.c notes targets that carry over between ticks */
+        if (rt) kip_rt_sampled(rt);
+    }
     /* a texture of several levels isn't the target (its other levels are other targets' memory, a mip chain drawn level
        by level): loaded from memory */
     if (rt && rt->layout != VK_IMAGE_LAYOUT_UNDEFINED && f.bw == 1 && (!f.conv || f.depth) && type != 2 && rt->w >= w &&
@@ -784,6 +792,12 @@ static Surf* tex_from_tic(const u32* tic, int raw) {
                   f.bpp, (unsigned long long)gva, rt->f.bpp);
     }
 texture_from_memory:
+    {   /* Koppile test (hfr rtlog): a texture loaded from memory (levels, layers in place of the target's size) */
+        extern int g_kip_rtlog;
+        extern u32 g_kip_tag;
+        extern void kip_rtlog(u64 gva, u32 w, u32 h, u32 rw, u32 rh, u32 wtag, u32 now, u32 fmt);
+        if (g_kip_rtlog && (w >= 128 || h >= 128)) kip_rtlog(gva, w, h, levels, layers, ~0u, g_kip_tag, tic[0] & 0x7FFFF);
+    }
     /* loaded from memory, with what render targets drew into its layers and levels copied in after (tex_take_drawn) */
     /* what the device can make */
     const VkPhysicalDeviceLimits* lim = &g_vk.props.limits;

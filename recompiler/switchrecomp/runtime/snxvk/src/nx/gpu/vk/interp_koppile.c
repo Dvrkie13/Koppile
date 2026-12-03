@@ -32,6 +32,19 @@ volatile float g_kip_r = 1;    /* frames shown per tick: the rate / 30 (2 at 60,
 volatile float g_kip_reff = 1; /* what the GPU thread keeps up with now (adapt_r); the presenter spaces frames by it */
 int g_kip_replay;       /* a replay is running */
 u32 g_kip_tickno = 1;   /* counts ticks: buffer.c serves a replay the vertex and index data this tick's own draws used */
+u32 g_kip_tag = 16;     /* g_kip_tickno x16, plus the replay's number during one: who draws now (surface.c, test log) */
+int g_kip_norep;        /* test (hfr norep 1): no replays, the game's own frames only */
+int g_kip_rtlog;        /* test (hfr rtlog <ticks>): log the render targets draws sample, and who drew them */
+void kip_rtlog(u64 gva, u32 w, u32 h, u32 rw, u32 rh, u32 wtag, u32 now, u32 fmt) {
+    static u64 seen[256]; static u32 nseen, seen_now;
+    if (seen_now != now) nseen = 0, seen_now = now;
+    for (u32 i = 0; i < nseen; i++) if (seen[i] == gva) return;
+    if (nseen < 256) seen[nseen++] = gva;
+    if (wtag == ~0u) { LOG("rtlog: tick %u %s%u samples %llx %ux%u FROM MEMORY (levels %u layers %u fmt %x)\n", now >> 4, now & 15 ? "replay " : "own ", now & 15, (unsigned long long)gva, w, h, rw, rh, fmt); return; }
+    int d = (int)(now >> 4) - (int)(wtag >> 4);
+    LOG("rtlog: tick %u %s%u samples %llx %ux%u (target %ux%u fmt %x) drawn by %s%s%u%s\n", now >> 4, now & 15 ? "replay " : "own ", now & 15, (unsigned long long)gva, w, h, rw, rh, fmt,
+        d == 0 ? "this tick's " : d == 1 ? "LAST tick's " : "an older tick's ", wtag & 15 ? "replay " : "own frame ", wtag & 15, (wtag & 15) != 0 && d > 0 ? " <- a replay's picture read by a later tick" : "");
+}
 int g_kip_nolerp;       /* test: replays with the tick's own constants, nothing interpolated */
 int g_kip_check;        /* test: count the replays' reads whose guest memory changed since the tick ("hfr check 1") */
 volatile u64 g_kip_stats[17]; /* ticks, replays, cuts, draws matched, draws not, lerped buffers, skipped ticks, ms*1000,
@@ -459,6 +472,69 @@ static void img_copy(KImg* k, Surf* src) {
                      1, &c);
 }
 
+/* ---------------------------------------------------------------- what carries over from tick to tick
+   Some of the game's passes read a render target drawn in the tick before: its light adaptation (1x1), a ping-pong
+   simulation (256x256), its afterimage of the scene. A replay runs those passes too, so the next tick read a replay's
+   picture of them: on the title screen the light went green and the scene got a see-through second copy, at every rate
+   above 30. Such targets (seen when the game's own frame samples one a replay drew last) are copied before the replays
+   and put back after, so the next tick reads what the game itself drew */
+#define KHIST 24
+static struct {
+    u64 gva;
+    u32 w, h;
+    KImg save;
+    int saved;
+} g_hist[KHIST];
+static int g_nhist;
+int g_kip_hist = 1; /* test (hfr hist 0): off */
+void kip_rt_sampled(Surf* rt) {
+    if (!g_kip_on || g_kip_replay || !g_kip_hist || !rt || rt->f.depth || rt->layers != 1) return;
+    if (!(rt->kip_wtag & 15) || (rt->kip_wtag >> 4) == (g_kip_tag >> 4)) return; /* not a replay's, from a tick before */
+    for (int i = 0; i < g_nhist; i++)
+        if (g_hist[i].gva == rt->gva && g_hist[i].w == rt->w && g_hist[i].h == rt->h) return;
+    if (g_nhist >= KHIST) return;
+    g_hist[g_nhist].gva = rt->gva;
+    g_hist[g_nhist].w = rt->w;
+    g_hist[g_nhist].h = rt->h;
+    g_nhist++;
+    LOG("hfr: the render target at %llx (%ux%u) carries over from tick to tick: replays leave it as the game drew it\n",
+        (unsigned long long)rt->gva, rt->w, rt->h);
+}
+static Surf* hist_rt(int i) {
+    Surf* rt = vk_rt_find(g_hist[i].gva);
+    if (!rt || rt->w != g_hist[i].w || rt->h != g_hist[i].h || rt->f.depth || rt->layers != 1 ||
+        rt->layout == VK_IMAGE_LAYOUT_UNDEFINED)
+        return NULL;
+    return rt;
+}
+static void hist_save(void) {
+    for (int i = 0; i < g_nhist; i++) {
+        Surf* rt = hist_rt(i);
+        g_hist[i].saved = rt && img_ready(&g_hist[i].save, rt);
+        if (g_hist[i].saved) img_copy(&g_hist[i].save, rt);
+    }
+}
+static void hist_restore(void) {
+    for (int i = 0; i < g_nhist; i++) {
+        Surf* rt = g_hist[i].saved ? hist_rt(i) : NULL;
+        KImg* k = &g_hist[i].save;
+        if (!rt || k->s.sw != rt->sw || k->s.sh != rt->sh || k->s.f.vk != rt->f.vk) continue;
+        VkCommandBuffer cb = vk_cmd();
+        vk_render_end();
+        vk_surf_use(cb, &k->s, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_PIPELINE_STAGE_2_COPY_BIT,
+                    VK_ACCESS_2_TRANSFER_READ_BIT);
+        vk_surf_use(cb, rt, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_PIPELINE_STAGE_2_COPY_BIT,
+                    VK_ACCESS_2_TRANSFER_WRITE_BIT);
+        VkImageCopy c = {.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
+                         .dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
+                         .extent = {rt->sw, rt->sh, 1}};
+        rec_CmdCopyImage(cb, k->s.img, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, rt->img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                         1, &c);
+        vk_surf_wrote(rt); /* its copies are out of date; tagged as the game's own again */
+        g_hist[i].saved = 0;
+    }
+}
+
 /* the presenter: the images of tick seq, once its frame mark has run (0 = not there: show the game's buffer) */
 int kip_images(u32 seq, Surf** out, int max, u64 timeout_ns) {
     u64 end = plat_ns() + timeout_ns;
@@ -607,7 +683,7 @@ void kip_frame(u32 seq, u64 addr, u32 w, u32 h) {
         g_shown_gva[0] = src->gva;
     }
     if (t->ok) find_view(t);
-    int can = nrep > 0 && ch && src && g_have_start && g_log_ok && t->ok && p->ok && t->nd && p->nd &&
+    int can = !g_kip_norep && nrep > 0 && ch && src && g_have_start && g_log_ok && t->ok && p->ok && t->nd && p->nd &&
               g_snap_start && g_snap_end;
     if (can) match_draws();
     if (can && camera_cut()) {
@@ -626,17 +702,22 @@ void kip_frame(u32 seq, u64 addr, u32 w, u32 h) {
     if (have) {
         if (can) {
             memcpy(g_snap_end, ch, sizeof *ch);
+            vk_lock();
+            hist_save();
+            vk_unlock();
             for (int k = 0; k < nrep; k++) {
                 restore_channel(ch, g_snap_start);
                 g_alpha = al[k];
                 g_lc_gen++;
                 g_kip_replay = 1;
+                g_kip_tag = g_kip_tickno * 16 + k + 1;
                 g_draw_n = 0;
                 for (u32 i = 0; i < g_nlog; i++)
                     kip_method_call(ch, (g_log[i].a >> 12) & 7, g_log[i].a & 0xFFF, g_log[i].v, (g_log[i].a >> 15) & 1);
                 r3d_const_flush(ch);
                 r3d_pending_flush();
                 g_kip_replay = 0;
+                g_kip_tag = g_kip_tickno * 16;
                 u64 tr = plat_ns();
                 vk_lock();
                 src = vk_rt_for_cpu(addr, w, h); /* the same target, looked up again (nothing held it) */
@@ -646,6 +727,9 @@ void kip_frame(u32 seq, u64 addr, u32 w, u32 h) {
                 g_kip_stats[1]++;
             }
             restore_channel(ch, g_snap_end);
+            vk_lock();
+            hist_restore();
+            vk_unlock();
             n = na;
             lerped = 1;
         } else
@@ -662,6 +746,8 @@ void kip_frame(u32 seq, u64 addr, u32 w, u32 h) {
     pm_unlock(&g_out_lk);
     /* the next tick starts here: its channel state, a new log, this tick's draws become the last tick's */
     if (!++g_kip_tickno) g_kip_tickno = 1;
+    g_kip_tag = g_kip_tickno * 16;
+    if (g_kip_rtlog > 0) g_kip_rtlog--;
     if (ch && g_snap_start) {
         memcpy(g_snap_start, ch, sizeof *ch);
         g_have_start = 1;

@@ -125,6 +125,9 @@ void interp_cmd(const char* line){
   unsigned ms=200; char fn[100]="gpucap.bin";
   if(sscanf(line,"hfr dump %u",&ms)==1){ extern int snxv_g_kip_dump; g_kip_dumping=1; snxv_g_kip_dump=(int)ms; LOG("hfr: dumping %u frames\n",ms); return; }
   if(!strncmp(line,"hfr snapd ",10)){ extern float snxv_g_kip_snapd; snxv_g_kip_snapd=(float)atof(line+10); LOG("hfr: snapd %s\n",line+10); return; }
+  if(!strncmp(line,"hfr hist ",9)){ extern int snxv_g_kip_hist; snxv_g_kip_hist=atoi(line+9); return; }
+  if(!strncmp(line,"hfr norep ",10)){ extern int snxv_g_kip_norep; snxv_g_kip_norep=atoi(line+10); return; }
+  if(!strncmp(line,"hfr rtlog ",10)){ extern int snxv_g_kip_rtlog; snxv_g_kip_rtlog=atoi(line+10); return; }
   if(!strncmp(line,"hfr check ",10)){ extern int snxv_g_kip_check; snxv_g_kip_check=atoi(line+10); return; }
   if(!strncmp(line,"hfr nolerp ",11)){ extern int snxv_g_kip_nolerp; snxv_g_kip_nolerp=atoi(line+11); return; }
   if(!strncmp(line,"hfr shots ",10)){ g_kip_shot_t=0; snprintf(g_kip_shots,sizeof g_kip_shots,"%s",line+10); return; }

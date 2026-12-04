@@ -9,7 +9,7 @@
 #include <windows.h>
 #include "ipc.h"
 
-#define MAXOBJ 64
+#define MAXOBJ 1024
 typedef struct Session {
     const Interface *iface;        // non-domain session: the object itself
     void *state;
@@ -163,15 +163,19 @@ uint32_t ipc_send_sync(Cpu *c, uint32_t session_h, uint32_t buf_addr, uint32_t s
     x.cmd = cmd;
     x.state = state;
     x.iface = iface;
-    if (magic != 0x49434653u) LOG("[ipc] %s: request without SFCI (type %u)\n", iface->name, type);
+    if (magic != 0x49434653u) {
+        LOG("[ipc] %s: request without SFCI (type %u, raw at %#x):", iface->name, type, p);
+        for (uint32_t k = 0; k < 0x40; k += 4) rt_log(" %08x", rd(b, k));
+        rt_log("\n");
+    }
     if (type == 5 || type == 7) {                           // control: ConvertToDomain, CloneCurrentObject, ...
         if (cmd == 0) {                                     // ConvertCurrentObjectToDomain
             s->is_domain = 1;
             s->obj[0].iface = s->iface; s->obj[0].state = s->state;
             x.out_raw[0] = 1;
             x.out_words = 1;
-        } else if (cmd == 2 || cmd == 4) {                  // CloneCurrentObject(Ex)
-            uint32_t h = session_new(s->iface, s->state);
+        } else if (cmd == 2 || cmd == 4) {                  // CloneCurrentObject(Ex): the same object (and domain)
+            uint32_t h = kobj_handle(kobj_session(s));
             x.move[x.n_move++] = h;
         } else if (cmd == 3) {                              // QueryPointerBufferSize
             x.out_raw[0] = 0x8000;
@@ -183,6 +187,12 @@ uint32_t ipc_send_sync(Cpu *c, uint32_t session_h, uint32_t buf_addr, uint32_t s
     }
     if (type != 4 && type != 6) { LOG("[ipc] message type %u\n", type); return RES_OK; }
     iface->dispatch(&x);
+    static int trace = -1;                                  // KOPPILE_TRACE_IPC=1: every request
+    if (trace < 0) trace = getenv("KOPPILE_TRACE_IPC") != NULL;
+    if (trace)
+        LOG("[ipc] %s cmd %u%s -> %#x (in %08x %08x %08x %08x; out %u words, %d handles, %d objects)\n", iface->name,
+            cmd, x.unhandled ? " (stub)" : "", x.result, ipc_in32(&x, 0), ipc_in32(&x, 4), ipc_in32(&x, 8),
+            ipc_in32(&x, 12), x.out_words, x.n_copy + x.n_move, x.n_out_obj);
     if (x.unhandled) {
         log_once(iface->name, cmd);
         x.result = 0;

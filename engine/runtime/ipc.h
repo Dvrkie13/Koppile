@@ -55,4 +55,5 @@ extern const Interface sm_iface;
 extern const Interface fsp_iface;            // fs.c
 extern const Interface applet_oe_iface, apm_iface, lm_iface;   // am.c
 extern const Interface pctl_iface, aoc_iface;                  // misc.c
+extern const Interface vi_iface, nvdrv_iface;                  // vi.c
 extern const char *g_romfs_dir, *g_sandbox_dir;

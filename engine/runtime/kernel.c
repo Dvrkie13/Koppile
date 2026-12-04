@@ -417,7 +417,9 @@ static uint32_t svc_get_info(uint32_t id0, uint32_t h, uint64_t id1, uint64_t *o
     case 3: *out = ALIAS_SIZE; return RES_OK;
     case 4: *out = HEAP_BASE; return RES_OK;
     case 5: *out = HEAP_MAX; return RES_OK;
-    case 6: case 21: *out = 0xD0000000ull - 0x80000000ull; return RES_OK;   // total memory: 1.25 GiB
+    // total memory: the SDK sets its heap to total - used, and the game then takes a 0x60900000-byte block from it;
+    // this makes the heap the whole 2 GiB heap region
+    case 6: case 21: *out = (uint64_t)HEAP_MAX + 0x3000000; return RES_OK;
     case 7: case 22: *out = g_heap_size + 0x3000000; return RES_OK;
     case 8: *out = 0; return RES_OK;                             // no debugger
     case 9: *out = 0; return RES_OK;                             // resource limit: none
@@ -479,7 +481,19 @@ void kernel_dump_guest(void) {
     }
 }
 
+static void rt_svc_inner(Cpu *c, uint32_t imm, uint32_t pc);
+static int g_trace_svc = -1;   // KOPPILE_TRACE_SVC=1: every SVC with its arguments and results
+
 void rt_svc(Cpu *c, uint32_t imm, uint32_t pc) {
+    if (__builtin_expect(g_trace_svc < 0, 0)) g_trace_svc = getenv("KOPPILE_TRACE_SVC") != NULL;
+    if (g_trace_svc && imm != 0x21 && imm != 0x1E)
+        LOG("[svc] %08x %#x(%08x %08x %08x %08x)\n", pc, imm, c->r[0], c->r[1], c->r[2], c->r[3]);
+    rt_svc_inner(c, imm, pc);
+    if (g_trace_svc && imm != 0x21 && imm != 0x1E)
+        LOG("[svc]   -> %08x %08x %08x %08x\n", c->r[0], c->r[1], c->r[2], c->r[3]);
+}
+
+static void rt_svc_inner(Cpu *c, uint32_t imm, uint32_t pc) {
     uint32_t res = RES_OK, o1 = 0;
     switch (imm) {
     case 0x01: res = svc_set_heap_size(c->r[1], &o1); c->r[1] = o1; break;
@@ -527,6 +541,15 @@ void rt_svc(Cpu *c, uint32_t imm, uint32_t pc) {
         if (!o || !o->event) res = RES_INVALID_HANDLE;
         else { KLOCK(); int was = o->event->signaled; o->event->signaled = 0; KUNLOCK();
                if (imm == 0x17 && !was) res = RES_INVALID_STATE; }
+        break;
+    }
+    case 0x15: {                                                                    // CreateTransferMemory
+        // (addr r1, size r2, perm r3): the memory stays where it is; a service that gets the handle reads it there
+        KObj *o = calloc(1, sizeof *o);
+        o->type = OBJ_TMEM;
+        o->addr = c->r[1], o->size = c->r[2], o->perm = c->r[3];
+        KLOCK(); o1 = handle_new(o); KUNLOCK();
+        c->r[1] = o1;
         break;
     }
     case 0x16: KLOCK(); handle_close(c->r[0]); KUNLOCK(); break;                    // CloseHandle

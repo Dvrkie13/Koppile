@@ -33,6 +33,7 @@ add_library(koppile_rt STATIC
   runtime/fs.c
   runtime/am.c
   runtime/misc.c
+  runtime/vi.c
 )
 target_include_directories(koppile_rt PUBLIC runtime)
 target_compile_options(koppile_rt PRIVATE ${KOPPILE_C_FLAGS})

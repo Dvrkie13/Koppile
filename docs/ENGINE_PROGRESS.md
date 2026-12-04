@@ -58,3 +58,45 @@ entries at the bottom of each milestone. Numbers are from the player's 1.1.3 exe
   or trap, 1,087 hit the 300k-instruction / 2 s limit, 72 Unicorn errors); 65 functions had no sample that finished.
   The start states are made up (pointers into pseudo-random memory); recorded inputs from real play wait until the
   engine runs the game far enough to record them (M2).
+- Code reached only through pointers made at run time (found while booting in M2):
+  - rtld hands its init callback to the SDK as `bl next; .word off; ldr rX, [lr]; add rX, rX, lr`: such addresses
+    are seeds now.
+  - compiler-rt's `__udivsi3` jumps into its unrolled steps (`adr ip, end; sub ip, ip, r3, lsl #2; sub ip, ip, r3,
+    lsl #3; bx ip`): a fourth switch form, targets every 12 bytes back from `end`.
+  - SDK allocator callbacks with no symbol, relocation or visible address computation: after the fixpoint, each run of
+    text that no function reached and that isn't known data becomes a function (repeated until nothing new; only
+    after a function's last reached instruction, so holes inside functions are left alone). This adds 1,139 functions
+    in main, 3,966 in subsdk0 and 9,914 in sdk. Some of those runs are data (tables the analysis doesn't know); their
+    words are lifted as code that never runs, which is why the refused count rose from 38 to 636. Coverage is now
+    6,464,908 instructions reached, 6,464,272 lifted (99.990%).
+
+## M2: loader, kernel, services
+
+Goal: the game reaches its frame loop (main+0x8CD8) and calls nvnBootstrapLoader, with the unimplemented SVCs and
+services on the way logged.
+
+- `koppile_engine.exe --exefs build/dump/exefs` loads the player's exefs: LZ4, build IDs checked against the generated
+  code, segments mapped as Horizon maps them (text RX Code, rodata R, data+bss RW CodeData), the npdm read (main thread
+  priority 44, core 0, 1 MiB stack, title 0100F4C009322000, address space type 2: 32-bit without an alias region).
+- Kernel: guest threads are host threads; SVCs for memory (SetHeapSize, Map/UnmapMemory, QueryMemory, permissions),
+  threads, mutexes and condition variables (ArbitrateLock/Unlock, WaitProcessWideKeyAtomic, SignalProcessWideKey),
+  address arbitration, events, WaitSynchronization, GetInfo, CreateTransferMemory, Break and OutputDebugString.
+  `KOPPILE_TRACE_SVC=1` logs every SVC; the first failures of each SVC are always logged. A host crash or Break logs
+  the guest's registers and the return addresses on its stack.
+- IPC in process: CMIF with domains (a cloned domain session shares its domain), control commands; unknown services
+  and commands are logged once and answered with success.
+- Services so far: sm:, fsp-srv (RomFS served straight from the dump's romfs/ folder through a RomFS layout copied from
+  LAS Recomp; saves and the SD card in build/sandbox/engine), appletOE (application proxy, message queue starting with
+  "focus changed", common state, self/window controllers, application functions), apm, lm (game log lines into our
+  log), pctl, aoc:u (no add-on content), vi (display service, layers as a native-window parcel, empty parcel replies)
+  and nvdrv (device files numbered, ioctls answered; nvmap handles and GPU addresses made up so the driver's checks
+  pass). Rendering itself is M3.
+- Heap: the SDK sets its heap to total memory - used memory, and the game then takes a 0x60900000-byte block from it,
+  so the kernel reports total memory such that the heap fills the 2 GiB heap region.
+- Boot so far: rtld relocates every module and starts the SDK; the SDK sets up its heap, threads, the applet, the file
+  system (RomFS image of 3,413 files / 6.9 GB laid out in 0.2-5 s, the first time from a cold disk), and goes on to the
+  GPU driver and the display.
+- Unimplemented so far (logged, answered with success): ISelfController 91 (now done), nvdrv/vi commands beyond the
+  above. Not yet reached: the frame loop and nvnBootstrapLoader.
+- Note for later: the RomFS layout is built on the game thread the first time the game opens its RomFS (up to 5 s on a
+  cold disk). It should move to a background thread at start-up or be cached, so no disk scan blocks a game thread.

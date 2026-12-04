@@ -418,11 +418,15 @@ class Module:
         return out, refs
 
 
+_WATCH = int(os.environ.get('GEN_WATCH', '0'), 16)    # debugging: how the gap pass sees addresses near this one
+
+
 def build_module(m, hooks, patches, limit, outdir, chunk_fns, chunk_bytes):
     t0 = time.time()
     starts = m.seeds()
     scanned = {}
     rounds = 0
+    gaps_done = 0
     while True:
         rounds += 1
         order = sorted(starts)
@@ -437,11 +441,36 @@ def build_module(m, hooks, patches, limit, outdir, chunk_fns, chunk_bytes):
         stale = [k for k, v in scanned.items() if v[0] & m.data]
         for k in stale:
             del scanned[k]
+        if not new and not stale and gaps_done < 200:     # (again after each round: a new function can end a gap
+                                                           # before the next piece of unreferenced code)
+            # Code nothing visibly refers to (reached only through pointers made at run time, as some SDK callbacks
+            # are): each run of text that no function reached and that isn't known data starts a function of its own.
+            gaps_done = True
+            # (only after each function's last reached instruction: a hole inside a function is more likely a case of
+            # a switch that wasn't understood, and splitting the function there would lose the cases it did resolve)
+            reached = set()
+            cur = sorted(starts)
+            for i, fa in enumerate(cur):
+                v = scanned.get((fa, cur[i + 1] if i + 1 < len(cur) else m.hi))
+                if v and v[0]:
+                    reached |= v[0]
+                    reached.update(range(fa, max(v[0]) + 4, 4))
+            prev_covered = True
+            for i, w in enumerate(m.words):
+                a = m.lo + i * 4
+                covered = a in reached or a in m.data or w == 0
+                if not covered and prev_covered and a not in starts:
+                    new.add(a)
+                if _WATCH and abs(a - _WATCH) <= 0x30:
+                    print(f'[watch] {a:#x} reached={a in reached} data={a in m.data} start={a in starts} '
+                          f'prev_covered={prev_covered} -> {a in new}', file=sys.stderr)
+                prev_covered = covered
+            m.stats['gap_functions'] += len(new)
         if not new and not stale:
             break
         starts |= new
-        if rounds > 50:
-            print(f'{m.name}: no fixpoint after 50 rounds', file=sys.stderr)
+        if rounds > 400:
+            print(f'{m.name}: no fixpoint after 400 rounds', file=sys.stderr)
             break
     order = sorted(starts)
     m.starts = starts

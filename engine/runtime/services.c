@@ -14,4 +14,11 @@ void services_init(void) {
     ipc_register("pctl:s", &pctl_iface);
     ipc_register("pctl:r", &pctl_iface);
     ipc_register("aoc:u", &aoc_iface);
+    ipc_register("vi:m", &vi_iface);
+    ipc_register("vi:s", &vi_iface);
+    ipc_register("vi:u", &vi_iface);
+    ipc_register("nvdrv", &nvdrv_iface);
+    ipc_register("nvdrv:a", &nvdrv_iface);
+    ipc_register("nvdrv:s", &nvdrv_iface);
+    ipc_register("nvdrv:t", &nvdrv_iface);
 }

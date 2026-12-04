@@ -1,0 +1,33 @@
+// Copyright (c) 2026 Koppile contributors (MIT).
+// Runtime-wide declarations (not needed by generated code, which only includes cpu.h).
+#pragma once
+#include <stdarg.h>
+#include <stdio.h>
+#include "cpu.h"
+
+#define GUEST_SPACE (1ull << 32)             // the guest's whole address space, one host reservation
+
+// ---- generated game code: one entry per module (engine/tools/gen.py writes <module>_table.c)
+typedef struct {
+    const char *name;
+    uint32_t base, text_lo, text_hi;          // guest addresses
+    const uint32_t *addrs;                    // function entries, sorted
+    const GuestFn *fns;
+    uint32_t count;
+} GameModule;
+extern const GameModule *const koppile_modules[];
+extern const int koppile_module_count;
+
+// ---- memory (memory.c)
+int mem_init(void);                           // reserve the 4 GiB guest space
+int mem_commit(uint32_t addr, uint32_t size, int prot);   // prot: 1 read, 2 write, 4 exec (exec unused)
+
+// ---- dispatch (dispatch.c)
+void dispatch_init(void);
+GuestFn dispatch_lookup(uint32_t addr);
+
+// ---- log (log.c): buffered on a background thread so a slow disk never stalls the game
+void rt_log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+void rt_log_flush(void);
+#define LOG(...) rt_log(__VA_ARGS__)
+#define FATAL(...) do { rt_log(__VA_ARGS__); rt_log_flush(); fprintf(stderr, __VA_ARGS__); abort(); } while (0)

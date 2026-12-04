@@ -1,0 +1,43 @@
+# Third-party code in Koppile
+
+Code copied into this repository from other projects, with its license. Libraries the old SwitchRECOMP build uses
+are listed in the README's Credits.
+
+## Koppile's own engine (`engine/`)
+
+### LAS Recomp
+
+- Source: LAS Recomp by Peiikai (MIT).
+- Copyright (c) 2026 Peiikai.
+- Used in `engine/tools/nso.py`: the NSO segment loader (`tools/nso.py` upstream), extended with Elf32, REL and
+  `.ARM.exidx` support. The engine's overall structure (generator, dispatch tables, checked patches, `rt_hook`)
+  follows LAS Recomp's design.
+
+```
+MIT License
+
+Copyright (c) 2026 Peiikai
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+### ReTri
+
+- Source: ReTri by Peiikai (MIT), used with Peiikai's permission.
+- Nothing copied yet. This entry is here so later copies are added under it.

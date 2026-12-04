@@ -1,0 +1,41 @@
+# Koppile engine: our own recompiler output + runtime (MIT). Built with clang (llvm-mingw on Windows), separate from
+# the SwitchRECOMP build at the repo root. engine/build.py configures and builds it into build/engine/.
+cmake_minimum_required(VERSION 3.20)
+project(koppile_engine C)
+
+set(CMAKE_C_STANDARD 11)
+set(CMAKE_C_STANDARD_REQUIRED ON)
+set(CMAKE_C_EXTENSIONS ON)
+
+if(NOT CMAKE_C_COMPILER_ID MATCHES "Clang")
+  message(FATAL_ERROR "The engine needs clang (generated code uses musttail and GNU extensions). Use engine/build.py.")
+endif()
+
+# Guest FP must stay IEEE: no fast-math, rounding-mode aware (a32fp.h switches modes around rare ops).
+set(KOPPILE_C_FLAGS -O2 -frounding-math -fno-strict-aliasing -mavx2 -mfma
+    -Wall -Wno-unused-variable -Wno-unused-function -Wno-unused-label -Wno-unused-but-set-variable)
+
+option(KOPPILE_GAMECODE "Link the generated game code (build/engine/gen/*.c)" OFF)
+set(KOPPILE_GEN_DIR "${CMAKE_BINARY_DIR}/gen" CACHE PATH "Generated C (engine/tools/gen.py output)")
+
+add_library(koppile_rt STATIC
+  runtime/main_rt.c
+  runtime/dispatch.c
+  runtime/memory.c
+  runtime/log.c
+)
+target_include_directories(koppile_rt PUBLIC runtime)
+target_compile_options(koppile_rt PRIVATE ${KOPPILE_C_FLAGS})
+
+add_executable(koppile_engine runtime/main.c)
+target_compile_options(koppile_engine PRIVATE ${KOPPILE_C_FLAGS})
+target_link_libraries(koppile_engine PRIVATE koppile_rt)
+
+if(KOPPILE_GAMECODE)
+  file(GLOB KOPPILE_GEN_SOURCES "${KOPPILE_GEN_DIR}/*.c")
+  add_library(koppile_game STATIC ${KOPPILE_GEN_SOURCES})
+  target_include_directories(koppile_game PRIVATE runtime)
+  target_compile_options(koppile_game PRIVATE ${KOPPILE_C_FLAGS} -O1 -Wno-everything)
+  target_link_libraries(koppile_engine PRIVATE koppile_game)
+  target_compile_definitions(koppile_engine PRIVATE KOPPILE_HAVE_GAMECODE=1)
+endif()

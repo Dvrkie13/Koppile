@@ -14,6 +14,8 @@ typedef struct {
     const uint32_t *addrs;                    // function entries, sorted
     const GuestFn *fns;
     uint32_t count;
+    uint32_t size;                            // image + .bss, page aligned
+    const char *build_id;                     // the NSO's module ID (64 hex digits) the code was generated from
 } GameModule;
 extern const GameModule *const koppile_modules[];
 extern const int koppile_module_count;
@@ -25,6 +27,7 @@ int mem_commit(uint32_t addr, uint32_t size, int prot);   // prot: 1 read, 2 wri
 // ---- dispatch (dispatch.c)
 void dispatch_init(void);
 GuestFn dispatch_lookup(uint32_t addr);
+GuestFn dispatch_override(uint32_t addr, GuestFn fn);   // replace what an indirect call to addr runs; returns the old
 
 // ---- log (log.c): buffered on a background thread so a slow disk never stalls the game
 void rt_log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));

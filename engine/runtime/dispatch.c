@@ -27,6 +27,16 @@ void dispatch_init(void) {
     }
 }
 
+GuestFn dispatch_override(uint32_t addr, GuestFn fn) {
+    for (int i = 0; i < g_nflat; i++)
+        if (addr >= g_flat[i].lo && addr < g_flat[i].hi && !(addr & 3)) {
+            GuestFn old = g_flat[i].slots[(addr - g_flat[i].lo) / 4];
+            g_flat[i].slots[(addr - g_flat[i].lo) / 4] = fn;
+            return old;
+        }
+    return NULL;
+}
+
 GuestFn dispatch_lookup(uint32_t addr) {
     for (int i = 0; i < g_nflat; i++)
         if (addr >= g_flat[i].lo && addr < g_flat[i].hi && !(addr & 3)) return g_flat[i].slots[(addr - g_flat[i].lo) / 4];

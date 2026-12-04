@@ -9,9 +9,12 @@ are listed in the README's Credits.
 
 - Source: LAS Recomp by Peiikai (MIT).
 - Copyright (c) 2026 Peiikai.
-- Used in `engine/tools/nso.py`: the NSO segment loader (`tools/nso.py` upstream), extended with Elf32, REL and
-  `.ARM.exidx` support. The engine's overall structure (generator, dispatch tables, checked patches, `rt_hook`)
-  follows LAS Recomp's design.
+- Copied: `engine/tools/nso.py` (the NSO segment loader, `tools/nso.py` upstream, extended with Elf32, REL and
+  `.ARM.exidx` support) and `engine/tools/game_addresses.py` (`tools/game_addresses.py` upstream, paths changed), and `engine/runtime/romfs_build.c` / `.h` (the RomFS image layout from `runtime/romfs_build.c`
+  upstream; its folder-copy and game-finding parts left out).
+- Following its design, with its copyright line in each file: `engine/tools/gen.py` (the generator's shape),
+  `engine/tools/patches.py` (checked HOOKS / PATCHES), `engine/tools/a32.py` (the `Insn` / `Lifter` shape),
+  `engine/runtime/cpu.h` (layout and helper style) and `engine/runtime/dispatch.c` (address -> function dispatch).
 
 ```
 MIT License

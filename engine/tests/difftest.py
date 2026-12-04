@@ -252,6 +252,25 @@ EXTRA_SEEDS = (
 )
 
 
+def not_on_hardware(w, regs):
+    """Why a random state makes this memory access one the Switch never does, or None. Such samples are not compared:
+    an access that runs past the top of the 4 GiB space (Unicorn wraps it to address 0; the C side doesn't), and LDM /
+    STM from an address that isn't word aligned (an alignment fault on hardware; Unicorn rounds it down)."""
+    rn = (w >> 16) & 15
+    base = regs[rn] if rn < 15 else CODE + 8
+    cond = w >> 28
+    if cond != 15 and (w & 0x0E000000) == 0x08000000:                 # LDM / STM
+        if base & 3:
+            return 'skipped: unaligned LDM/STM base'
+        if base >= 0xFFFFFFC0 or base < 0x40:
+            return 'skipped: access past 4 GiB'
+    if cond != 15 and (w & 0x0E000E00) == 0x0C000A00 and base >= 0xFFFFFF00:   # VLDM / VSTM / VLDR / VSTR
+        return 'skipped: access past 4 GiB'
+    if (w & 0xFF100000) in (0xF4000000, 0xF4100000) and base >= 0xFFFFFFC0:     # NEON load / store
+        return 'skipped: access past 4 GiB'
+    return None
+
+
 def sample_state(seed, i):
     """The state and memory seed of sample i (made the same way wherever it's needed)."""
     r = random.Random((seed << 40) ^ (i * 0x9E3779B97F4A7C15 & ((1 << 64) - 1)))
@@ -269,12 +288,18 @@ def chunk_unicorn(job):
     status = bytearray()
     faults = collections.Counter()
     batch = []
+    skipped = {}
     for j, ti in enumerate(test_ids):
         st, ms = sample_state(seed, start + j)
         regs, flags, fpscr, d = st
         fin.write(IN_FMT.pack(ti, ms, *regs, flags, fpscr, *d))
+        why = not_on_hardware(words[j], regs)
+        if why:
+            skipped[j] = why
         batch.append((start + j, words[j], st, ms))
     for j, ((sid, r), _b) in enumerate(zip(uc_run(batch), batch)):
+        if j in skipped:
+            r = skipped[j]
         if isinstance(r, str) or (r[2] & 0x20):
             faults[(cls_ids[j], r if isinstance(r, str) else 'switched to Thumb')] += 1
             status.append(1 if isinstance(r, str) else 2)

@@ -70,12 +70,37 @@ static const int fp_host_rm[4] = {FE_TONEAREST, FE_UPWARD, FE_DOWNWARD, FE_TOWAR
         } else { stmt; }                                                                            \
     } while (0)
 
+// Flush-to-zero looks at the result before rounding: an exact result just below the smallest normal number that rounds
+// up to it is still flushed to zero. So when FZ is on and the rounded result is exactly +-smallest normal, the exact
+// result is checked. Singles: the operation in double is exact (add, sub, mul) or close enough (div, fma). Doubles: the
+// rounding error's sign, from an error-free transformation, says which side of the rounded value the exact one is.
+#define S_MIN_NORMAL 0x00800000u
+#define D_MIN_NORMAL 0x0010000000000000ull
+static inline int d_err_below(double r, double err) { return err != 0 && ((r > 0) != (err > 0)); }
+static inline int s_tiny_add(float x, float y) { return fabs((double)x + (double)y) < 0x1p-126; }
+static inline int s_tiny_sub(float x, float y) { return fabs((double)x - (double)y) < 0x1p-126; }
+static inline int s_tiny_mul(float x, float y) { return fabs((double)x * (double)y) < 0x1p-126; }
+static inline int s_tiny_div(float x, float y) { return fabs((double)x / (double)y) < 0x1p-126; }
+static inline int d_tiny_add(double x, double y, double r) {
+    double bb = r - x, e = (x - (r - bb)) + (y - bb);          // TwoSum: x + y == r + e exactly
+    return d_err_below(r, e);
+}
+static inline int d_tiny_sub(double x, double y, double r) { return d_tiny_add(x, -y, r); }
+static inline int d_tiny_mul(double x, double y, double r) { return d_err_below(r, __builtin_fma(x, y, -r)); }
+static inline int d_tiny_div(double x, double y, double r) {
+    double rem = __builtin_fma(-r, y, x);                       // x - r*y exactly; the quotient's error is rem / y
+    return rem != 0 && d_err_below(r, (rem > 0) == (y > 0) ? 1.0 : -1.0);
+}
+
 #define FP_BIN(name, expr)                                                                          \
     static inline uint32_t s_##name(uint32_t a, uint32_t b, uint32_t m) {                           \
         a = s_fzin(a, m); b = s_fzin(b, m);                                                         \
         if (__builtin_expect(s_nan(a) || s_nan(b), 0)) return s_nan2(a, b, m);                      \
         float x = u2f(a), y = u2f(b); float r;                                             \
         FP_WITH_RM(m, r = (expr));                                                                  \
+        if (__builtin_expect((m & FP_FZ) && (f2u(r) & 0x7FFFFFFFu) == S_MIN_NORMAL, 0) &&           \
+            s_tiny_##name(x, y))                                                                    \
+            return f2u(r) & 0x80000000u;                                                            \
         return s_res(f2u(r), m);                                                                    \
     }                                                                                               \
     static inline uint64_t d_##name(uint64_t a, uint64_t b, uint32_t m) {                           \
@@ -83,6 +108,9 @@ static const int fp_host_rm[4] = {FE_TONEAREST, FE_UPWARD, FE_DOWNWARD, FE_TOWAR
         if (__builtin_expect(d_nan(a) || d_nan(b), 0)) return d_nan2(a, b, m);                      \
         double x = u2d(a), y = u2d(b); double r;                                           \
         FP_WITH_RM(m, r = (expr));                                                                  \
+        if (__builtin_expect((m & FP_FZ) && (d2u(r) & 0x7FFFFFFFFFFFFFFFull) == D_MIN_NORMAL, 0) && \
+            d_tiny_##name(x, y, r))                                                                 \
+            return d2u(r) & 0x8000000000000000ull;                                                  \
         return d_res(d2u(r), m);                                                                    \
     }
 FP_BIN(add, x + y)
@@ -121,6 +149,9 @@ static inline uint32_t s_fma(uint32_t addend, uint32_t a, uint32_t b, uint32_t m
     }
     float x = u2f(a), y = u2f(b), z = u2f(addend); float r;
     FP_WITH_RM(m, r = __builtin_fmaf(x, y, z));
+    if (__builtin_expect((m & FP_FZ) && (f2u(r) & 0x7FFFFFFFu) == S_MIN_NORMAL, 0) &&
+        fabs(__builtin_fma((double)x, (double)y, (double)z)) < 0x1p-126)
+        return f2u(r) & 0x80000000u;
     return s_res(f2u(r), m);
 }
 static inline uint64_t d_fma(uint64_t addend, uint64_t a, uint64_t b, uint32_t m) {

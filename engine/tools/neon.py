@@ -761,8 +761,9 @@ class Neon:
         nst = bits(w, 8, 2) + 1
         size = bits(w, 6, 2)
         T = bit(w, 5)
-        if size == 3:
-            raise Unsupported('vld all lanes size')
+        a = bit(w, 4)
+        if size == 3 or (nst == 1 and size == 0 and a) or (nst == 3 and a):
+            raise Unsupported('vld all lanes size / alignment (UNDEFINED)')
         e = 8 << size
         eb = e // 8
         rep = {8: '0x0101010101010101ull', 16: '0x0001000100010001ull', 32: '0x100000001ull'}[e]

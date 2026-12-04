@@ -579,14 +579,14 @@ class Lifter:
         if (op1 & 0b11110) == 0b11010 and (op2 & 3) == 2:      # SBFX
             lsb, wm1 = bits(w, 7, 5), bits(w, 16, 5)
             rn = bits(w, 0, 4)
-            if lsb + wm1 > 31:
-                raise Unsupported('sbfx range')
+            if lsb + wm1 > 31 or 15 in (rd, rn):
+                raise Unsupported('sbfx range or pc')
             return Insn('op', f'c->r[{rd}] = (uint32_t)((int32_t)(c->r[{rn}] << {31 - lsb - wm1}) >> {31 - wm1});', cls='bitfield')
         if (op1 & 0b11110) == 0b11110 and (op2 & 3) == 2:      # UBFX
             lsb, wm1 = bits(w, 7, 5), bits(w, 16, 5)
             rn = bits(w, 0, 4)
-            if lsb + wm1 > 31:
-                raise Unsupported('ubfx range')
+            if lsb + wm1 > 31 or 15 in (rd, rn):
+                raise Unsupported('ubfx range or pc')
             mask = (1 << (wm1 + 1)) - 1
             return Insn('op', f'c->r[{rd}] = (c->r[{rn}] >> {lsb}) & {hx(mask)};', cls='bitfield')
         if (op1 & 0b11110) == 0b11100 and (op2 & 3) == 0:      # BFC / BFI
@@ -688,6 +688,8 @@ class Lifter:
             return Insn('op', f'c->r[{rd}] = {fn}(c->r[{rn}], c->r[{rm}]);', cls='div')
         if op1 == 0b10100 and op2 in (0, 1, 2, 3):           # SMLALD / SMLSLD
             lo_r, hi_r = ra, rd
+            if 15 in (lo_r, hi_r, rn, rm) or lo_r == hi_r:
+                raise Unsupported('smlald with pc or RdLo == RdHi (UNPREDICTABLE)')
             sign = '+' if op2 < 2 else '-'
             code = (f'{{ uint32_t m_ = {m2}; uint64_t a_ = ((uint64_t)c->r[{hi_r}] << 32 | c->r[{lo_r}]) + '
                     f'(uint64_t)((int64_t)({lo}) {sign} (int64_t)({hi})); c->r[{lo_r}] = (uint32_t)a_; '

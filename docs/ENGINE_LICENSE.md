@@ -21,7 +21,13 @@ GPL. The rest of the repository keeps its current license until the old build is
 | `engine/tools/nso.py` | MIT. Started from LAS Recomp `tools/nso.py` (Copyright (c) 2026 Peiikai, MIT); the Elf32, REL and exidx parts are ours. Both copyright lines kept. |
 | `engine/tools/a32.py` | MIT. The `Insn` / `Lifter` shape follows LAS Recomp `tools/lifter.py` (Peiikai's copyright line kept); the A32 and VFP decoder is ours, written from the Arm Architecture Reference Manual (ARMv7-A/R and ARMv8 AArch32). |
 | `engine/tools/neon.py` | MIT, ours. Written from the Arm Architecture Reference Manual. |
-| `engine/runtime/*.h`, `*.c` | MIT, ours. The layout (`rt_dispatch`, `rt_hook`, module tables) follows LAS Recomp's design; no code copied. |
+| `engine/tools/gen.py`, `engine/tools/patches.py` | MIT. Their shape follows LAS Recomp `tools/gen.py` / `tools/patches.py` (Peiikai's copyright line kept); the AArch32 analysis (exidx, literal pools, A32 switch tables) is ours. |
+| `engine/tools/game_addresses.py` | MIT. Copied from LAS Recomp `tools/game_addresses.py` (Peiikai's copyright line kept), paths changed. |
+| `engine/tools/layout.py`, `link.py`, `disasm.py` | MIT, ours. |
+| `engine/runtime/game_addresses/*.h` | MIT, ours (addresses are facts about the game, not game code). |
+| `engine/runtime/cpu.h`, `dispatch.c` | MIT. Layout and dispatch idea from LAS Recomp (Peiikai's copyright line kept); the code is ours. |
+| `engine/runtime/romfs_build.c`, `romfs_build.h` | MIT. Copied from LAS Recomp `runtime/romfs_build.c` / `.h` (the layout part; Peiikai's copyright line kept). |
+| `engine/runtime/*` (the rest: memory, log, kmem, loader, kernel, ipc, services, hooks) | MIT, ours. Horizon facts (SVC numbers, memory states, the CMIF message format) are public interface facts, written from our own docs (`docs/research.md`) and switchbrew-level knowledge; no code copied. |
 | `engine/tests/*` | MIT, ours. Uses Unicorn (GPL-2.0) as a separate Python package at test time only; not linked into anything shipped. |
 | `engine/CMakeLists.txt`, `engine/build.py` | MIT, ours. |
 
@@ -29,7 +35,7 @@ GPL. The rest of the repository keeps its current license until the old build is
 
 | Reference | License | Use |
 |---|---|---|
-| LAS Recomp (Peiikai), `D:\refs\koppile-engine\LASRecomp` @ 68fae10 | MIT | Structure; `nso.py` copied and extended. `game_addresses` and `patches` will be copied in M1. |
+| LAS Recomp (Peiikai), `D:\refs\koppile-engine\LASRecomp` @ 68fae10 | MIT | Structure; `nso.py`, `game_addresses.py` and the RomFS layout copied; `gen.py` and `patches.py` follow its design. |
 | ReTri (Peiikai), `D:\refs\koppile-engine\ReTri` @ b6f2e62 | MIT | Structure (nothing copied yet). |
 | TMSRecomp, `D:\refs\koppile-engine\TMSRecomp` @ d82de8c | GPL-2.0 | Read only. |
 | nx32recomp | GPL | Not found online; not used. |

@@ -13,11 +13,12 @@ __attribute__((weak)) void rt_svc(Cpu *c, uint32_t imm, uint32_t pc) {
     (void)c;
 }
 
-void rt_udf(Cpu *c, uint32_t pc, const char *why) {
+// (weak: test hosts replace these to stop a sample instead of the process)
+__attribute__((weak)) void rt_udf(Cpu *c, uint32_t pc, const char *why) {
     FATAL("[cpu] stopped at %08x: %s (lr %08x sp %08x)\n", pc, why, c->r[14], c->r[13]);
 }
 
-void rt_bkpt(Cpu *c, uint32_t imm, uint32_t pc) {
+__attribute__((weak)) void rt_bkpt(Cpu *c, uint32_t imm, uint32_t pc) {
     FATAL("[cpu] bkpt 0x%x at %08x (lr %08x)\n", imm, pc, c->r[14]);
 }
 

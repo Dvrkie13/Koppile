@@ -4,6 +4,7 @@
 // Guest address -> recompiled function. With a 32-bit guest a flat table per module is affordable (one pointer per
 // instruction slot of .text: main's 17 MB of code is 4.4 M slots), so an indirect call is one load, no search.
 #include <stdlib.h>
+#include <string.h>
 #include "rt.h"
 
 typedef struct { uint32_t lo, hi; GuestFn *slots; } FlatTable;
@@ -43,9 +44,36 @@ GuestFn dispatch_lookup(uint32_t addr) {
     return NULL;
 }
 
+int dispatch_lookup_text_any(uint32_t addr) {
+    for (int i = 0; i < g_nflat; i++)
+        if (addr >= g_flat[i].lo && addr < g_flat[i].hi) return 1;
+    return 0;
+}
+
+static int dispatch_lookup_text(uint32_t addr) {
+    for (int i = 0; i < g_nflat; i++)
+        if (addr >= g_flat[i].lo && addr < g_flat[i].hi) return 1;
+    return 0;
+}
+
 void rt_dispatch(Cpu *c) {
     GuestFn f = dispatch_lookup(c->pc);
     if (__builtin_expect(!f, 0)) {
+        // A return through a register other than lr (rtld's init callback ends `mov r0, lr ... bx r0`): the address
+        // follows a call, and every guest call is a host call, so returning from here continues right after it.
+        uint32_t a = c->pc;
+        if (dispatch_lookup_text(a - 4)) {
+            uint32_t w;
+            memcpy(&w, rt_mem + a - 4, 4);
+            int call = (w & 0x0F000000u) == 0x0B000000u && (w >> 28) != 0xF;    // BL
+            call |= (w >> 25) == 0x7D;                                          // BLX imm
+            call |= (w & 0x0FFFFFF0u) == 0x012FFF30u;                           // BLX reg
+            if (call) {
+                static volatile long seen;
+                if (seen < 16) { seen++; LOG("[dispatch] return through a register to %08x\n", a); }
+                return;
+            }
+        }
         // An address the analysis missed: written down so the next generation adds it (engine/tools/gen.py --hints).
         LOG("[dispatch] no function at %08x (lr %08x)\n", c->pc, c->r[14]);
         rt_udf(c, c->pc, "no recompiled function at this address");

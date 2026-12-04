@@ -23,6 +23,16 @@ add_library(koppile_rt STATIC
   runtime/dispatch.c
   runtime/memory.c
   runtime/log.c
+  runtime/kmem.c
+  runtime/loader.c
+  runtime/kernel.c
+  runtime/ipc.c
+  runtime/services.c
+  runtime/hooks.c
+  runtime/romfs_build.c
+  runtime/fs.c
+  runtime/am.c
+  runtime/misc.c
 )
 target_include_directories(koppile_rt PUBLIC runtime)
 target_compile_options(koppile_rt PRIVATE ${KOPPILE_C_FLAGS})
@@ -33,9 +43,15 @@ target_link_libraries(koppile_engine PRIVATE koppile_rt)
 
 if(KOPPILE_GAMECODE)
   file(GLOB KOPPILE_GEN_SOURCES "${KOPPILE_GEN_DIR}/*.c")
-  add_library(koppile_game STATIC ${KOPPILE_GEN_SOURCES})
+  # (an object library: koppile_modules.c must replace dispatch.c's weak empty list, which a static archive would not)
+  add_library(koppile_game OBJECT ${KOPPILE_GEN_SOURCES})
   target_include_directories(koppile_game PRIVATE runtime)
   target_compile_options(koppile_game PRIVATE ${KOPPILE_C_FLAGS} -O1 -Wno-everything)
   target_link_libraries(koppile_engine PRIVATE koppile_game)
   target_compile_definitions(koppile_engine PRIVATE KOPPILE_HAVE_GAMECODE=1)
+
+  # whole-function differential test host (engine/tests/fntest.py)
+  add_executable(koppile_fntest tests/fntest_host.c)
+  target_compile_options(koppile_fntest PRIVATE ${KOPPILE_C_FLAGS})
+  target_link_libraries(koppile_fntest PRIVATE koppile_rt koppile_game)
 endif()

@@ -1,0 +1,17 @@
+// Copyright (c) 2026 Koppile contributors (MIT).
+// The services the game can reach: named ports and sm: services. A service not listed here still works: sm: hands out
+// a session whose every command is logged (ipc.c), which is how the list of what's needed grows.
+#include "ipc.h"
+
+void services_init(void) {
+    ipc_register("sm:", &sm_iface);
+    ipc_register("fsp-srv", &fsp_iface);
+    ipc_register("appletOE", &applet_oe_iface);
+    ipc_register("apm", &apm_iface);
+    ipc_register("lm", &lm_iface);
+    ipc_register("pctl", &pctl_iface);
+    ipc_register("pctl:a", &pctl_iface);
+    ipc_register("pctl:s", &pctl_iface);
+    ipc_register("pctl:r", &pctl_iface);
+    ipc_register("aoc:u", &aoc_iface);
+}

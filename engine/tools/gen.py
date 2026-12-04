@@ -109,6 +109,16 @@ class Module:
                     s.add(t)
                     bl += 1
         self.stats['seed_bl'] = bl
+        # PIC addresses as rtld makes them: `bl next; .word off; ldr rX, [lr]; add rX, rX, lr` -> lr + off. A code
+        # address made this way is handed on as a pointer (rtld passes its init callback to the sdk like this).
+        ws = self.words
+        for i in range(len(ws) - 3):
+            if ws[i] == 0xEB000000 and (ws[i + 2] & 0xFFFF0FFF) == 0xE59E0000:
+                rx = (ws[i + 2] >> 12) & 15
+                if ws[i + 3] == (0xE080000E | rx << 16 | rx << 12):
+                    t = (self.lo + i * 4 + 4 + int(ws[i + 1])) & 0xFFFFFFFF
+                    if self.in_text(t):
+                        s.add(t)
         return set(a for a in s if self.in_text(a))
 
     # ------------------------------------------------------------ switch tables
@@ -239,6 +249,29 @@ class Module:
                 self.data.add(p)
                 ts.append((t0 + self.image_u32(p)) & 0xFFFFFFFF)
             return ts
+        # adr rX, END ; sub rX, rX, rK, lsl #s ... ; bx rX   (compiler-rt's unrolled division: a jump k equal steps back
+        # from END, into the steps that follow the jump)
+        if (w & 0x0FFFFFF0) == 0x012FFF10 and (w & 15) not in (14, 15):
+            rx = w & 15
+            stride, t_end = 0, None
+            k = a - 4
+            while k >= entry and a - k <= 4 * 8:
+                wk = self.word(k)
+                if (wk & 0x0FF00070) == 0x00400000 and bits(wk, 16, 4) == rx and bits(wk, 12, 4) == rx:
+                    stride += 1 << bits(wk, 7, 5)                       # sub rX, rX, rK, lsl #s
+                elif (wk & 0x0FFF0000) == 0x028F0000 and bits(wk, 12, 4) == rx:
+                    rot = bits(wk, 8, 4) * 2
+                    imm = bits(wk, 0, 8)
+                    imm = ((imm >> rot) | (imm << (32 - rot))) & 0xFFFFFFFF if rot else imm
+                    t_end = k + 8 + imm
+                    break
+                elif bits(wk, 12, 4) == rx:                             # rX set some other way: not this form
+                    return None
+                k -= 4
+            if t_end is None or not stride or stride % 4:
+                return None
+            ts = [t_end - stride * i for i in range(64) if t_end - stride * i > a]
+            return ts if all(self.in_text(t) for t in ts) else None
         return None
 
     def relocated(self, p):

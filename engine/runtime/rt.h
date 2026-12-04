@@ -27,6 +27,7 @@ int mem_commit(uint32_t addr, uint32_t size, int prot);   // prot: 1 read, 2 wri
 // ---- dispatch (dispatch.c)
 void dispatch_init(void);
 GuestFn dispatch_lookup(uint32_t addr);
+int dispatch_lookup_text_any(uint32_t addr);  // 1 if addr is in a module's code
 GuestFn dispatch_override(uint32_t addr, GuestFn fn);   // replace what an indirect call to addr runs; returns the old
 
 // ---- log (log.c): buffered on a background thread so a slow disk never stalls the game

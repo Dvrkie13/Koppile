@@ -1,14 +1,40 @@
 // Copyright (c) 2026 Koppile contributors (MIT).
-// koppile_engine.exe: the new engine's entry point. M0: sets up the guest address space and the dispatch table and
-// reports what game code is linked. The loader and kernel (M2) start the game from here.
+// koppile_engine.exe: the new engine's entry point. Sets up the guest address space and the dispatch table, loads the
+// player's exefs and starts the game's first thread (rtld).
+//   koppile_engine [--exefs DIR] [--version]
+// The log goes where log.c says (KOPPILE_LOG_FILE).
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include "rt.h"
+#include <windows.h>
+#include "ipc.h"
+
+// a host crash: say where (as a guest address when it's in the guest's space) before the process goes
+static LONG WINAPI on_crash(EXCEPTION_POINTERS *e) {
+    EXCEPTION_RECORD *r = e->ExceptionRecord;
+    uintptr_t at = r->NumberParameters >= 2 ? (uintptr_t)r->ExceptionInformation[1] : 0;
+    uint8_t *m = rt_mem;
+    if (r->ExceptionCode == EXCEPTION_ACCESS_VIOLATION && at >= (uintptr_t)m && at < (uintptr_t)m + 0x100000000ull)
+        LOG("[crash] %s guest address %08x (host code %p)\n", r->ExceptionInformation[0] ? "write to" : "read of",
+            (uint32_t)(at - (uintptr_t)m), r->ExceptionAddress);
+    else
+        LOG("[crash] exception %08lx at host %p (address %p)\n", r->ExceptionCode, r->ExceptionAddress, (void *)at);
+    LOG("[crash] exe loaded at %p: code offset %#llx (llvm-symbolizer --obj koppile_engine.exe with the image base "
+        "added)\n", (void *)GetModuleHandleA(NULL),
+        (unsigned long long)((uintptr_t)r->ExceptionAddress - (uintptr_t)GetModuleHandleA(NULL)));
+    kernel_dump_guest();
+    rt_log_flush();
+    return EXCEPTION_CONTINUE_SEARCH;
+}
 
 int main(int argc, char **argv) {
-    int quiet = 0;
-    for (int i = 1; i < argc; i++)
-        if (!strcmp(argv[i], "--version")) quiet = 1;
+    SetUnhandledExceptionFilter(on_crash);
+    const char *exefs = getenv("KOPPILE_EXEFS");
+    int version = 0;
+    for (int i = 1; i < argc; i++) {
+        if (!strcmp(argv[i], "--version")) version = 1;
+        else if (!strcmp(argv[i], "--exefs") && i + 1 < argc) exefs = argv[++i];
+    }
     if (mem_init()) {
         fprintf(stderr, "koppile_engine: could not reserve the guest address space\n");
         return 1;
@@ -16,10 +42,25 @@ int main(int argc, char **argv) {
     dispatch_init();
     int fns = 0;
     for (int i = 0; i < koppile_module_count; i++) fns += (int)koppile_modules[i]->count;
-    printf("koppile_engine (M0): guest space at %p, %d modules, %d functions\n", (void *)rt_mem,
-           koppile_module_count, fns);
+    printf("koppile_engine: guest space at %p, %d modules, %d functions\n", (void *)rt_mem, koppile_module_count, fns);
     LOG("koppile_engine started: %d modules, %d functions\n", koppile_module_count, fns);
+    if (version || !koppile_module_count) { rt_log_flush(); return 0; }
+    if (!exefs) exefs = "build/dump/exefs";
+    // the RomFS folder: KOPPILE_ROMFS, else romfs/ next to the exefs folder; saves in the sandbox, never the real ones
+    static char romfs[1024];
+    const char *rf = getenv("KOPPILE_ROMFS");
+    if (rf) snprintf(romfs, sizeof romfs, "%s", rf);
+    else snprintf(romfs, sizeof romfs, "%s/../romfs", exefs);
+    g_romfs_dir = romfs;
+    g_sandbox_dir = getenv("KOPPILE_SANDBOX") ? getenv("KOPPILE_SANDBOX") : "build\\sandbox\\engine";
+    if (loader_load(exefs)) {
+        fprintf(stderr, "koppile_engine: could not load the game from %s (see the log)\n", exefs);
+        rt_log_flush();
+        return 1;
+    }
+    kmem_dump();
+    hooks_init();
+    kernel_start();
     rt_log_flush();
-    (void)quiet;
     return 0;
 }

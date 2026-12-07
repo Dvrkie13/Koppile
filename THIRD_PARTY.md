@@ -18,7 +18,7 @@ are listed in the README's Credits.
 - Following its design, with its copyright line in the file: `engine/runtime/nvn/vk.c` (the format, vertex format,
   blend, compare and stencil tables, from `runtime/nvn/vulkan`).
 - Following its design, with its copyright line in the file: `engine/runtime/audio.c` (the audio renderer's
-  RequestUpdate reply layout, from `runtime/services/audio.c`, which is modelled on Ryujinx's AudioRenderer: see the
+  RequestUpdate reply layout and the voices' walk through their wave buffers, from `runtime/services/audio.c`, which is modelled on Ryujinx's AudioRenderer: see the
   Ryujinx entry below) and `engine/runtime/input.c` (replacing the SDK's `GetNpadState` functions, from
   `runtime/hle/input.c`).
 - Following its design, with its copyright line in each file: `engine/tools/gen.py` (the generator's shape),

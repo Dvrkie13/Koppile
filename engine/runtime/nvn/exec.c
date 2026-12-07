@@ -65,7 +65,8 @@ static void pace(int interval) {
     LARGE_INTEGER now;
     QueryPerformanceCounter(&now);
     int64_t period = freq.QuadPart * interval / 60;
-    if (!next.QuadPart || now.QuadPart > next.QuadPart + period) next.QuadPart = now.QuadPart;
+    // (late by more than a period: the schedule restarts here, and this present doesn't wait)
+    if (!next.QuadPart || now.QuadPart > next.QuadPart + period) next.QuadPart = now.QuadPart - period;
     next.QuadPart += period;
     int64_t wait = next.QuadPart - now.QuadPart;
     if (wait > 0 && timer) {

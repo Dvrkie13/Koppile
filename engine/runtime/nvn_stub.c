@@ -10,7 +10,7 @@
 #include "nvn/nvn.h"
 
 #define MAXPROC 2048
-typedef struct { char name[96]; uint32_t addr; const NvnProc *impl; volatile long calls; } ProcSlot;
+typedef struct { char name[96]; uint32_t addr; const NvnProc *impl; volatile long calls; volatile LONG64 ticks, n; } ProcSlot;
 static ProcSlot g_proc_tab[MAXPROC];                    // in address order (slots are handed out in order)
 static volatile long g_nproc;
 static SRWLOCK g_lk = SRWLOCK_INIT;
@@ -42,6 +42,32 @@ static uint32_t proc_addr(const char *name) {
     return a;
 }
 
+static void prof_report(void) {
+    static volatile LONG64 next;
+    LARGE_INTEGER now, f;
+    QueryPerformanceCounter(&now);
+    QueryPerformanceFrequency(&f);
+    LONG64 n0 = next;
+    if (now.QuadPart < n0 || InterlockedCompareExchange64(&next, now.QuadPart + 10 * f.QuadPart, n0) != n0) return;
+    if (!n0) return;                                   // (the first call only starts the clock)
+    int top[12] = {0}, nt = 0;
+    LONG64 total = 0;
+    for (int i = 0; i < (int)g_nproc; i++) {
+        LONG64 t = g_proc_tab[i].ticks;
+        total += t;
+        int k = nt < 12 ? nt++ : 11;
+        if (nt == 12 && k == 11 && t <= g_proc_tab[top[11]].ticks) continue;
+        top[k] = i;
+        for (; k > 0 && g_proc_tab[top[k]].ticks > g_proc_tab[top[k - 1]].ticks; k--) { int x = top[k]; top[k] = top[k - 1]; top[k - 1] = x; }
+    }
+    LOG("[nvn] profile, 10 s: %.0f ms in procedures (all threads)\n", (double)total * 1000.0 / (double)f.QuadPart);
+    for (int i = 0; i < nt; i++) {
+        ProcSlot *p = &g_proc_tab[top[i]];
+        LOG("[nvn]   %8.1f ms %9lld calls  %s\n", (double)p->ticks * 1000.0 / (double)f.QuadPart, (long long)p->n, p->name);
+    }
+    for (int i = 0; i < (int)g_nproc; i++) { g_proc_tab[i].ticks = 0; g_proc_tab[i].n = 0; }
+}
+
 static ProcSlot *slot_of(uint32_t pc) {                // binary search: slots are in address order
     int lo = 0, hi = (int)g_nproc - 1;
     while (lo <= hi) {
@@ -59,9 +85,19 @@ static void nvn_proc(Cpu *c) {
         LOG("[nvn] first call: %s (r0 %08x r1 %08x r2 %08x r3 %08x, from %08x)%s\n", name, c->r[0], c->r[1], c->r[2],
             c->r[3], c->r[14], s->impl || !strcmp(name, "nvnDeviceGetProcAddress") ? "" : ": not implemented yet");
     if (s && s->impl) {
+        static int prof = -1;                          // KOPPILE_NVN_PROFILE=1: time per procedure, top 12 every 10 s
+        if (prof < 0) prof = getenv("KOPPILE_NVN_PROFILE") != NULL;
+        LARGE_INTEGER t0, t1;
+        if (prof) QueryPerformanceCounter(&t0);
         NvnArgs a;
         nvn_decode(c, s->impl->sig, &a);
         s->impl->fn(c, &a);
+        if (prof) {
+            QueryPerformanceCounter(&t1);
+            InterlockedAdd64(&s->ticks, t1.QuadPart - t0.QuadPart);
+            InterlockedIncrement64(&s->n);
+            prof_report();
+        }
         return;
     }
     if (!strcmp(name, "nvnDeviceGetProcAddress")) {    // (device, name)

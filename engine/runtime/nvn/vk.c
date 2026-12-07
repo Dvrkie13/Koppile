@@ -80,6 +80,8 @@ static int g_ring_full;
 
 static VkCommandBuffer cmd(void);
 static int g_trace;  // KOPPILE_VK_TRACE=n: log every command of present n
+static double now_ms(void);
+static double g_fence_ms;   // time this present spent waiting for an older frame's GPU work
 
 // `size` bytes in the frame's ring, aligned; returns the offset (UINT64_MAX when the ring is full: the draw is dropped)
 static VkDeviceSize ring_alloc(VkDeviceSize size, VkDeviceSize align, void **ptr) {
@@ -117,7 +119,9 @@ static void dedupe_reset(void);
 static VkCommandBuffer cmd(void) {
     Frame *f = &fr[cur];
     if (!f->open) {
+        double t0 = now_ms();
         VKC(vkWaitForFences(V->dev, 1, &f->fence, VK_TRUE, UINT64_MAX));
+        g_fence_ms += now_ms() - t0;
         VKC(vkResetFences(V->dev, 1, &f->fence));
         VKC(vkResetCommandBuffer(f->cmd, 0));
         VKC(vkResetDescriptorPool(V->dev, f->dpool, 0));
@@ -1887,6 +1891,7 @@ static int start(void) {
 }
 
 static double g_walk_ms;   // time spent recording this frame's lists
+static double g_present_ms, g_acquire_ms;   // time inside render_present, and in it waiting for a swapchain image
 
 static double now_ms(void) {
     static LARGE_INTEGER f;
@@ -1918,6 +1923,22 @@ static void slow_frame_log(void) {
             "descriptors %.0f, commands %.0f\n", g_prof_ms[0], g_prof_ms[1], g_prof_ms[2], g_prof_ms[3], g_prof_ms[4],
             g_prof_ms[5], g_prof_ms[6], g_prof_ms[7]);
     memset(g_prof_ms, 0, sizeof g_prof_ms);
+    static double t100, rec100, gpu100, pre100, acq100;        // every 100 presents: the rate, and where the time went
+    static uint64_t d100;
+    rec100 += g_walk_ms;
+    gpu100 += g_fence_ms;
+    pre100 += g_present_ms;
+    acq100 += g_acquire_ms;
+    g_present_ms = g_acquire_ms = 0;
+    if (g_frame_no % 100 == 0) {
+        if (t100)
+            LOG("[vk] presents %llu: %.1f a second, %.1f ms recording and %.1f ms waiting for the GPU a present, %.1f ms "
+                "presenting (%.1f acquiring), %llu draws a present\n", (unsigned long long)g_frame_no, 100000.0 / (t - t100),
+                rec100 / 100, gpu100 / 100, pre100 / 100, acq100 / 100,
+                (unsigned long long)((g_draws - d100) / 100));
+        t100 = t; rec100 = gpu100 = pre100 = acq100 = 0; d100 = g_draws;
+    }
+    g_fence_ms = 0;
     last = t;
     d0 = g_draws; s0 = g_nshaders; p0 = g_npipes; u0 = g_uploads;
     g_walk_ms = 0;
@@ -1925,12 +1946,15 @@ static void slow_frame_log(void) {
 
 void render_present(NvnTexture *tex) {
     if (!start()) return;
+    double tp0 = now_ms();
     pass_end();
     Frame *f = &fr[cur];
     VkCommandBuffer cb = cmd();
     TexBk *b = tex_bk(tex);
     GfxTarget tg;
+    double ta0 = now_ms();
     int idx = gfx_acquire(f->acquired, &tg);
+    g_acquire_ms += now_ms() - ta0;
     if (idx >= 0) {
         image_barrier(tg.image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
         VkClearColorValue black = {{0, 0, 0, 1}};
@@ -2001,6 +2025,7 @@ void render_present(NvnTexture *tex) {
     }
     cur = (cur + 1) % FRAMES;
     g_frame_no++;
+    g_present_ms += now_ms() - tp0;
     slow_frame_log();
     static long long trace_at = -1;
     if (trace_at < 0) trace_at = getenv("KOPPILE_VK_TRACE") ? atoll(getenv("KOPPILE_VK_TRACE")) : 0;

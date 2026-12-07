@@ -257,3 +257,9 @@ services on the way logged.
     hazy. Bloom is still empty: its bright pass keeps `2 * luma - 6 * alpha`, alpha is ONE by the view's own swizzle,
     so only luma above 3 blooms and our scene peaks just above 3. Open: whether our HDR highlights are too low (to
     check against a hardware capture or the old build's targets).
+  - Speed on the title: 12 presents a second. Present pacing (exec.c `pace`) restarted a late schedule at now + one
+    period, so every late frame slept another 33 ms: now a late present doesn't wait. 19-20 a second after it. Of the
+    ~50 ms a present, recording is 10-12 ms and the GPU wait 0; the rest is the game's own work (about 1.3 M NVN calls
+    in 10 s). New aids: `[vk] presents N:` every 100 presents (rate, recording, GPU wait, presenting), and
+    `KOPPILE_NVN_PROFILE=1` (time and calls per NVN procedure, top 12 every 10 s).
+  - Main menu (L+R on the title) draws right: Story, Mission, Side Stories (locked), Bingo Battle, the help box.

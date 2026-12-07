@@ -257,7 +257,7 @@ NVN(nvnTextureInitialize, "ii") { SET_HOST(A(0), texture_from_builder((uint32_t)
 NVN(nvnTextureFinalize, "i") {
     (void)c;
     NvnTexture *t = HOST(NvnTexture, A(0));
-    if (t) { t->target = ~0u; }                                 // kept (a slot may still name it): freed in M3's backend
+    if (t) t->finalized = 1;                                    // kept: a texture pool slot holds its descriptor
     SET_HOST(A(0), 0);
 }
 NVN(nvnTextureSetDebugLabel, "ii") {

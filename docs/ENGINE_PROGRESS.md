@@ -206,3 +206,33 @@ services on the way logged.
     slow-frame log and a fuller `KOPPILE_VK_TRACE`.
   - State at commit 1ac2a01: the G-buffer and the lit scene render; the tone-map composite after them writes black.
     Ruled out so far: the input image, exposure and constants, triangle coverage, culling and depth clamp.
+  - **Black tone-map fixed.** Every pass that sampled the lit scene (1280x720 R11G11B10F at 02bbfe00) without
+    blending wrote black, and the blended ones only looked right because they kept what was there. A debug pass that
+    starts each target magenta showed the copies did run and write 0; making the copy shader output its UV showed the
+    UVs were right; even `texelFetch` read 0. Cause: the game registers the texture in its texture pool and then
+    finalizes the NVN texture object. On the console the pool slot is a copy of the descriptor, so it stays valid; we
+    marked the object dead (`target = ~0u`) and bound the 1x1 dummy texture (0,0,0,1) in its place. A finalized
+    texture now keeps its fields (`finalized` flag) and pool slots keep sampling it. Dumps of present 200: the
+    half-size copies, the tone-map (rt 043, 0..3.5) and the final window image are no longer black.
+  - RenderDoc isn't installed on this PC, so the checks were done with our own aids instead (and the Vulkan validation
+    layer from the SDK, `VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation`): it reports image barriers inside a dynamic
+    rendering instance (a new image made between draws) and point lists without PointSize; neither caused this.
+  - Bloom: still black, and that may be right for this frame. Its bright pass (fs 2af98100) weights each pixel by
+    `saturate(dot(min(rgb, 20), (0.598, 1.17, 0.229)) - 6 * alpha) * 4`, alpha is 1 (R11G11B10 with an R,G,B,ONE
+    swizzle, the same on hardware), and our scene peaks near 3, so nothing passes. The old build's title is hazier
+    and its water lighter, so the scene's HDR values are probably too low: 50 draws a frame are still skipped (the
+    shaders with the unknown 0xdf58 instruction, step 3) and shaders that read global memory get zeros.
+  - Out of GPU memory after ~200 presents (`vkAllocateMemory` -2): the game re-creates its transient render targets
+    every frame over the same memory (finalize, then a new texture of the same shape), and each got a new image:
+    9,700 images / 11 GB by the crash. A new texture now takes over the image of a finalized one with the same
+    shape and format at the same place (re-uploaded from guest memory unless the GPU wrote it). Textures in a pool
+    with no guest storage are matched by pool and offset. A 90 s run made 99 images in all and reached present 900+.
+  - `nvnCommandBufferBind{Vertex,Uniform,Storage}Buffer`: the size is a 32-bit `NVNsizeiptr` here; it was read as 64
+    bits, with a junk high word (harmless only because every use clamps it).
+  - Debug aids added: `KOPPILE_VK_PROBE=1` (passes start magenta), `KOPPILE_VK_PROBE_TEX=<hex address>` (with
+    `KOPPILE_VK_DUMP_RT`: dumps that texture each time a draw samples it), `build/tmp/override/<shader>.glsl`
+    replaces a translated shader, and the trace now names each dumped render target's pass, each draw's shader
+    modules, texture bindings (view, swizzle, sampler, levels), texture clears and newly made images.
+  - Title screen (present 900, 30 FPS): `docs/engine_shots/title_m3s3_present900.png` (local, not in git). Against the
+    old build's title: same layout and logo; missing the haze/bloom, the water is deep blue instead of clear, and
+    "Press L+R" isn't up yet at present 900.

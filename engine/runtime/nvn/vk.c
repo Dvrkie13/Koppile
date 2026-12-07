@@ -79,6 +79,7 @@ static VkSemaphore g_rendered[8];
 static int g_ring_full;
 
 static VkCommandBuffer cmd(void);
+static int g_trace;  // KOPPILE_VK_TRACE=n: log every command of present n
 
 // `size` bytes in the frame's ring, aligned; returns the offset (UINT64_MAX when the ring is full: the draw is dropped)
 static VkDeviceSize ring_alloc(VkDeviceSize size, VkDeviceSize align, void **ptr) {
@@ -452,6 +453,10 @@ static TexBk *make_image(uint32_t nvnfmt, VkFormat vf, uint32_t target, uint32_t
     }
     VkMemoryRequirements rq;
     vkGetImageMemoryRequirements(V->dev, b->img, &rq);
+    static uint64_t nimg, img_bytes;
+    nimg++;
+    img_bytes += rq.size;
+    if ((nimg & 255) == 0) LOG("[vk] %llu images made so far, %llu MB\n", (unsigned long long)nimg, (unsigned long long)(img_bytes >> 20));
     b->mem = alloc_mem(rq, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, 0);
     VKC(vkBindImageMemory(V->dev, b->img, b->mem, 0));
     image_barrier(b->img, b->aspect, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL);
@@ -472,15 +477,26 @@ static int same_shape(const NvnTexture *a, const NvnTexture *b) {
            a->target == b->target && a->layout.layers == b->layout.layers && a->layout.depth == b->layout.depth;
 }
 
+// Where a texture's texels live, for sharing images: its guest address, or (a pool with no guest storage) pool and offset
+static uint64_t alias_key(const NvnTexture *t) {
+    if (t->addr) return t->addr;
+    return t->pool ? (1ull << 63) | ((uint64_t)(uintptr_t)t->pool << 20) ^ t->pool_offset : 0;
+}
+
 // the image of a texture (made on first use)
 static TexBk *tex_bk(NvnTexture *t) {
     if (!t) return NULL;
     if (t->backend) return t->backend;
     if (!t->layout.fmt) return NULL;
-    if (t->addr) {
-        for (Alias *a = g_alias[alias_hash(t->addr)]; a; a = a->next) {
-            if (a->addr != t->addr || a->t->target == ~0u) continue;   // (finalized: its memory may hold new data)
+    uint64_t key = alias_key(t);
+    if (key) {
+        // A live texture of the same shape shares its image. So does a finalized one: the game re-creates its
+        // transient render targets every frame over the same memory, and an image each time ran the GPU out of memory.
+        Alias *dead = NULL;
+        for (Alias *a = g_alias[alias_hash(key)]; a; a = a->next) {
+            if (a->addr != key) continue;
             if (same_shape(a->t, t) && tex_format(a->t->format) == tex_format(t->format)) {
+                if (a->t->finalized) { if (!dead) dead = a; continue; }
                 t->backend = a->b;
                 return a->b;
             }
@@ -488,6 +504,12 @@ static TexBk *tex_bk(NvnTexture *t) {
             if (nlog++ < 16)
                 LOG("[vk] texture %ux%u fmt %#x at %08llx overlaps %ux%u fmt %#x: separate images\n", t->width, t->height,
                     t->format, (unsigned long long)t->addr, a->t->width, a->t->height, a->t->format);
+        }
+        if (dead) {
+            dead->t = t;
+            if (!dead->b->gpu) dead->b->uploaded = 0;   // the CPU may have put new texels there: upload again
+            t->backend = dead->b;
+            return dead->b;
         }
     }
     VkFormat vf = tex_format(t->format);
@@ -502,11 +524,13 @@ static TexBk *tex_bk(NvnTexture *t) {
     if (!b) return NULL;
     if (vf != tex_format(t->format)) b->uploaded = 1;   // (unsupported: left blank)
     t->backend = b;
-    if (t->addr) {
+    if (g_trace) LOG("[trace]   new image for %ux%u fmt %#x levels %u at %08llx (texture %p, id %llu)\n", t->width, t->height, t->format,
+                     t->levels, (unsigned long long)t->addr, (void *)t, (unsigned long long)t->debug_id);
+    if (key) {
         Alias *a = calloc(1, sizeof *a);
-        a->addr = t->addr; a->t = t; a->b = b;
-        a->next = g_alias[alias_hash(t->addr)];
-        g_alias[alias_hash(t->addr)] = a;
+        a->addr = key; a->t = t; a->b = b;
+        a->next = g_alias[alias_hash(key)];
+        g_alias[alias_hash(key)] = a;
     }
     return b;
 }
@@ -761,6 +785,9 @@ static int pass_begin(void) {
         ca[i].imageLayout = VK_IMAGE_LAYOUT_GENERAL;
         ca[i].loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
         ca[i].storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+        static int probe = -1;                                 // KOPPILE_VK_PROBE=1: passes start magenta (debugging)
+        if (probe < 0) probe = getenv("KOPPILE_VK_PROBE") != NULL;
+        if (probe) ca[i].loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR, ca[i].clearValue.color = (VkClearColorValue){{1, 0, 1, 1}};
         pass.color[i] = b->fmt;
         pass.samples = b->samples;
         pass.cb[i] = b;
@@ -848,6 +875,7 @@ typedef struct ShMod {
     VkShaderModule mod;
     VkDescriptorSetLayout dsl;
     int ok;
+    char name[16];              // fs_/vs_ and the code address it was first made from
 } ShMod;
 #define SH_N 4096
 static ShMod *g_sh[SH_N];
@@ -890,8 +918,8 @@ static ShMod *shader(const NvnShaderStage *ss, int stage, const ShaderKey *key) 
     maxwell_const_data = code + cmax;
     maxwell_const_size = ss->const_offset ? ss->const_size : 0;
     m->si = maxwell_translate(code, cmax, stage, key);
-    char name[48];
-    snprintf(name, sizeof name, "%s_%08x", stage ? "fs" : "vs", ss->code_addr);
+    char *name = m->name;
+    snprintf(m->name, sizeof m->name, "%s_%08x", stage ? "fs" : "vs", ss->code_addr);
     if (!m->si || !m->si->msl) {
         if (g_shader_fail++ < 16) LOG("[vk] %s: translation failed: %s\n", name, m->si ? m->si->error : "?");
         return m;
@@ -909,8 +937,24 @@ static ShMod *shader(const NvnShaderStage *ss, int stage, const ShaderKey *key) 
         FILE *o = fopen(path, "w");
         if (o) { fputs(m->si->msl, o); fclose(o); }
     }
+    const char *src = m->si->msl;
+    char *over = NULL;                                         // build/tmp/override/<name>.glsl replaces it (debugging)
+    {
+        char path[96];
+        snprintf(path, sizeof path, "build/tmp/override/%s.glsl", name);
+        FILE *o = fopen(path, "rb");
+        if (o) {
+            fseek(o, 0, SEEK_END);
+            long n = ftell(o);
+            fseek(o, 0, SEEK_SET);
+            over = calloc(1, (size_t)n + 1);
+            if (over && fread(over, 1, (size_t)n, o) == (size_t)n) { src = over; LOG("[vk] %s: using %s\n", name, path); }
+            fclose(o);
+        }
+    }
     size_t nw = 0;
-    uint32_t *spv = vkshader_compile(m->si->msl, stage, name, &nw);
+    uint32_t *spv = vkshader_compile(src, stage, name, &nw);
+    free(over);
     if (!spv) { g_shader_fail++; return m; }
     VkShaderModuleCreateInfo ci = {.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, .codeSize = nw * 4, .pCode = spv};
     VkResult r = vkCreateShaderModule(V->dev, &ci, NULL, &m->mod);
@@ -1148,7 +1192,7 @@ static VkDescriptorSet stage_set(Prog *pr, int stage, ShMod *m) {
         VkSampler smp = g_default_sampler;
         if (h && st.tpool && tic < (uint32_t)st.tpool->count) {
             NvnTexEntry *e = &((NvnTexEntry *)st.tpool->entries)[tic];
-            if (e->tex && e->tex->target != ~0u) view = sample_view(e->tex, e->has_view ? &e->view : NULL, t->type);
+            if (e->tex) view = sample_view(e->tex, e->has_view ? &e->view : NULL, t->type);
         }
         if (h && st.spool && tsc < (uint32_t)st.spool->count) smp = make_sampler(&((NvnSamplerDesc *)st.spool->entries)[tsc]);
         if (t->shadow && view) {                               // a compare lookup needs a depth view
@@ -1161,6 +1205,17 @@ static VkDescriptorSet stage_set(Prog *pr, int stage, ShMod *m) {
             view = d ? get_view(d, view_type(d, t->type), d->fmt, 0, 1, 0, d->layers, IDENTITY, VK_IMAGE_ASPECT_COLOR_BIT) : VK_NULL_HANDLE;
             if (!view) return VK_NULL_HANDLE;
         }
+        if (g_trace) {
+            NvnTexEntry *e = h && st.tpool && tic < (uint32_t)st.tpool->count ? &((NvnTexEntry *)st.tpool->entries)[tic] : NULL;
+            const NvnSamplerDesc *sd = h && st.spool && tsc < (uint32_t)st.spool->count ? &((NvnSamplerDesc *)st.spool->entries)[tsc] : NULL;
+            LOG("[trace]   tex %d (stage %d slot %d type %d): tic %#x tsc %#x%s, swizzle %u%u%u%u view mask %#x swizzle %u%u%u%u, wrap %u %u, border %g %g %g %g, levels %u, filter %u/%u lod %g..%g\n",
+                i, stage, slot, t->type, tic, tsc, e && e->tex ? "" : " (dummy)", e && e->tex ? e->tex->swizzle[0] : 9,
+                e && e->tex ? e->tex->swizzle[1] : 9, e && e->tex ? e->tex->swizzle[2] : 9, e && e->tex ? e->tex->swizzle[3] : 9,
+                e && e->has_view ? e->view.setmask : 0, e ? e->view.swizzle[0] : 9, e ? e->view.swizzle[1] : 9,
+                e ? e->view.swizzle[2] : 9, e ? e->view.swizzle[3] : 9, sd ? sd->wrap[0] : 9, sd ? sd->wrap[1] : 9, sd ? sd->border[0] : 0,
+                sd ? sd->border[1] : 0, sd ? sd->border[2] : 0, sd ? sd->border[3] : 0, e && e->tex ? e->tex->levels : 0,
+                sd ? sd->min_filter : 9, sd ? sd->mag_filter : 9, sd ? sd->lod_min : 0, sd ? sd->lod_max : 0);
+        }
         ii[ni] = (VkDescriptorImageInfo){smp, view, VK_IMAGE_LAYOUT_GENERAL};
         w[nw++] = (VkWriteDescriptorSet){.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = set, .dstBinding = 32u + (uint32_t)i,
                                          .descriptorCount = 1, .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .pImageInfo = &ii[ni++]};
@@ -1171,13 +1226,14 @@ static VkDescriptorSet stage_set(Prog *pr, int stage, ShMod *m) {
 
 static void skip(int why) { g_draws_skipped++; g_skip_why[why]++; }
 
-static int g_trace;  // KOPPILE_VK_TRACE=n: log every command of present n
-
 // KOPPILE_VK_PROFILE=1: time per part of draw(), logged with slow presents
 static int g_prof = -1;
 static double g_prof_ms[10];
 static double now_ms(void);
 #define PROF_MARK(i) do { if (g_prof) { double t_ = now_ms(); g_prof_ms[i] += t_ - prof_t; prof_t = t_; } } while (0)
+
+static int g_rt_on;
+static void rt_capture(NvnTexture *t);
 
 // mode: NVN draw primitive; indexed: type 0 u8, 1 u16, 2 u32 (-1: arrays)
 static void draw(uint32_t mode, int itype, uint32_t first, uint32_t count, uint64_t ibuf, int32_t base_vertex,
@@ -1187,6 +1243,7 @@ static void draw(uint32_t mode, int itype, uint32_t first, uint32_t count, uint6
     double prof_t = g_prof ? now_ms() : 0;
     Prog *pr = program(st.prog);
     PROF_MARK(0);
+    if (g_trace) LOG("[trace]   shaders %s %s\n", pr ? pr->vs->name : "(failed)", pr && pr->fs ? pr->fs->name : "-");
     if (g_trace)
         for (int s = 0; s < 2; s++)
             for (int u = 0; u < 4; u++) {
@@ -1207,9 +1264,16 @@ static void draw(uint32_t mode, int itype, uint32_t first, uint32_t count, uint6
             uint32_t tic = (uint32_t)(h & 0xFFFFF);
             if (!h || tic >= (uint32_t)st.tpool->count) continue;
             NvnTexture *t = ((NvnTexEntry *)st.tpool->entries)[tic].tex;
-            if (!t || t->target == ~0u) continue;
+            if (!t) continue;
             TexBk *b = tex_bk(t);
             if (b && !b->uploaded && !b->gpu) upload(t, b);
+            static long long probe_tex = -1;                   // KOPPILE_VK_PROBE_TEX=<hex address>: dump it when sampled
+            if (probe_tex < 0) probe_tex = getenv("KOPPILE_VK_PROBE_TEX") ? strtoll(getenv("KOPPILE_VK_PROBE_TEX"), NULL, 16) : 0;
+            if (g_rt_on && probe_tex && t->addr == (uint64_t)probe_tex) {
+                pass_end();
+                if (g_trace) LOG("[trace]   (texture %08llx as sampled here is the next rt)\n", (unsigned long long)t->addr);
+                rt_capture(t);
+            }
         }
     }
     PROF_MARK(1);
@@ -1430,6 +1494,7 @@ static void rt_capture(NvnTexture *t) {
     vkCmdCopyImageToBuffer(cb, g_rt_scratch->img, VK_IMAGE_LAYOUT_GENERAL, g_rt_buf.buf, 1, &c);
     barrier_all();
     g_rts[g_nrt].off = g_rt_used; g_rts[g_nrt].w = w; g_rts[g_nrt].h = h; g_rts[g_nrt].fmt = t->format;
+    if (g_trace) LOG("[trace] (the pass above is rt %03d)\n", g_nrt);
     g_nrt++;
     g_rt_used += need;
 }
@@ -1626,6 +1691,15 @@ static void trace(const CmdRec *r) {
         break;
     }
     case CMD_CLEAR_COLOR: { const float *f = (const float *)r->extra; LOG("[trace] clear color %llu: %g %g %g %g mask %llx\n", (unsigned long long)r->x[0], f[0], f[1], f[2], f[3], (unsigned long long)r->x[2]); break; }
+    case CMD_CLEAR_TEXTURE: {
+        typedef struct { uint64_t tex; NvnTextureView view; uint8_t has_view; int32_t region[6]; float color[4]; } ClearTexRec;
+        const ClearTexRec *c = (const ClearTexRec *)r->extra;
+        const NvnTexture *t = (const NvnTexture *)(uintptr_t)c->tex;
+        LOG("[trace] clear texture %ux%u fmt %#x at %08llx: region %d %d %d %dx%dx%d, colour %g %g %g %g\n", t ? t->width : 0,
+            t ? t->height : 0, t ? t->format : 0, t ? (unsigned long long)t->addr : 0ull, c->region[0], c->region[1], c->region[2],
+            c->region[3], c->region[4], c->region[5], c->color[0], c->color[1], c->color[2], c->color[3]);
+        break;
+    }
     case CMD_DRAW_ARRAYS: LOG("[trace] draw arrays mode %llu first %llu count %llu (prog %p)\n", (unsigned long long)r->x[0], (unsigned long long)r->x[1], (unsigned long long)r->x[2], (void *)st.prog); break;
     case CMD_DRAW_ELEMENTS: LOG("[trace] draw elements mode %llu type %llu count %llu (prog %p)\n", (unsigned long long)r->x[0], (unsigned long long)r->x[1], (unsigned long long)r->x[2], (void *)st.prog); break;
     case CMD_SET_VIEWPORTS: { const float *f = (const float *)r->extra; LOG("[trace] viewport %g %g %g %g\n", f[0], f[1], f[2], f[3]); break; }

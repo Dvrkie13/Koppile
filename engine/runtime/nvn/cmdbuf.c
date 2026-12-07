@@ -173,19 +173,19 @@ NVN(nvnCommandBufferBindVertexStreamState, "iii") { record_copy(c, a, CMD_BIND_V
 
 // (cmd, first, count, const NVNbufferRange *) and the single forms; NVNbufferRange = {u64 address, u64 size}
 NVN(nvnCommandBufferBindVertexBuffers, "iiii") { record_copy(c, a, CMD_BIND_VERTEX_BUFFERS, 3, (uint32_t)A(2) * 16); }
-NVN(nvnCommandBufferBindVertexBuffer, "iiLL") {               // (cmd, index, address, size)
+NVN(nvnCommandBufferBindVertexBuffer, "iiLi") {               // (cmd, index, address, size); NVNsizeiptr is 32-bit here
     CmdRec *r = record(c, CMD_BIND_VERTEX_BUFFERS, 16, a);
     r->x[0] = A(1); r->x[1] = 1;
     memcpy(r->extra, &a->x[2], 16);
 }
 NVN(nvnCommandBufferBindUniformBuffers, "iiiii") { record_copy(c, a, CMD_BIND_UNIFORM_BUFFERS, 4, (uint32_t)A(3) * 16); }
-NVN(nvnCommandBufferBindUniformBuffer, "iiiLL") {             // (cmd, stage, index, address, size)
+NVN(nvnCommandBufferBindUniformBuffer, "iiiLi") {             // (cmd, stage, index, address, size)
     CmdRec *r = record(c, CMD_BIND_UNIFORM_BUFFERS, 16, a);
     r->x[0] = A(1); r->x[1] = A(2); r->x[2] = 1;
     memcpy(r->extra, &a->x[3], 16);
 }
 NVN(nvnCommandBufferBindStorageBuffers, "iiiii") { record_copy(c, a, CMD_BIND_STORAGE_BUFFERS, 4, (uint32_t)A(3) * 16); }
-NVN(nvnCommandBufferBindStorageBuffer, "iiiLL") {
+NVN(nvnCommandBufferBindStorageBuffer, "iiiLi") {
     CmdRec *r = record(c, CMD_BIND_STORAGE_BUFFERS, 16, a);
     r->x[0] = A(1); r->x[1] = A(2); r->x[2] = 1;
     memcpy(r->extra, &a->x[3], 16);

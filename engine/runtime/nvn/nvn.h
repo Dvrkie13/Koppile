@@ -63,6 +63,7 @@ typedef struct NvnTexture {
     void *backend;
     uint64_t debug_id;
     uint32_t pool_refs;
+    uint8_t finalized;          // the game finalized it; texture pool slots that name it still sample it
     char label[64];
 } NvnTexture;
 

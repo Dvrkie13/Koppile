@@ -1150,7 +1150,15 @@ static VkDescriptorSet stage_set(Prog *pr, int stage, ShMod *m) {
             for (int i = 0; i < 16; i++) {
                 uint32_t e = base + 16 * i;
                 if (e + 12 > n) break;
-                uint32_t v[3] = {(uint32_t)st.ssbo[stage][i].addr, (uint32_t)(st.ssbo[stage][i].addr >> 32), (uint32_t)st.ssbo[stage][i].size};
+                uint64_t ga = st.ssbo[stage][i].addr, gs = st.ssbo[stage][i].size;
+                // Global memory is the frame ring (maxwell_gmem_base 0): a shader that reads it gets a copy of each storage
+                // buffer, and the table holds the copy's ring offset as its address. shortcut: stores land in the copy
+                // and are lost; import the guest heap (LAS Recomp's way) once a shader needs them.
+                if (si->uses_gmem && ga && gs) {
+                    VkDeviceSize o = guest_copy(ga, gs, (gs + 3) & ~3ull);
+                    ga = o == UINT64_MAX ? 0 : o;
+                }
+                uint32_t v[3] = {(uint32_t)ga, (uint32_t)(ga >> 32), (uint32_t)gs};
                 memcpy((uint8_t *)p + e, v, 12);
             }
         } else if (k == 1) {                                   // compiler constants after the code
@@ -1173,8 +1181,8 @@ static VkDescriptorSet stage_set(Prog *pr, int stage, ShMod *m) {
     }
     if (si->uses_gmem) {
         static int told;
-        if (!told++) LOG("[vk] a shader reads global memory: it reads zeros for now\n");
-        bi[nb] = (VkDescriptorBufferInfo){g_zero.buf, 0, VK_WHOLE_SIZE};
+        if (!told++) LOG("[vk] %s reads global memory (copies of its storage buffers)\n", m->name);
+        bi[nb] = (VkDescriptorBufferInfo){fr[cur].ring.buf, 0, VK_WHOLE_SIZE};
         w[nw++] = (VkWriteDescriptorSet){.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = set, .dstBinding = GMEM_BUFFER_INDEX,
                                          .descriptorCount = 1, .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .pBufferInfo = &bi[nb++]};
     }
@@ -1829,6 +1837,8 @@ static int start(void) {
     V = gfx_vk();
     if (!V) return 0;
     if (!vkshader_init()) return 0;
+    maxwell_gmem_base = 0;                                     // global memory: the frame ring (see stage_set)
+    maxwell_gmem_size = RING_SIZE;
     for (int i = 0; i < FRAMES; i++) {
         Frame *f = &fr[i];
         VkCommandPoolCreateInfo pci = {.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO,

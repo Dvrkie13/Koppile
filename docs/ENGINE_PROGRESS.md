@@ -245,3 +245,15 @@ services on the way logged.
     Result: a 60 s title run translates all 120 shaders (0 failed, 0 draws skipped; before: 8 shaders, about 23,000
     draws by present 600). No other unhandled instruction on the title screen. The picture barely changes (the TMML
     shaders pick cube-map reflection levels); the water and the missing bloom are not from this.
+  - Global memory (shader LDG): reads returned 0 always: the translator checks each address against
+    `maxwell_gmem_size`, which was never set. Now global memory is the frame ring: for a shader that uses it, each
+    bound storage buffer is copied into the ring and the driver's storage-buffer table (cbuf 0) holds the copy's ring
+    offset as the address; the ring is bound as the global-memory buffer (base 0, size the ring's 192 MB). Stores go to
+    the copy and are lost (marked `shortcut:` in vk.c; LAS Recomp imports the guest heap instead, for when a shader
+    needs stores). On the title one vertex shader (vs_4b773000, 8 draws a frame) reads it, and it was most of what
+    was missing: the water is clear and green now instead of deep blue, "Press L+R" shows, and the Pikmin on the stump
+    appear. `docs/engine_shots/title_m3s3_present600_gmem.png` (local).
+  - Title against the old build's 30 FPS shot: layout, logo, prompt, water and Pikmin match; ours is less bright and
+    hazy. Bloom is still empty: its bright pass keeps `2 * luma - 6 * alpha`, alpha is ONE by the view's own swizzle,
+    so only luma above 3 blooms and our scene peaks just above 3. Open: whether our HDR highlights are too low (to
+    check against a hardware capture or the old build's targets).

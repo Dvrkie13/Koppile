@@ -25,6 +25,11 @@ static int g_nlazy;
 static uint32_t g_seed;
 static jmp_buf g_jb;
 static volatile int g_status;      // 0 returned, 1 svc, 2 udf/bkpt
+// recorded mode (a 4th argument, pages.bin from runtime/fnrec.c): the sample's own pages of memory
+static const uint8_t *g_store;
+#define MAXREC 256
+static uint32_t g_rec_page[MAXREC], g_rec_id[MAXREC], g_nrec;
+static volatile int g_unrec;       // touched memory the recording doesn't have
 
 static inline uint32_t fill_word(uint32_t a, uint32_t seed) {
     uint32_t h = a ^ seed;
@@ -37,6 +42,8 @@ static Img *img_of(uint32_t a) {
     return NULL;
 }
 static void page_original(uint32_t page, uint8_t *out) {
+    for (uint32_t i = 0; i < g_nrec; i++)
+        if (g_rec_page[i] == page) { memcpy(out, g_store + (size_t)g_rec_id[i] * 4096, 4096); return; }
     Img *m = img_of(page);
     if (m) { memcpy(out, m->pristine + (page - m->base), 4096); return; }
     for (uint32_t i = 0; i < 1024; i++) ((uint32_t *)out)[i] = fill_word(page + i * 4, g_seed);
@@ -58,6 +65,7 @@ static LONG WINAPI on_fault(EXCEPTION_POINTERS *e) {
         if (g_nlazy >= MAXLAZY || !VirtualAlloc(rt_mem + page, 0x1000, MEM_COMMIT, PAGE_READWRITE))
             return EXCEPTION_CONTINUE_SEARCH;
         g_lazy[g_nlazy++] = page;
+        if (g_store) g_unrec = 1;
         page_original(page, rt_mem + page);
         DWORD old;
         VirtualProtect(rt_mem + page, 0x1000, PAGE_READONLY, &old);
@@ -82,6 +90,7 @@ typedef struct {
     uint32_t r[15];
     uint32_t flags, fpscr;
     uint64_t d[32];
+    uint32_t tls, npages;          // then npages x (page, id in pages.bin)
 } SampleIn;
 typedef struct {
     uint32_t status;
@@ -93,8 +102,14 @@ typedef struct {
 #pragma pack(pop)
 
 int main(int argc, char **argv) {
-    if (argc < 4) { fprintf(stderr, "usage: fntest_host <images.txt> <in> <out>\n"); return 2; }
+    if (argc < 4) { fprintf(stderr, "usage: fntest_host <images.txt> <in> <out> [pages.bin]\n"); return 2; }
     if (mem_init()) return 2;
+    if (argc > 4) {
+        HANDLE fh = CreateFileA(argv[4], GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+        HANDLE mh = fh == INVALID_HANDLE_VALUE ? NULL : CreateFileMappingA(fh, NULL, PAGE_READONLY, 0, 0, NULL);
+        g_store = mh ? MapViewOfFile(mh, FILE_MAP_READ, 0, 0, 0) : NULL;
+        if (!g_store) { fprintf(stderr, "fntest_host: can't map %s\n", argv[4]); return 2; }
+    }
     FILE *mf = fopen(argv[1], "r");
     if (!mf) { fprintf(stderr, "fntest_host: no %s\n", argv[1]); return 2; }
     char path[1024];
@@ -121,7 +136,30 @@ int main(int argc, char **argv) {
     SampleIn s;
     while (fread(&s, sizeof s, 1, in) == 1) {
         GuestFn f = dispatch_lookup(s.fn);
+        // the sample's recorded pages: over the module images, or committed fresh (dropped after the sample)
+        g_nrec = 0; g_unrec = 0; g_nlazy = 0;
+        int overlaid[MAXREC];
+        for (uint32_t k = 0; k < s.npages; k++) {
+            uint32_t e[2];
+            if (fread(e, 4, 2, in) != 2) return 2;
+            if (g_nrec >= MAXREC || !g_store) continue;
+            uint32_t page = e[0];
+            g_rec_page[g_nrec] = page; g_rec_id[g_nrec] = e[1];
+            DWORD old;
+            if (img_of(page)) {
+                VirtualProtect(rt_mem + page, 0x1000, PAGE_READWRITE, &old);
+                overlaid[g_nrec] = 1;
+            } else {
+                VirtualAlloc(rt_mem + page, 0x1000, MEM_COMMIT, PAGE_READWRITE);
+                g_lazy[g_nlazy++] = page;
+                overlaid[g_nrec] = 0;
+            }
+            memcpy(rt_mem + page, g_store + (size_t)e[1] * 4096, 4096);
+            VirtualProtect(rt_mem + page, 0x1000, PAGE_READONLY, &old);
+            g_nrec++;
+        }
         memset(&cpu, 0, sizeof cpu);
+        cpu.tpidruro = s.tls;
         memcpy(cpu.r, s.r, sizeof s.r);
         cpu.n = s.flags >> 31; cpu.z = (s.flags >> 30) & 1; cpu.cf = (s.flags >> 29) & 1; cpu.v = (s.flags >> 28) & 1;
         cpu.q = (s.flags >> 27) & 1; cpu.ge = (s.flags >> 16) & 15;
@@ -133,7 +171,7 @@ int main(int argc, char **argv) {
         if (!f) g_status = 3;
         else if (!setjmp(g_jb)) f(&cpu);
         SampleOut o;
-        o.status = g_status | (g_overflow ? 0x100 : 0);
+        o.status = g_status | (g_overflow ? 0x100 : 0) | (g_unrec ? 0x200 : 0);
         memcpy(o.r, cpu.r, sizeof o.r);
         o.flags = (uint32_t)cpu.n << 31 | (uint32_t)cpu.z << 30 | (uint32_t)cpu.cf << 29 | (uint32_t)cpu.v << 28 |
                   (uint32_t)cpu.q << 27 | (uint32_t)(cpu.ge & 15) << 16;
@@ -164,6 +202,16 @@ int main(int argc, char **argv) {
                 VirtualProtect(rt_mem + page, 0x1000, PAGE_READONLY, &old);
             }
         }
+        // recorded pages over the images back to the images
+        for (uint32_t i = 0; i < g_nrec; i++)
+            if (overlaid[i]) {
+                Img *m = img_of(g_rec_page[i]);
+                DWORD old;
+                VirtualProtect(rt_mem + g_rec_page[i], 0x1000, PAGE_READWRITE, &old);
+                memcpy(rt_mem + g_rec_page[i], m->pristine + (g_rec_page[i] - m->base), 4096);
+                VirtualProtect(rt_mem + g_rec_page[i], 0x1000, PAGE_READONLY, &old);
+            }
+        g_nrec = 0;
         // drop every non-module page touched (read or written)
         for (int i = 0; i < g_nlazy; i++) VirtualFree(rt_mem + g_lazy[i], 0x1000, MEM_DECOMMIT);
         g_nlazy = 0;

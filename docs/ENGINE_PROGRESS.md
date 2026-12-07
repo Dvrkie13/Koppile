@@ -66,8 +66,16 @@ entries at the bottom of each milestone. Numbers are from the player's 1.1.3 exe
   Result: **4,320 samples compared in 135 functions, 0 mismatches**. 5,679 samples were skipped because Unicorn could
   not finish them on its own (2,990 left the game code through a pointer in the made-up memory, 1,530 reached an SVC
   or trap, 1,087 hit the 300k-instruction / 2 s limit, 72 Unicorn errors); 65 functions had no sample that finished.
-  The start states are made up (pointers into pseudo-random memory); recorded inputs from real play wait until the
-  engine runs the game far enough to record them (M2).
+  These start states are made up (pointers into pseudo-random memory).
+- **Recorded inputs** (after M2): the engine records real start states of the same 200 functions while it boots the
+  game to the title screen (`KOPPILE_RECORD`, `runtime/fnrec.c`): registers plus whole pages of memory around the
+  stack, the arguments and what they point to, the TLS block and the module data each function reaches (found from
+  its literal pool, then learned from replays). `fntest.py --recorded` replays them with only the recorded pages as
+  memory. Three rounds (90, 90, 150 s of play, 16 samples per function): **1,151 recorded samples compared in 101
+  functions, 0 mismatches**. 578 skipped because the replay reached memory the recording didn't have (357 heap
+  objects deeper than the recorder follows, 102 module data, 89 next to recorded pages or registers) or an SVC (23).
+  139 of the 200 functions ran during the recording; the other 61 aren't called before gameplay starts, so they get
+  recorded once the engine gets that far (M3/M4). About 55 MB per recording, in `build/engine/fnrec/`.
 - Code reached only through pointers made at run time (found while booting in M2):
   - rtld hands its init callback to the SDK as `bl next; .word off; ldr rX, [lr]; add rX, rX, lr`: such addresses
     are seeds now.
@@ -152,6 +160,7 @@ services on the way logged.
   keyboard and pads (M4; a test script drives player 1).
 - Debugging aids: `KOPPILE_WATCH=addr,addr` logs the arguments of calls to those guest functions (through the generated
   code's function-entry hook; `KOPPILE_WATCH_DUMP=<hex bytes>` adds the memory at r0, 1 meaning 0x80;
-  `KOPPILE_WATCH_MAX` the calls logged per function, 64 by default).
+  `KOPPILE_WATCH_MAX` the calls logged per function, 64 by default). `KOPPILE_RECORD=<dir>` records start states for
+  the whole-function test instead (`KOPPILE_RECORD_N` samples per function, 16; see `engine/tests/fntest.py`).
 - Note for later: the RomFS layout is built on the game thread the first time the game opens its RomFS (up to 5 s on a
   cold disk). It should move to a background thread at start-up or be cached, so no disk scan blocks a game thread.

@@ -92,9 +92,10 @@ static void watch_init(void) {
 }
 
 void input_init(void);                                          // input.c
+int fnrec_init(void);                                           // fnrec.c
 
 void hooks_init(void) {
-    watch_init();
+    if (!fnrec_init()) watch_init();                             // KOPPILE_RECORD takes the entry hook
     input_init();
     for (int i = 0; i < koppile_module_count; i++) {
         const GameModule *m = koppile_modules[i];

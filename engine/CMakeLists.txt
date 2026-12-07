@@ -40,6 +40,7 @@ add_library(koppile_rt STATIC
   runtime/time.c
   runtime/audio.c
   runtime/input.c
+  runtime/fnrec.c
   runtime/nvn/formats.c
   runtime/nvn/tegra.c
 )

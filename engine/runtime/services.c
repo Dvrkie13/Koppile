@@ -21,4 +21,10 @@ void services_init(void) {
     ipc_register("nvdrv:a", &nvdrv_iface);
     ipc_register("nvdrv:s", &nvdrv_iface);
     ipc_register("nvdrv:t", &nvdrv_iface);
+    ipc_register("hid", &hid_iface);
+    ipc_register("set", &set_iface);
+    ipc_register("acc:u0", &acc_iface);
+    ipc_register("time:u", &time_iface);
+    ipc_register("time:a", &time_iface);
+    ipc_register("time:s", &time_iface);
 }

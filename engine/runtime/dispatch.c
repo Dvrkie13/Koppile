@@ -5,6 +5,7 @@
 // instruction slot of .text: main's 17 MB of code is 4.4 M slots), so an indirect call is one load, no search.
 #include <stdlib.h>
 #include <string.h>
+#include <windows.h>
 #include "rt.h"
 
 typedef struct { uint32_t lo, hi; GuestFn *slots; } FlatTable;
@@ -38,9 +39,25 @@ GuestFn dispatch_override(uint32_t addr, GuestFn fn) {
     return NULL;
 }
 
+// Host functions the game can call through a pointer (our replacements handed out by address, such as NVN's
+// procedures): guest addresses in a range no module uses, one slot each. The function finds its own address in c->pc.
+#define HOST_FN_BASE 0xBFF00000u
+#define HOST_FN_MAX  16384
+static GuestFn g_host_fn[HOST_FN_MAX];
+static volatile long g_nhost;
+
+uint32_t dispatch_host_fn(GuestFn fn) {
+    long i = InterlockedIncrement(&g_nhost) - 1;
+    if (i >= HOST_FN_MAX) FATAL("[dispatch] out of host function slots\n");
+    g_host_fn[i] = fn;
+    return HOST_FN_BASE + (uint32_t)i * 4;
+}
+
 GuestFn dispatch_lookup(uint32_t addr) {
     for (int i = 0; i < g_nflat; i++)
         if (addr >= g_flat[i].lo && addr < g_flat[i].hi && !(addr & 3)) return g_flat[i].slots[(addr - g_flat[i].lo) / 4];
+    if (addr >= HOST_FN_BASE && addr < HOST_FN_BASE + HOST_FN_MAX * 4 && !(addr & 3))
+        return g_host_fn[(addr - HOST_FN_BASE) / 4];
     return NULL;
 }
 
@@ -49,12 +66,7 @@ int dispatch_lookup_text_any(uint32_t addr) {
         if (addr >= g_flat[i].lo && addr < g_flat[i].hi) return 1;
     return 0;
 }
-
-static int dispatch_lookup_text(uint32_t addr) {
-    for (int i = 0; i < g_nflat; i++)
-        if (addr >= g_flat[i].lo && addr < g_flat[i].hi) return 1;
-    return 0;
-}
+#define dispatch_lookup_text dispatch_lookup_text_any
 
 void rt_dispatch(Cpu *c) {
     GuestFn f = dispatch_lookup(c->pc);

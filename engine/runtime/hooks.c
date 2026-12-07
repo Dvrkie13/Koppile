@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Koppile contributors (MIT).
 // Hook sites (engine/tools/patches.py HOOKS) and watched functions. rt_hook returns 0 to run the original
 // instruction, 1 to skip it, k >= 2 to jump to the site's target k - 2.
+#include <stdlib.h>
 #include <string.h>
 #include <windows.h>
 #include "kernel.h"
@@ -22,19 +23,71 @@ int rt_hook(Cpu *c, uint32_t site) {
     return 0;
 }
 
-// nvnBootstrapLoader: where graphics start (M3 hooks it for real); for now, note the call and run the game's own
+// nvnBootstrapLoader: where graphics start. Our stand-in NVN (nvn_stub.c) answers, unless KOPPILE_NVN=game asks for
+// the game's own NVN driver (which needs a real GPU behind nvdrv, so it stops early).
 static GuestFn g_nvn_boot;
+void nvn_stub_bootstrap(Cpu *c);
 static void watch_nvn_boot(Cpu *c) {
     static volatile LONG once;
+    static int own = -1;
+    if (own < 0) {
+        const char *e = getenv("KOPPILE_NVN");
+        own = e && !strcmp(e, "game");
+    }
     if (!InterlockedExchange(&once, 1)) {
         char name[64] = {0};
         for (int i = 0; i < 63 && rt_mem[c->r[0] + i]; i++) name[i] = (char)rt_mem[c->r[0] + i];
-        LOG("[m2] the game called nvnBootstrapLoader(\"%s\") from %08x\n", name, c->r[14]);
+        LOG("[m2] the game called nvnBootstrapLoader(\"%s\") from %08x (%s)\n", name, c->r[14],
+            own ? "the game's own NVN" : "our stand-in NVN");
     }
-    g_nvn_boot(c);
+    if (own) g_nvn_boot(c);
+    else nvn_stub_bootstrap(c);
+}
+
+// KOPPILE_WATCH=addr,addr,... (hex guest addresses of functions): logs the arguments of each call on entry, the
+// first 64 calls of each. A debugging aid for following the game's code when it goes wrong.
+#define NWATCH 16
+static struct { uint32_t addr; volatile LONG calls; } g_watch[NWATCH];
+static int g_nwatch;
+extern void (*volatile g_fnprof_cb)(Cpu *c, uint32_t addr);
+static void watch_hit(Cpu *c, uint32_t at) {
+    for (int i = 0; i < g_nwatch; i++)
+        if (g_watch[i].addr == at) {
+            static long max = -1;                            // KOPPILE_WATCH_MAX: calls logged per function (64)
+            if (max < 0) { const char *m = getenv("KOPPILE_WATCH_MAX"); max = m ? atol(m) : 64; }
+            if (InterlockedIncrement(&g_watch[i].calls) > max) return;
+            LOG("[watch] %08x(%08x, %08x, %08x, %08x) sp %08x from %08x\n", at, c->r[0], c->r[1], c->r[2],
+                c->r[3], c->r[13], c->r[14]);
+            // KOPPILE_WATCH_DUMP=1: also the first 0x80 bytes r0 points to (when that memory is mapped)
+            static int dump = -1;
+            if (dump < 0) dump = getenv("KOPPILE_WATCH_DUMP") != NULL;
+            MemRegion r;
+            kmem_query(c->r[0], &r);
+            if (dump && r.state != MS_FREE && c->r[0] + 0x80 <= r.addr + r.size)
+                for (int k = 0; k < 0x80; k += 0x20) {
+                    uint32_t w[8];
+                    memcpy(w, rt_mem + c->r[0] + k, 32);
+                    LOG("[watch]   +%02x: %08x %08x %08x %08x %08x %08x %08x %08x\n", k, w[0], w[1], w[2], w[3],
+                        w[4], w[5], w[6], w[7]);
+                }
+            return;
+        }
+}
+
+static void watch_init(void) {
+    const char *e = getenv("KOPPILE_WATCH");
+    while (e && *e && g_nwatch < NWATCH) {
+        char *end;
+        uint32_t a = (uint32_t)strtoul(e, &end, 16);
+        if (end == e) break;
+        g_watch[g_nwatch++].addr = a;
+        e = *end == ',' ? end + 1 : end;
+    }
+    if (g_nwatch) { g_fnprof_cb = watch_hit; g_fnprof = 1; }
 }
 
 void hooks_init(void) {
+    watch_init();
     for (int i = 0; i < koppile_module_count; i++) {
         const GameModule *m = koppile_modules[i];
         if (!strcmp(m->name, "main")) g_main_base = m->base;

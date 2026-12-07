@@ -51,10 +51,10 @@ void rt_yield(void);                       // YIELD / WFE / WFI hints
 uint64_t rt_cntvct(void);                  // CNTVCT / CNTPCT (19.2 MHz)
 uint32_t rt_cntfrq(void);
 
-// Function-entry profiler (FN_ENTER): one predictable branch per call when off.
+// Function-entry hook (FN_ENTER): one predictable branch per call when off. Used by the profiler and KOPPILE_WATCH.
 extern volatile int g_fnprof;
-void fnprof_hit(uint32_t addr, uint32_t lr, uint32_t r0);
-#define FN_ENTER(a) do { if (__builtin_expect(g_fnprof, 0)) fnprof_hit(a, c->r[14], c->r[0]); } while (0)
+void fnprof_hit(uint32_t addr, Cpu *c);
+#define FN_ENTER(a) do { if (__builtin_expect(g_fnprof, 0)) fnprof_hit(a, c); } while (0)
 #define FN_PROLOGUE uint8_t *const M = rt_mem
 
 // ---- memory: little-endian, unaligned allowed (the Switch allows it for normal memory)

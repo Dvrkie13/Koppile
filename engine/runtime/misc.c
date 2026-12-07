@@ -24,6 +24,46 @@ static void pctl_dispatch(IpcCtx *x) {
 }
 const Interface pctl_iface = {"pctl", pctl_dispatch};
 
+// ---------------------------------------------------------------- set: languages and region
+// The console's language list, in its order (a language code is the name's bytes in a u64). The game runs in US
+// English (the dump is the US 1.1.3 update); a language setting can choose another later.
+static const char *const g_langs[] = {"ja", "en-US", "fr", "de", "it", "es", "zh-CN", "ko", "nl", "pt", "ru",
+                                      "zh-TW", "en-GB", "fr-CA", "es-419", "zh-Hans", "zh-Hant", "pt-BR"};
+#define NLANG (int)(sizeof g_langs / sizeof g_langs[0])
+static uint64_t lang_code(const char *s) {
+    uint64_t v = 0;
+    memcpy(&v, s, strlen(s) < 8 ? strlen(s) : 8);
+    return v;
+}
+static void set_list(IpcCtx *x, int max) {                   // the language codes into the out buffer -> count
+    IpcBuf *b = x->nb ? &x->b[0] : x->nc ? &x->cbuf[0] : NULL;
+    int n = 0;
+    if (b && b->addr)
+        for (; n < NLANG && n < max && (uint32_t)(n + 1) * 8 <= b->size; n++) {
+            uint64_t v = lang_code(g_langs[n]);
+            memcpy(rt_mem + b->addr + n * 8, &v, 8);
+        }
+    ipc_out32(x, (uint32_t)n);
+}
+static void set_dispatch(IpcCtx *x) {
+    switch (x->cmd) {
+    case 0: ipc_out64(x, lang_code("en-US")); return;        // GetLanguageCode
+    case 1: set_list(x, 15); return;                         // GetAvailableLanguageCodes (old list: 15)
+    case 2: {                                                // MakeLanguageCode(index) -> code
+        uint32_t i = ipc_in32(x, 0);
+        ipc_out64(x, i < (uint32_t)NLANG ? lang_code(g_langs[i]) : 0);
+        return;
+    }
+    case 3: ipc_out32(x, 15); return;                        // GetAvailableLanguageCodeCount
+    case 4: ipc_out32(x, 1); return;                         // GetRegionCode: 1 = the Americas
+    case 5: set_list(x, NLANG); return;                      // GetAvailableLanguageCodes2
+    case 6: ipc_out32(x, NLANG); return;                     // GetAvailableLanguageCodeCount2
+    case 8: ipc_out32(x, 0); return;                         // GetQuestFlag
+    default: x->unhandled = 1;
+    }
+}
+const Interface set_iface = {"set", set_dispatch};
+
 // ---------------------------------------------------------------- aoc:u (no add-on content)
 static void aoc_dispatch(IpcCtx *x) {
     switch (x->cmd) {

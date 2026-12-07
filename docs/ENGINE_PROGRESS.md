@@ -93,10 +93,29 @@ services on the way logged.
   pass). Rendering itself is M3.
 - Heap: the SDK sets its heap to total memory - used memory, and the game then takes a 0x60900000-byte block from it,
   so the kernel reports total memory such that the heap fills the 2 GiB heap region.
-- Boot so far: rtld relocates every module and starts the SDK; the SDK sets up its heap, threads, the applet, the file
-  system (RomFS image of 3,413 files / 6.9 GB laid out in 0.2-5 s, the first time from a cold disk), and goes on to the
-  GPU driver and the display.
-- Unimplemented so far (logged, answered with success): ISelfController 91 (now done), nvdrv/vi commands beyond the
-  above. Not yet reached: the frame loop and nvnBootstrapLoader.
+- More services: hid (the controller shared memory, empty: no controller yet), set (language list, US English,
+  region Americas), acc:u0 (one local user, "Player", with a fixed id so saves stay put; also handed to the game as
+  the preselected user through the applet's launch parameter), time:u/a/s (the PC's clock and local time zone, and
+  the shared clock memory filled when the game maps it).
+- Stand-in NVN (`runtime/nvn_stub.c`): nvnBootstrapLoader and nvnDeviceGetProcAddress hand out our own procedures,
+  which log their first call and answer like a driver with nothing to draw: API version 53.312, Initialize and
+  SetShaders succeed, memory pools, buffers and textures report the game's own memory as their storage and address,
+  texture storage sizes are 8 bytes a texel (enough for RGBA8/RGBA16F; the game keeps its 1280x720 targets in a 16 MB
+  heap, so 16 bytes a texel made an allocation fail). `KOPPILE_NVN=game` runs the game's own NVN instead (it stops
+  early, with no GPU behind nvdrv). M3 replaces the stand-in with a real renderer.
+- **Done: the game reaches its frame loop.** Boot: rtld relocates every module and starts the SDK; the SDK sets up its
+  heap, threads, the applet, the file system (RomFS image of 3,413 files / 6.9 GB laid out in 0.2-5 s, the first time
+  from a cold disk), nvdrv and vi, calls nvnBootstrapLoader("nvnDeviceInitialize") from main+0x10bb81c, sets up its
+  graphics through the stand-in, opens its save data for the user, and reaches main+0x8CD8. It then runs the loop
+  (5,000+ passes in a minute's test, the first ones while it loads) until it asks for the audio renderer.
+- Kernel result codes fixed: InvalidState is 0xFA01 (description 125; an address arbiter whose value changed answers
+  it, and the game Breaks on anything else), InvalidCurrentMemory 0xD401, TerminationRequested 0x7601.
+- Unimplemented when the run stops (logged, answered with success): audren:u (command 4,
+  GetAudioDeviceServiceWithRevisionInfo, then a null read in the game's code called from main+0x847214), hid commands
+  1, 21, 31, 100, 102, 109 (activations), and any nvdrv/vi commands beyond the ones above. Next: audren:u (an audio
+  renderer that takes the game's updates and plays nothing yet), then controller input.
+- Debugging aids: `KOPPILE_WATCH=addr,addr` logs the arguments of calls to those guest functions (through the generated
+  code's function-entry hook; `KOPPILE_WATCH_DUMP=1` adds 0x80 bytes at r0, `KOPPILE_WATCH_MAX` the calls logged per
+  function, 64 by default).
 - Note for later: the RomFS layout is built on the game thread the first time the game opens its RomFS (up to 5 s on a
   cold disk). It should move to a background thread at start-up or be cached, so no disk scan blocks a game thread.

@@ -54,6 +54,9 @@ void kernel_unlock(void);
 extern const Interface sm_iface;
 extern const Interface fsp_iface;            // fs.c
 extern const Interface applet_oe_iface, apm_iface, lm_iface;   // am.c
-extern const Interface pctl_iface, aoc_iface;                  // misc.c
+extern const Interface pctl_iface, aoc_iface, set_iface;       // misc.c
 extern const Interface vi_iface, nvdrv_iface;                  // vi.c
+extern const Interface hid_iface;                              // hid.c
+extern const Interface acc_iface;                              // acc.c
+extern const Interface time_iface;                             // time.c
 extern const char *g_romfs_dir, *g_sandbox_dir;

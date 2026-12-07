@@ -18,6 +18,7 @@ struct KObj {
     volatile int signaled;         // events; threads: exited
     void *session;                 // OBJ_SESSION: ipc.c's service object
     uint32_t addr, size, perm;     // OBJ_SHMEM / OBJ_TMEM
+    void (*on_map)(uint32_t addr); // OBJ_SHMEM: the service fills the block when the game maps it
 };
 
 struct GThread {
@@ -376,7 +377,7 @@ static uint32_t svc_map_memory(uint32_t dst, uint32_t src, uint32_t size) {
     // the stack region gets a copy that aliases the source: on the host, both are the same pages only by copying,
     // so the source is marked inaccessible and its contents move (the game doesn't touch the source meanwhile)
     if ((dst | src | size) & 0xFFF) return RES_INVALID_ADDRESS;
-    if (kmem_map(dst, size, MS_STACK, PERM_RW)) return RES_INVALID_STATE;
+    if (kmem_map(dst, size, MS_STACK, PERM_RW)) return RES_INVALID_MEMORY;
     memcpy(rt_mem + dst, rt_mem + src, size);
     kmem_protect(src, size, PERM_NONE);
     kmem_set_attr(src, size, 1, 1);           // locked
@@ -455,6 +456,20 @@ static void guest_backtrace(Cpu *c) {
         if (up <= fp) break;
         fp = up;
     }
+}
+
+// a shared memory block a service hands out (hid, ...): a handle; the game maps it where it likes (MapSharedMemory),
+// and kshmem_addr says where (0 until then)
+uint32_t kshmem_create(uint32_t size) { return kshmem_create_ex(size, NULL); }
+uint32_t kshmem_create_ex(uint32_t size, void (*on_map)(uint32_t addr)) {
+    KObj *o = calloc(1, sizeof *o);
+    o->type = OBJ_SHMEM;
+    o->size = size;
+    o->on_map = on_map;
+    KLOCK();
+    uint32_t h = handle_new(o);
+    KUNLOCK();
+    return h;
 }
 
 // the crashing thread's guest registers as last stored (main.c's crash handler)
@@ -543,6 +558,17 @@ static void rt_svc_inner(Cpu *c, uint32_t imm, uint32_t pc) {
                if (imm == 0x17 && !was) res = RES_INVALID_STATE; }
         break;
     }
+    case 0x13: {                                                                    // MapSharedMemory
+        // (handle r0, addr r1, size r2, perm r3): services live in this process and write the guest's memory
+        // directly, so the mapping is plain memory where the game asks for it
+        KObj *o = handle_get(c->r[0], OBJ_SHMEM);
+        if (!o) { res = RES_INVALID_HANDLE; break; }
+        if (kmem_map(c->r[1], c->r[2], MS_SHARED, PERM_RW)) { res = RES_INVALID_MEMORY; break; }
+        o->addr = c->r[1];
+        if (o->on_map) o->on_map(o->addr);
+        break;
+    }
+    case 0x14: kmem_unmap(c->r[1], c->r[2]); break;                                 // UnmapSharedMemory
     case 0x15: {                                                                    // CreateTransferMemory
         // (addr r1, size r2, perm r3): the memory stays where it is; a service that gets the handle reads it there
         KObj *o = calloc(1, sizeof *o);
@@ -625,7 +651,9 @@ static void rt_svc_inner(Cpu *c, uint32_t imm, uint32_t pc) {
         res = 0xF601u;                                                              // (not implemented)
     }
     static volatile LONG failed_seen[256];
-    if (res != RES_OK && res != RES_TIMEOUT && res != RES_CANCELLED && imm != 0x18 &&
+    // (not failures: timeouts, cancels, an empty WaitSynchronization, an address arbiter whose value changed)
+    int normal = (imm == 0x34 || imm == 0x35) && res == RES_INVALID_STATE;
+    if (res != RES_OK && res != RES_TIMEOUT && res != RES_CANCELLED && imm != 0x18 && !normal &&
         InterlockedIncrement(&failed_seen[imm & 0xFF]) <= 4)
         LOG("[kernel] svc %#x failed with %#x (at %08x, args %08x %08x %08x %08x)\n", imm, res, pc, c->r[0], c->r[1],
             c->r[2], c->r[3]);

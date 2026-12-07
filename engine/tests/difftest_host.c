@@ -11,7 +11,7 @@
 
 uint8_t *rt_mem;
 volatile int g_fnprof;
-void fnprof_hit(uint32_t a, uint32_t l, uint32_t r) { (void)a; (void)l; (void)r; }
+void fnprof_hit(uint32_t a, Cpu *c) { (void)a; (void)c; }
 void rt_yield(void) {}
 int rt_hook(Cpu *c, uint32_t s) { (void)c; (void)s; return 0; }
 void rt_svc(Cpu *c, uint32_t i, uint32_t p) { (void)c; (void)i; (void)p; abort(); }

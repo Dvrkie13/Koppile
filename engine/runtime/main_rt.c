@@ -6,7 +6,10 @@
 #include "rt.h"
 
 volatile int g_fnprof;
-void fnprof_hit(uint32_t addr, uint32_t lr, uint32_t r0) { (void)addr; (void)lr; (void)r0; }
+void (*volatile g_fnprof_cb)(Cpu *c, uint32_t addr);   // set with g_fnprof (hooks.c: KOPPILE_WATCH)
+void fnprof_hit(uint32_t addr, Cpu *c) {
+    if (g_fnprof_cb) g_fnprof_cb(c, addr);
+}
 
 __attribute__((weak)) void rt_svc(Cpu *c, uint32_t imm, uint32_t pc) {
     FATAL("[cpu] svc 0x%x at %08x: no kernel yet (M2)\n", imm, pc);

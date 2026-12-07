@@ -50,13 +50,14 @@ int loader_load(const char *exefs);                                          // 
 #define RES_INVALID_HANDLE     0xE401u
 #define RES_INVALID_ADDRESS    0xCC01u
 #define RES_INVALID_SIZE       0xCA01u
-#define RES_INVALID_STATE      0xD401u
+#define RES_INVALID_MEMORY     0xD401u    // InvalidCurrentMemory (106)
+#define RES_INVALID_STATE      0xFA01u    // InvalidState (125): also "the value didn't match" for address arbiters
 #define RES_OUT_OF_MEMORY      0xD001u
 #define RES_TIMEOUT            0xEA01u
 #define RES_CANCELLED          0xEC01u
 #define RES_INVALID_ENUM       0xF001u
 #define RES_NOT_FOUND          0xF201u
-#define RES_TERMINATING        0xFA01u
+#define RES_TERMINATING        0x7601u    // TerminationRequested (59)
 #define RES_SESSION_CLOSED     0xF601u
 #define RES_INVALID_COMBINATION 0xE801u
 #define RES_LIMIT              0x10801u
@@ -74,6 +75,8 @@ int handle_close(uint32_t h);
 typedef struct GThread GThread;
 GThread *thread_current(void);
 uint32_t thread_handle(GThread *t);
+uint32_t kshmem_create(uint32_t size);        // a shared memory handle for a service to hand out
+uint32_t kshmem_create_ex(uint32_t size, void (*on_map)(uint32_t addr));   // ...filled by on_map when mapped
 void kernel_dump_guest(void);                 // the current thread's guest registers and frame chain, to the log
 int kernel_start(void);                       // creates the main thread at rtld's entry and runs it (never returns)
 

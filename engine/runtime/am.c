@@ -88,9 +88,55 @@ static void window_ctl_dispatch(IpcCtx *x) {
 }
 static const Interface window_ctl_iface = {"am IWindowController", window_ctl_dispatch};
 
+// ---------------------------------------------------------------- IStorage (a block of bytes handed to the game)
+typedef struct { uint8_t data[0x88]; uint32_t size; } Storage;
+static void storage_accessor_dispatch(IpcCtx *x) {
+    Storage *s = x->state;
+    switch (x->cmd) {
+    case 0: ipc_out64(x, s->size); return;                   // GetSize
+    case 11: {                                               // Read(offset) into B
+        uint64_t off = ipc_in64(x, 0);
+        IpcBuf *b = x->nb && x->b[0].size ? &x->b[0] : x->nc && x->cbuf[0].size ? &x->cbuf[0] : NULL;
+        if (!b || !b->addr || off > s->size) {
+            LOG("[am] IStorageAccessor Read: offset %llx, %d B / %d C buffers (b %08x+%x, c %08x+%x)\n",
+                (unsigned long long)off, x->nb, x->nc, x->b[0].addr, x->b[0].size, x->cbuf[0].addr, x->cbuf[0].size);
+            x->result = 0x80Bu;                              // (any failure code: a bad request)
+            return;
+        }
+        uint32_t n = s->size - (uint32_t)off < b->size ? s->size - (uint32_t)off : b->size;
+        memcpy(rt_mem + b->addr, s->data + off, n);
+        return;
+    }
+    default: x->unhandled = 1;
+    }
+}
+static const Interface storage_accessor_iface = {"am IStorageAccessor", storage_accessor_dispatch};
+static void storage_dispatch(IpcCtx *x) {
+    switch (x->cmd) {
+    case 0: ipc_out_object(x, &storage_accessor_iface, x->state); return;   // Open
+    default: x->unhandled = 1;
+    }
+}
+static const Interface storage_iface = {"am IStorage", storage_dispatch};
+
+// PopLaunchParameter(kind): kind 2 is the user picked when the game was started (acc.c's one user), handed out once.
+// Its layout: magic 0xC79497CA, is_selected, the user id, the rest zero (0x88 bytes).
+extern const uint64_t g_user_id[2];
+static void pop_launch_parameter(IpcCtx *x) {
+    static Storage preselected;
+    static int popped;
+    if (ipc_in32(x, 0) != 2 || __atomic_exchange_n(&popped, 1, __ATOMIC_SEQ_CST)) { x->result = AM_NO_DATA; return; }
+    uint32_t magic = 0xC79497CAu, selected = 1;
+    memcpy(preselected.data, &magic, 4);
+    memcpy(preselected.data + 4, &selected, 4);
+    memcpy(preselected.data + 8, g_user_id, 16);
+    preselected.size = sizeof preselected.data;
+    ipc_out_object(x, &storage_iface, &preselected);
+}
+
 static void app_fn_dispatch(IpcCtx *x) {
     switch (x->cmd) {
-    case 1: x->result = AM_NO_DATA; return;                  // PopLaunchParameter
+    case 1: pop_launch_parameter(x); return;                 // PopLaunchParameter(kind)
     case 20: ipc_out64(x, 0); return;                        // EnsureSaveData(uid) -> u64 (0: nothing to do)
     case 21: {                                               // GetDesiredLanguage -> u64 language code
         uint64_t code = 0;

@@ -34,6 +34,10 @@ add_library(koppile_rt STATIC
   runtime/am.c
   runtime/misc.c
   runtime/vi.c
+  runtime/nvn_stub.c
+  runtime/hid.c
+  runtime/acc.c
+  runtime/time.c
 )
 target_include_directories(koppile_rt PUBLIC runtime)
 target_compile_options(koppile_rt PRIVATE ${KOPPILE_C_FLAGS})

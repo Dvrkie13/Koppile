@@ -83,16 +83,27 @@ NVN(nvnCommandBufferAddCommandMemory, "iiii") {               // (cmd, memory po
     cb->size = size;
     cb->used = 0;
 }
-NVN(nvnCommandBufferAddControlMemory, "iii") { (void)c; (void)a; }
+NVN(nvnCommandBufferAddControlMemory, "iii") {               // (cmd, memory, size)
+    (void)c;
+    NvnCmdBuf *cb = cb_of(A(0));
+    cb->ctrl_size = (uint32_t)A(2);
+    cb->ctrl_used = 0;
+}
 NVN(nvnCommandBufferGetCommandMemorySize, "i") { RET(cb_of(A(0))->size); }
 NVN(nvnCommandBufferGetCommandMemoryUsed, "i") { RET(cb_of(A(0))->used); }
 NVN(nvnCommandBufferGetCommandMemoryFree, "i") {
     NvnCmdBuf *cb = cb_of(A(0));
     RET(cb->size > cb->used + JUMP_RESERVE ? cb->size - cb->used - JUMP_RESERVE : 0);
 }
-NVN(nvnCommandBufferGetControlMemorySize, "i") { (void)a; RET(0x10000); }
-NVN(nvnCommandBufferGetControlMemoryUsed, "i") { (void)a; RET(0); }
-NVN(nvnCommandBufferGetControlMemoryFree, "i") { (void)a; RET(0x10000); }
+// Real NVN puts a few bytes of control memory in every list, and the game skips a list whose control memory used is 0
+// (its worker lists, 08899970). So a recorded list uses CTRL_PER_LIST bytes of it.
+#define CTRL_PER_LIST 32u
+NVN(nvnCommandBufferGetControlMemorySize, "i") { RET(cb_of(A(0))->ctrl_size); }
+NVN(nvnCommandBufferGetControlMemoryUsed, "i") { RET(cb_of(A(0))->ctrl_used); }
+NVN(nvnCommandBufferGetControlMemoryFree, "i") {
+    NvnCmdBuf *cb = cb_of(A(0));
+    RET(cb->ctrl_size > cb->ctrl_used ? cb->ctrl_size - cb->ctrl_used : 0);
+}
 NVN(nvnCommandBufferSetMemoryCallback, "ii") { (void)c; cb_of(A(0))->callback = (uint32_t)A(1); }
 NVN(nvnCommandBufferSetMemoryCallbackData, "ii") { (void)c; cb_of(A(0))->callback_data = (uint32_t)A(1); }
 NVN(nvnCommandBufferSetCommandMemoryCallbackEnabled, "ii") { (void)c; (void)a; }
@@ -116,13 +127,17 @@ static CmdRec *rec(Cpu *c, NvnCmdBuf *cb, uint32_t op, uint32_t extra) {
 NVN(nvnCommandBufferBeginRecording, "i") {
     NvnCmdBuf *cb = cb_of(A(0));
     cb->recording = true;
-    rec(c, cb, CMD_BARRIER, 0);                                // makes sure memory exists; the list starts here
+    if (!cb->ctrl_size || cb->ctrl_used + CTRL_PER_LIST <= cb->ctrl_size) cb->ctrl_used += CTRL_PER_LIST;
+    rec(c, cb, CMD_BARRIER, 0);                               // makes sure memory exists; the list starts here
     cb->start = cb->mem + cb->used - TOKEN;
 }
 NVN(nvnCommandBufferEndRecording, "i") {
     NvnCmdBuf *cb = cb_of(A(0));
     rec(c, cb, CMD_END, 0);
     cb->recording = false;
+    static int logn = -1;                                      // KOPPILE_NVN_LOG_LISTS=n: the first n lists recorded
+    if (logn < 0) logn = getenv("KOPPILE_NVN_LOG_LISTS") ? atoi(getenv("KOPPILE_NVN_LOG_LISTS")) : 0;
+    if (logn > 0) { logn--; LOG("[nvn] list %08x recorded by %08x (lr %08x)\n", cb->start, cb->guest, c->r[14]); }
     RET(cb->start);                                            // NVNcommandHandle (64-bit: r0:r1)
 }
 NVN(nvnCommandBufferIsRecording, "i") { RET(cb_of(A(0))->recording); }

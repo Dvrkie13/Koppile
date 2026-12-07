@@ -122,6 +122,7 @@ typedef struct {
     uint32_t mem, size, used;   // current command memory chunk (guest address), its size, bytes used
     uint32_t start;             // first record of the list being recorded
     uint32_t callback, callback_data;
+    uint32_t ctrl_size, ctrl_used;  // control memory: nothing is written there, but the game reads how much is used
     bool recording;
     uint32_t guest;             // the guest NVNcommandBuffer*
 } NvnCmdBuf;
@@ -157,6 +158,11 @@ enum {
 // the record behind a command token (cmdbuf.c); NULL if there is none at that guest address
 const CmdRec *nvn_rec_at(uint32_t at);
 
-// the backend (exec.c for now: walks the lists; the Vulkan renderer later)
+// the backend: exec.c (counters, stats, pacing) hands each submitted list and present to the renderer (vk.c)
 void backend_execute(uint64_t handle);
 void backend_present(NvnTexture *tex, uint32_t guest_tex, int interval);   // interval: in 60 Hz frames (pacing)
+void render_execute(uint32_t handle);
+void render_present(NvnTexture *tex);
+void render_texture_written(NvnTexture *tex);   // the CPU wrote its texels (WriteTexels): upload again
+uint32_t nvn_window_origin(void);               // 0 lower left, 1 upper left (objects.c)
+uint32_t nvn_depth_mode(void);                  // 0 near is -w, 1 near is 0

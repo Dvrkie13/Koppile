@@ -4,7 +4,6 @@
 #include <stdlib.h>
 #include <windows.h>
 #include "nvn.h"
-#include "../gfx/gfx.h"
 
 static struct { uint64_t ops[CMD_COUNT], lists; } g_frame, g_total;
 static SRWLOCK g_lk = SRWLOCK_INIT;
@@ -49,6 +48,7 @@ void backend_execute(uint64_t handle) {
     AcquireSRWLockExclusive(&g_lk);
     g_frame.lists++;
     walk((uint32_t)handle, 0);
+    render_execute((uint32_t)handle);
     ReleaseSRWLockExclusive(&g_lk);
 }
 
@@ -107,7 +107,8 @@ void backend_present(NvnTexture *tex, uint32_t guest_tex, int interval) {
         }
     }
     memset(&g_frame, 0, sizeof g_frame);
+    render_present(tex);
     ReleaseSRWLockExclusive(&g_lk);
-    gfx_present(guest_tex);
+    (void)guest_tex;
     pace(interval);
 }

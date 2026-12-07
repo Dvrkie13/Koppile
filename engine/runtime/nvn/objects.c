@@ -93,6 +93,10 @@ NVN(nvnQueueSubmitCommands, "iii") {
     uint64_t h[64];
     if (n > 64) n = 64;
     memcpy(h, AP(2), (size_t)n * 8);                           // NVNcommandHandle[n]: 8 bytes each
+    static int logn = -1;                                      // KOPPILE_NVN_LOG_LISTS=n: the first n submits too
+    if (logn < 0) logn = getenv("KOPPILE_NVN_LOG_LISTS") ? atoi(getenv("KOPPILE_NVN_LOG_LISTS")) : 0;
+    if (logn > 0) { logn--; LOG("[nvn] submit %d lists: %08llx %08llx %08llx (queue %08x)\n", n, (unsigned long long)h[0],
+                                n > 1 ? (unsigned long long)h[1] : 0ull, n > 2 ? (unsigned long long)h[2] : 0ull, (uint32_t)A(0)); }
     for (int i = 0; i < n; i++) backend_execute(h[i]);
 }
 NVN(nvnQueueFlush, "i") { (void)c; (void)a; }
@@ -306,6 +310,7 @@ NVN(nvnTextureWriteTexels, "iiii") {                        // (texture, view, r
         static int n;
         if (n++ < 4) LOG("[nvn] partial WriteTexels not done yet\n");
     }
+    render_texture_written(t);
 }
 
 // ================================================================== samplers

@@ -1,53 +1,42 @@
 // Copyright (c) 2026 Koppile contributors (MIT).
 // The engine's window and Vulkan device. The window lives on its own thread (SDL wants its events read on the thread
-// that made the window), which also owns the Vulkan device, the swapchain and presenting. The game's present
-// (nvnQueuePresentTexture) wakes it; each wake shows one frame.
-//
-// M3 step 1: the frame is a plain colour that changes with the frame count (nothing is drawn yet), to prove the
-// window, device, swapchain and pacing. The NVN renderer hands its images here later.
+// that made the window). The device, queue and swapchain are used by the renderer (runtime/nvn/vk.c) on the game's
+// thread that presents: it acquires a swapchain image here, draws the game's frame into it and presents it.
 #include <stdlib.h>
 #include <windows.h>
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_vulkan.h>
-#define VK_NO_PROTOTYPES
-#include <vulkan/vulkan.h>
 #include "../kernel.h"
+#include "vkapi.h"
 #include "gfx.h"
 
-#define VKG(n) static PFN_##n n;
-#define VKI(n) static PFN_##n n;
-#define VKD(n) static PFN_##n n;
+#define VKG(n) PFN_##n n;
+#define VKI(n) PFN_##n n;
+#define VKD(n) PFN_##n n;
 #include "vkfn.h"
 
 #define SC_MAX 8
 static struct {
     SDL_Window *win;
-    VkInstance inst;
+    GfxVk vk;
     VkSurfaceKHR surf;
-    VkPhysicalDevice phys;
-    VkDevice dev;
-    VkQueue queue;
-    uint32_t qfam;
     VkSwapchainKHR sc;
     VkFormat sc_fmt;
     VkExtent2D sc_ext;
     uint32_t sc_n;
     VkImage sc_img[SC_MAX];
-    VkCommandPool pool;
-    VkCommandBuffer cmd;
-    VkSemaphore acquired, rendered[SC_MAX];
-    VkFence done;
-    int resized;
+    volatile LONG resized;
+    int ok;
 } g;
-static HANDLE g_wake;
-static volatile LONG64 g_requests, g_shown;
-static volatile uint32_t g_last_tex;
+static volatile LONG64 g_shown;
 
 #define VKC(x) do { VkResult r_ = (x); if (r_ != VK_SUCCESS) FATAL("[gfx] %s failed: %d\n", #x, (int)r_); } while (0)
 
+const GfxVk *gfx_vk(void) { return g.ok ? &g.vk : NULL; }
+
 static void make_swapchain(void) {
     VkSurfaceCapabilitiesKHR caps;
-    VKC(vkGetPhysicalDeviceSurfaceCapabilitiesKHR(g.phys, g.surf, &caps));
+    VKC(vkGetPhysicalDeviceSurfaceCapabilitiesKHR(g.vk.phys, g.surf, &caps));
     if (caps.currentExtent.width == 0xFFFFFFFFu) {
         int w, h;
         SDL_GetWindowSizeInPixels(g.win, &w, &h);
@@ -55,12 +44,12 @@ static void make_swapchain(void) {
         caps.currentExtent.height = (uint32_t)h;
     }
     if (!caps.currentExtent.width || !caps.currentExtent.height) return;   // minimised: keep the old one
-    if (g.sc) { vkDeviceWaitIdle(g.dev); }
+    if (g.sc) vkDeviceWaitIdle(g.vk.dev);
     uint32_t nf = 0;
-    vkGetPhysicalDeviceSurfaceFormatsKHR(g.phys, g.surf, &nf, NULL);
+    vkGetPhysicalDeviceSurfaceFormatsKHR(g.vk.phys, g.surf, &nf, NULL);
     VkSurfaceFormatKHR fmts[64];
     if (nf > 64) nf = 64;
-    vkGetPhysicalDeviceSurfaceFormatsKHR(g.phys, g.surf, &nf, fmts);
+    vkGetPhysicalDeviceSurfaceFormatsKHR(g.vk.phys, g.surf, &nf, fmts);
     VkSurfaceFormatKHR f = fmts[0];
     for (uint32_t i = 0; i < nf; i++)
         if (fmts[i].format == VK_FORMAT_B8G8R8A8_UNORM && fmts[i].colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR) f = fmts[i];
@@ -77,12 +66,12 @@ static void make_swapchain(void) {
         .compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR, .presentMode = VK_PRESENT_MODE_FIFO_KHR,
         .clipped = VK_TRUE, .oldSwapchain = old,
     };
-    VKC(vkCreateSwapchainKHR(g.dev, &ci, NULL, &g.sc));
-    if (old) vkDestroySwapchainKHR(g.dev, old, NULL);
+    VKC(vkCreateSwapchainKHR(g.vk.dev, &ci, NULL, &g.sc));
+    if (old) vkDestroySwapchainKHR(g.vk.dev, old, NULL);
     g.sc_fmt = f.format;
     g.sc_ext = caps.currentExtent;
     g.sc_n = SC_MAX;
-    VKC(vkGetSwapchainImagesKHR(g.dev, g.sc, &g.sc_n, g.sc_img));
+    VKC(vkGetSwapchainImagesKHR(g.vk.dev, g.sc, &g.sc_n, g.sc_img));
     LOG("[gfx] swapchain %ux%u, %u images, format %d\n", g.sc_ext.width, g.sc_ext.height, g.sc_n, (int)g.sc_fmt);
 }
 
@@ -94,22 +83,23 @@ static int vk_init(void) {
     Uint32 next = 0;
     const char *const *exts = SDL_Vulkan_GetInstanceExtensions(&next);
     VkApplicationInfo app = {.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO, .pApplicationName = "Koppile",
-                             .pEngineName = "Koppile engine", .apiVersion = VK_API_VERSION_1_2};
+                             .pEngineName = "Koppile engine", .apiVersion = VK_API_VERSION_1_3};
     VkInstanceCreateInfo ici = {.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO, .pApplicationInfo = &app,
                                 .enabledExtensionCount = next, .ppEnabledExtensionNames = exts};
-    VKC(vkCreateInstance(&ici, NULL, &g.inst));
-#define VKI(n) n = (PFN_##n)gipa(g.inst, #n);
+    VKC(vkCreateInstance(&ici, NULL, &g.vk.inst));
+#define VKI(n) n = (PFN_##n)gipa(g.vk.inst, #n);
 #include "vkfn.h"
-    if (!SDL_Vulkan_CreateSurface(g.win, g.inst, NULL, &g.surf)) { LOG("[gfx] no surface: %s\n", SDL_GetError()); return 0; }
-    // the first discrete GPU with a graphics queue that can present, else the first that can
+    if (!SDL_Vulkan_CreateSurface(g.win, g.vk.inst, NULL, &g.surf)) { LOG("[gfx] no surface: %s\n", SDL_GetError()); return 0; }
+    // the first discrete GPU (Vulkan 1.3) with a graphics queue that can present, else the first that can
     uint32_t np = 16;
     VkPhysicalDevice pds[16];
-    VKC(vkEnumeratePhysicalDevices(g.inst, &np, pds));
+    VKC(vkEnumeratePhysicalDevices(g.vk.inst, &np, pds));
     int best = -1, best_score = -1;
     uint32_t best_q = 0;
     for (uint32_t i = 0; i < np; i++) {
         VkPhysicalDeviceProperties p;
         vkGetPhysicalDeviceProperties(pds[i], &p);
+        if (p.apiVersion < VK_API_VERSION_1_3) continue;
         uint32_t nq = 16;
         VkQueueFamilyProperties qs[16];
         vkGetPhysicalDeviceQueueFamilyProperties(pds[i], &nq, qs);
@@ -122,81 +112,56 @@ static int vk_init(void) {
             break;
         }
     }
-    if (best < 0) { LOG("[gfx] no GPU can present to the window\n"); return 0; }
-    g.phys = pds[best];
-    g.qfam = best_q;
-    VkPhysicalDeviceProperties props;
-    vkGetPhysicalDeviceProperties(g.phys, &props);
-    LOG("[gfx] GPU: %s (Vulkan %u.%u.%u)\n", props.deviceName, VK_API_VERSION_MAJOR(props.apiVersion),
-        VK_API_VERSION_MINOR(props.apiVersion), VK_API_VERSION_PATCH(props.apiVersion));
+    if (best < 0) { LOG("[gfx] no Vulkan 1.3 GPU can present to the window\n"); return 0; }
+    g.vk.phys = pds[best];
+    g.vk.qfam = best_q;
+    vkGetPhysicalDeviceProperties(g.vk.phys, &g.vk.props);
+    vkGetPhysicalDeviceMemoryProperties(g.vk.phys, &g.vk.mem);
+    LOG("[gfx] GPU: %s (Vulkan %u.%u.%u)\n", g.vk.props.deviceName, VK_API_VERSION_MAJOR(g.vk.props.apiVersion),
+        VK_API_VERSION_MINOR(g.vk.props.apiVersion), VK_API_VERSION_PATCH(g.vk.props.apiVersion));
+    // every core feature the GPU has (the translated shaders use 64-bit integers, subgroups, stores, ...)
+    VkPhysicalDeviceVulkan13Features f13 = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES};
+    VkPhysicalDeviceVulkan12Features f12 = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES, .pNext = &f13};
+    VkPhysicalDeviceVulkan11Features f11 = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES, .pNext = &f12};
+    VkPhysicalDeviceFeatures2 f2 = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, .pNext = &f11};
+    vkGetPhysicalDeviceFeatures2(g.vk.phys, &f2);
+    if (!f13.dynamicRendering) { LOG("[gfx] the GPU has no dynamic rendering\n"); return 0; }
+    f2.features.robustBufferAccess = VK_FALSE;                   // (speed; draws read inside what is bound)
     float prio = 1.0f;
-    VkDeviceQueueCreateInfo qci = {.sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO, .queueFamilyIndex = g.qfam,
+    VkDeviceQueueCreateInfo qci = {.sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO, .queueFamilyIndex = g.vk.qfam,
                                    .queueCount = 1, .pQueuePriorities = &prio};
     const char *dext[] = {VK_KHR_SWAPCHAIN_EXTENSION_NAME};
-    VkDeviceCreateInfo dci = {.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, .queueCreateInfoCount = 1,
+    VkDeviceCreateInfo dci = {.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, .pNext = &f2, .queueCreateInfoCount = 1,
                               .pQueueCreateInfos = &qci, .enabledExtensionCount = 1, .ppEnabledExtensionNames = dext};
-    VKC(vkCreateDevice(g.phys, &dci, NULL, &g.dev));
-#define VKD(n) n = (PFN_##n)vkGetDeviceProcAddr(g.dev, #n);
+    VKC(vkCreateDevice(g.vk.phys, &dci, NULL, &g.vk.dev));
+#define VKD(n) n = (PFN_##n)vkGetDeviceProcAddr(g.vk.dev, #n);
 #include "vkfn.h"
-    vkGetDeviceQueue(g.dev, g.qfam, 0, &g.queue);
-    VkCommandPoolCreateInfo pci = {.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO,
-                                   .flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT, .queueFamilyIndex = g.qfam};
-    VKC(vkCreateCommandPool(g.dev, &pci, NULL, &g.pool));
-    VkCommandBufferAllocateInfo cai = {.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO, .commandPool = g.pool,
-                                       .level = VK_COMMAND_BUFFER_LEVEL_PRIMARY, .commandBufferCount = 1};
-    VKC(vkAllocateCommandBuffers(g.dev, &cai, &g.cmd));
-    VkSemaphoreCreateInfo sci = {.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
-    VKC(vkCreateSemaphore(g.dev, &sci, NULL, &g.acquired));
-    for (int i = 0; i < SC_MAX; i++) VKC(vkCreateSemaphore(g.dev, &sci, NULL, &g.rendered[i]));
-    VkFenceCreateInfo fci = {.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO, .flags = VK_FENCE_CREATE_SIGNALED_BIT};
-    VKC(vkCreateFence(g.dev, &fci, NULL, &g.done));
+    vkGetDeviceQueue(g.vk.dev, g.vk.qfam, 0, &g.vk.queue);
     make_swapchain();
     return 1;
 }
 
-static void barrier(VkImage img, VkImageLayout from, VkImageLayout to, VkAccessFlags src, VkAccessFlags dst,
-                    VkPipelineStageFlags s0, VkPipelineStageFlags s1) {
-    VkImageMemoryBarrier b = {.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER, .srcAccessMask = src,
-                              .dstAccessMask = dst, .oldLayout = from, .newLayout = to,
-                              .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED, .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
-                              .image = img, .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}};
-    vkCmdPipelineBarrier(g.cmd, s0, s1, 0, 0, NULL, 0, NULL, 1, &b);
+int gfx_acquire(VkSemaphore sem, GfxTarget *out) {
+    if (!g.ok) return -1;
+    if (InterlockedExchange(&g.resized, 0)) make_swapchain();
+    if (!g.sc) return -1;
+    uint32_t idx;
+    VkResult r = vkAcquireNextImageKHR(g.vk.dev, g.sc, UINT64_MAX, sem, VK_NULL_HANDLE, &idx);
+    if (r == VK_ERROR_OUT_OF_DATE_KHR) { make_swapchain(); return -1; }
+    if (r == VK_SUBOPTIMAL_KHR) g.resized = 1;
+    else if (r != VK_SUCCESS) FATAL("[gfx] vkAcquireNextImageKHR: %d\n", (int)r);
+    out->image = g.sc_img[idx];
+    out->format = g.sc_fmt;
+    out->width = g.sc_ext.width;
+    out->height = g.sc_ext.height;
+    return (int)idx;
 }
 
-static void show_frame(void) {
-    if (g.resized) { g.resized = 0; make_swapchain(); }
-    if (!g.sc) return;
-    VKC(vkWaitForFences(g.dev, 1, &g.done, VK_TRUE, UINT64_MAX));
-    uint32_t idx;
-    VkResult r = vkAcquireNextImageKHR(g.dev, g.sc, UINT64_MAX, g.acquired, VK_NULL_HANDLE, &idx);
-    if (r == VK_ERROR_OUT_OF_DATE_KHR) { make_swapchain(); return; }
-    if (r != VK_SUCCESS && r != VK_SUBOPTIMAL_KHR) FATAL("[gfx] vkAcquireNextImageKHR: %d\n", (int)r);
-    VKC(vkResetFences(g.dev, 1, &g.done));
-    VKC(vkResetCommandBuffer(g.cmd, 0));
-    VkCommandBufferBeginInfo bi = {.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
-                                   .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
-    VKC(vkBeginCommandBuffer(g.cmd, &bi));
-    VkImage img = g.sc_img[idx];
-    barrier(img, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 0, VK_ACCESS_TRANSFER_WRITE_BIT,
-            VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT);
-    // nothing is drawn yet: a dark green that breathes with the frame count (the window is alive and in step)
-    float t = (float)(g_shown % 120) / 120.0f;
-    float k = t < 0.5f ? t * 2 : 2 - t * 2;
-    VkClearColorValue col = {.float32 = {0.02f, 0.10f + 0.12f * k, 0.05f, 1.0f}};
-    VkImageSubresourceRange rng = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
-    vkCmdClearColorImage(g.cmd, img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &col, 1, &rng);
-    barrier(img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR, VK_ACCESS_TRANSFER_WRITE_BIT, 0,
-            VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT);
-    VKC(vkEndCommandBuffer(g.cmd));
-    VkPipelineStageFlags ws = VK_PIPELINE_STAGE_TRANSFER_BIT;
-    VkSubmitInfo si = {.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO, .waitSemaphoreCount = 1, .pWaitSemaphores = &g.acquired,
-                       .pWaitDstStageMask = &ws, .commandBufferCount = 1, .pCommandBuffers = &g.cmd,
-                       .signalSemaphoreCount = 1, .pSignalSemaphores = &g.rendered[idx]};
-    VKC(vkQueueSubmit(g.queue, 1, &si, g.done));
-    VkPresentInfoKHR pi = {.sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR, .waitSemaphoreCount = 1,
-                           .pWaitSemaphores = &g.rendered[idx], .swapchainCount = 1, .pSwapchains = &g.sc,
-                           .pImageIndices = &idx};
-    r = vkQueuePresentKHR(g.queue, &pi);
+void gfx_queue_present(int index, VkSemaphore wait) {
+    uint32_t idx = (uint32_t)index;
+    VkPresentInfoKHR pi = {.sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR, .waitSemaphoreCount = 1, .pWaitSemaphores = &wait,
+                           .swapchainCount = 1, .pSwapchains = &g.sc, .pImageIndices = &idx};
+    VkResult r = vkQueuePresentKHR(g.vk.queue, &pi);
     if (r == VK_ERROR_OUT_OF_DATE_KHR || r == VK_SUBOPTIMAL_KHR) g.resized = 1;
     else if (r != VK_SUCCESS) FATAL("[gfx] vkQueuePresentKHR: %d\n", (int)r);
     LONG64 n = InterlockedIncrement64(&g_shown);
@@ -212,41 +177,29 @@ static DWORD WINAPI gfx_thread(void *arg) {
     g.win = SDL_CreateWindow("Koppile (own engine)", 1280, 720, SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE);
     if (!g.win) { LOG("[gfx] SDL_CreateWindow: %s\n", SDL_GetError()); g_ready = -1; return 0; }
     if (!vk_init()) { g_ready = -1; return 0; }
+    g.ok = 1;
     g_ready = 1;
-    LONG64 done = 0;
     for (;;) {
         SDL_Event e;
-        while (SDL_PollEvent(&e)) {
+        if (!SDL_WaitEventTimeout(&e, 100)) continue;
+        do {
             if (e.type == SDL_EVENT_QUIT || e.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) {
                 LOG("[gfx] window closed: exiting\n");
                 ExitProcess(0);
             }
             if (e.type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED) g.resized = 1;
-        }
-        WaitForSingleObject(g_wake, 8);
-        LONG64 want = g_requests;
-        if (want != done) {         // presents that came while a frame was being shown collapse into one
-            done = want;
-            show_frame();
-        }
+        } while (SDL_PollEvent(&e));
     }
 }
 
 int gfx_start(void) {
     const char *h = getenv("KOPPILE_HEADLESS");
     if (h && *h && *h != '0') { LOG("[gfx] headless: no window\n"); return 0; }
-    g_wake = CreateEventA(NULL, FALSE, FALSE, NULL);
     HANDLE t = CreateThread(NULL, 0, gfx_thread, NULL, 0, NULL);
     if (!t) return 0;
     CloseHandle(t);
     while (!g_ready) Sleep(1);
     return g_ready > 0;
-}
-
-void gfx_present(uint32_t texture) {
-    g_last_tex = texture;
-    InterlockedIncrement64(&g_requests);
-    if (g_wake) SetEvent(g_wake);
 }
 
 uint64_t gfx_presented(void) { return (uint64_t)g_shown; }

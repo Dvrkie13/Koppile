@@ -1,0 +1,28 @@
+// Copyright (c) 2026 Koppile contributors (MIT).
+// Vulkan for the engine's modules: the headers without prototypes and the function pointers gfx.c loads.
+#pragma once
+#define VK_NO_PROTOTYPES
+#include <vulkan/vulkan.h>
+
+#define VKG(n) extern PFN_##n n;
+#define VKI(n) extern PFN_##n n;
+#define VKD(n) extern PFN_##n n;
+#include "vkfn.h"
+
+typedef struct {
+    VkInstance inst;
+    VkPhysicalDevice phys;
+    VkPhysicalDeviceProperties props;
+    VkPhysicalDeviceMemoryProperties mem;
+    VkDevice dev;
+    VkQueue queue;
+    uint32_t qfam;
+} GfxVk;
+
+const GfxVk *gfx_vk(void);  // NULL when there is no window (headless) or no device
+
+// Presenting (from the renderer's thread). gfx_acquire: the next swapchain image (-1: none now, e.g. minimised);
+// `sem` is signalled when it may be written. gfx_queue_present: shows it once `wait` is signalled.
+typedef struct { VkImage image; VkFormat format; uint32_t width, height; } GfxTarget;
+int gfx_acquire(VkSemaphore sem, GfxTarget *out);
+void gfx_queue_present(int index, VkSemaphore wait);

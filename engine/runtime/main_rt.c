@@ -37,8 +37,11 @@ uint64_t rt_cntvct(void) {
     return (uint64_t)((__int128)now.QuadPart * 19200000 / freq.QuadPart);
 }
 
-// The window (runtime/gfx/gfx.c, linked into the engine only): test hosts have none.
-__attribute__((weak)) void gfx_present(uint32_t texture) { (void)texture; }
+// The renderer (runtime/nvn/vk.c, linked into the engine only): test hosts have none.
+struct NvnTexture;
+__attribute__((weak)) void render_execute(uint32_t handle) { (void)handle; }
+__attribute__((weak)) void render_present(struct NvnTexture *tex) { (void)tex; }
+__attribute__((weak)) void render_texture_written(struct NvnTexture *tex) { (void)tex; }
 
 // Hook sites (engine/tools/patches.py HOOKS): 0 = run the original instruction.
 __attribute__((weak)) int rt_hook(Cpu *c, uint32_t site) { (void)c; (void)site; return 0; }

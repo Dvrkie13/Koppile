@@ -141,7 +141,8 @@ class Module:
                             changed = True
         k = a - 4
         guard = jump_cond
-        while k >= entry and a - k <= 4 * 32:
+        near = a                               # the window's end: the jump, or the branch into its block
+        while k >= entry and near - k <= 4 * 32:
             w = self.word(k)
             ins = self.lift(k)
             # CMP idx, #imm (A1): cond 0011 0101 Rn 0000 rot imm8
@@ -165,7 +166,15 @@ class Module:
             elif ins.kind in ('bl', 'calli', 'ret', 'jmpi', 'trap'):
                 return None
             elif ins.kind == 'b' and ins.cond == 14:
-                return None
+                # the jump's block isn't reached by falling through: continue from the conditional branch into it
+                # (`cmp idx, #N ; bls block` earlier in the function), with that branch as the guard
+                if guard != 14:
+                    return None
+                into = [p for p in range(entry, a, 4) if self.lift(p).kind == 'b' and self.lift(p).target == k + 4]
+                if len(into) != 1 or self.word(into[0]) >> 28 not in (9, 3):
+                    return None
+                guard = self.word(into[0]) >> 28
+                k = near = into[0]
             k -= 4
         return None
 

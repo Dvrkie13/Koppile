@@ -228,6 +228,9 @@ static uint32_t svc_wait_cv(uint32_t mutex, uint32_t cv, uint32_t self_h, int64_
     t->wait_addr = cv; t->wait_kind = 2; t->woken = 0;
     int r = kwait_until(woken_pred, t, timeout);
     if (!t->woken) t->wait_kind = 0;         // timed out: no longer waiting on the condition variable
+    // Timed out: return without the mutex, as Horizon does; the SDK takes it itself (taking it here made the SDK's
+    // own lock wait on its own thread forever: Mission mode's movie thread)
+    if (r == 1) { KUNLOCK(); return RES_TIMEOUT; }
     // take the mutex back
     for (;;) {
         uint32_t v = __atomic_load_n((uint32_t *)(rt_mem + mutex), __ATOMIC_SEQ_CST);
@@ -502,10 +505,10 @@ static int g_trace_svc = -1;   // KOPPILE_TRACE_SVC=1: every SVC with its argume
 void rt_svc(Cpu *c, uint32_t imm, uint32_t pc) {
     if (__builtin_expect(g_trace_svc < 0, 0)) g_trace_svc = getenv("KOPPILE_TRACE_SVC") != NULL;
     if (g_trace_svc && imm != 0x21 && imm != 0x1E)
-        LOG("[svc] %08x %#x(%08x %08x %08x %08x)\n", pc, imm, c->r[0], c->r[1], c->r[2], c->r[3]);
+        LOG("[svc] t%x %08x %#x(%08x %08x %08x %08x)\n", t_self ? t_self->handle : 0, pc, imm, c->r[0], c->r[1], c->r[2], c->r[3]);
     rt_svc_inner(c, imm, pc);
     if (g_trace_svc && imm != 0x21 && imm != 0x1E)
-        LOG("[svc]   -> %08x %08x %08x %08x\n", c->r[0], c->r[1], c->r[2], c->r[3]);
+        LOG("[svc] t%x   -> %08x %08x %08x %08x\n", t_self ? t_self->handle : 0, c->r[0], c->r[1], c->r[2], c->r[3]);
 }
 
 static void rt_svc_inner(Cpu *c, uint32_t imm, uint32_t pc) {
@@ -537,7 +540,14 @@ static void rt_svc_inner(Cpu *c, uint32_t imm, uint32_t pc) {
     }
     case 0x0B: {                                                                    // SleepThread (ns in r0:r1)
         int64_t ns = (int64_t)r64(c, 0, 1);
-        if (ns <= 0) SwitchToThread();
+        if (ns <= 0) {
+            static __thread uint32_t spin_lr, spins;           // a thread yielding in a loop: log where, once per place
+            if (c->r[14] != spin_lr) { spin_lr = c->r[14]; spins = 0; }
+            if (++spins == 100000)
+                LOG("[kernel] thread %x yields in a loop from %08x (lr of its caller's frame: sp %08x)\n",
+                    t_self ? t_self->handle : 0, c->r[14], c->r[13]);
+            SwitchToThread();
+        }
         else Sleep((DWORD)((ns + 999999) / 1000000));
         break;
     }

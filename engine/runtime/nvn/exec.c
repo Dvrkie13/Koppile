@@ -79,6 +79,15 @@ static void pace(int interval) {
 void backend_present(NvnTexture *tex, uint32_t guest_tex, int interval) {
     AcquireSRWLockExclusive(&g_lk);
     uint64_t n = ++g_presents;
+    {   // KOPPILE_PEEK=<hex address>: log the guest word there whenever a present finds it changed (a debugging aid)
+        static uint32_t peek = 1, last;
+        if (peek == 1) { const char *e = getenv("KOPPILE_PEEK"); peek = e ? (uint32_t)strtoul(e, NULL, 16) & ~3u : 0; }
+        if (peek) {
+            uint32_t v = *(volatile uint32_t *)GADDR(peek);
+            if (v != last || n == 1) LOG("[peek] present %llu: %08x = %08x\n", (unsigned long long)n, peek, v);
+            last = v;
+        }
+    }
     for (int i = 0; i < CMD_COUNT; i++) g_total.ops[i] += g_frame.ops[i];
     g_total.lists += g_frame.lists;
     if (n <= 3 || n % 600 == 0)

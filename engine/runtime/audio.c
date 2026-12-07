@@ -4,7 +4,9 @@
 //
 // audren:u, the audio renderer. For now it plays nothing: it takes the game's updates, answers them in the layout
 // the SDK checks (memory pools attached, voices, effects and sinks acknowledged), and signals the renderer's event
-// once per audio frame in real time, so the game's audio thread runs as it would on the console. Mixing the voices
+// once per audio frame in real time, so the game's audio thread runs as it would on the console. Voices move through
+// their wave buffers at their own rate (played samples and buffers consumed are reported; the voice walk is LAS
+// Recomp's, without decoding), since the game waits on that to stream (Mission mode's start does). Mixing the voices
 // and output to the PC's speakers is later work (LAS Recomp's mixer is the model). Command numbers and the parameter
 // layout are the public Horizon interfaces (switchbrew-level facts).
 #include <stdlib.h>
@@ -12,13 +14,142 @@
 #include <windows.h>
 #include "ipc.h"
 
+// A voice's place in its wave buffers (LAS Recomp's VoiceUpdateState and its walk, without decoding the samples):
+// the game streams music and voice by waiting for buffers to be consumed, so they are, at the voice's own rate.
+#define WB_COUNT 4
+typedef struct {
+    uint32_t start, end, loop_start, loop_end;
+    int32_t loop_count;
+    uint8_t loop, eos, sent;                                 // sent: already handed to the renderer
+} WaveBuf;
+typedef struct {
+    uint8_t in_use, is_new, play_state;                      // play_state: 0 started, 1 stopped, 2 stopping, 3 paused
+    uint32_t rate, flush;
+    float pitch;
+    uint16_t behaviour;
+    WaveBuf wb[WB_COUNT];
+    uint8_t valid[WB_COUNT];
+    uint32_t wb_index, consumed;
+    uint64_t played;
+    int32_t offset, loop_count;
+    double fraction;
+} Voice;
+
 typedef struct {
     uint32_t sample_rate, sample_count, mix_buffers, submixes, voices, sinks, effects, splitters, revision;
     volatile LONG state;                                     // 0 started, 1 stopped
     volatile LONG64 elapsed_frames;
     KObj *event;
     uint32_t event_r;
+    SRWLOCK lock;                                            // the voices: the game's updates and the frame clock
+    Voice *voice;
 } Renderer;
+
+static void mark_end(Voice *v, WaveBuf *wb, uint32_t *idx) {
+    v->valid[*idx] = 0;
+    *idx = (*idx + 1) % WB_COUNT;
+    v->loop_count = 0;
+    v->consumed++;
+    if (wb->eos) v->played = 0;
+}
+
+// one audio frame of a voice: take its new buffers, then move `need` samples through them
+static void voice_frame(Renderer *r, Voice *v) {
+    if (v->is_new) {
+        memset(v->valid, 0, sizeof v->valid);
+        v->wb_index = v->consumed = 0; v->played = 0; v->offset = v->loop_count = 0; v->fraction = 0;
+        v->is_new = 0;
+    }
+    for (; v->flush; v->flush--) {                           // buffers the game dropped
+        v->valid[v->wb_index] = 0;
+        v->wb[v->wb_index].sent = 1;
+        v->wb_index = (v->wb_index + 1) % WB_COUNT;
+        v->consumed++;
+    }
+    if (v->play_state == 2) {                                // stopping: everything queued is dropped
+        for (int i = 0; i < WB_COUNT; i++) {
+            v->wb[i].sent = 1;
+            if (v->valid[i]) { v->wb_index = (v->wb_index + 1) % WB_COUNT; v->consumed++; }
+            v->valid[i] = 0;
+        }
+        v->offset = 0; v->played = 0; v->fraction = 0; v->loop_count = 0;
+        v->play_state = 1;
+        return;
+    }
+    if (v->play_state != 0) return;
+    for (int i = 0; i < WB_COUNT; i++)
+        if (!v->wb[i].sent) { v->valid[i] = 1; v->wb[i].sent = 1; }
+    double ratio = (double)v->rate / r->sample_rate * v->pitch;
+    if (!(ratio > 0) || ratio > 8) ratio = 1;
+    int need = (int)(v->fraction + ratio * r->sample_count);
+    v->fraction = v->fraction + ratio * r->sample_count - need;
+    uint32_t idx = v->wb_index;
+    for (int y = 0; y < need && v->valid[idx];) {
+        WaveBuf *wb = &v->wb[idx];
+        uint32_t start = wb->start, end = wb->end;
+        if (v->loop_count > 0 && wb->loop_start && wb->loop_end && wb->loop_start <= wb->loop_end) {
+            start = wb->loop_start;
+            end = wb->loop_end;
+        }
+        int avail = (int)end - (int)start - v->offset;
+        if (avail < 0) avail = 0;
+        int n = need - y < avail ? need - y : avail;
+        y += n;
+        v->offset += n;
+        v->played += (uint64_t)n;
+        if (v->offset >= (int)end - (int)start || n == 0) {
+            v->offset = 0;
+            if (wb->loop) {
+                v->loop_count++;
+                if (wb->loop_count >= 0 && (n == 0 || v->loop_count > wb->loop_count)) mark_end(v, wb, &idx);
+                if (n == 0) break;
+                if (v->behaviour & 1) v->played = 0;         // PlayedSampleCountResetWhenLooping
+            } else {
+                mark_end(v, wb, &idx);
+            }
+        }
+    }
+    v->wb_index = idx;
+}
+
+// VoiceInParameter (0x170 bytes) in, VoiceOutStatus (0x10: played samples, buffers consumed, dropped) out
+static void voice_update(Renderer *r, Voice *v, const uint8_t *p, uint8_t *out) {
+    if (p[8]) {                                              // is_new
+        memset(v, 0, sizeof *v);
+        v->play_state = 1;
+        for (int i = 0; i < WB_COUNT; i++) v->wb[i].sent = 1;
+        v->is_new = 1;
+    }
+    v->in_use = 1;
+    uint8_t ps = p[10];
+    if (ps == 0) v->play_state = 0;
+    else if (ps == 1) { if (v->play_state != 1) v->play_state = 2; }
+    else if (ps == 2) v->play_state = 3;
+    memcpy(&v->rate, p + 12, 4);
+    memcpy(&v->pitch, p + 28, 4);
+    v->flush += p[345];
+    memcpy(&v->behaviour, p + 348, 2);
+    for (int i = 0; i < WB_COUNT; i++) {
+        const uint8_t *w = p + 96 + i * 0x38;
+        WaveBuf *wb = &v->wb[i];
+        if (w[26]) continue;                                 // SentToServer: not new
+        memcpy(&wb->start, w + 16, 4);
+        memcpy(&wb->end, w + 20, 4);
+        wb->loop = w[24];
+        wb->eos = w[25];
+        memcpy(&wb->loop_count, w + 28, 4);
+        memcpy(&wb->loop_start, w + 48, 4);
+        memcpy(&wb->loop_end, w + 52, 4);
+        if ((int)(r->revision >> 24) - '0' < 8) {            // WaveBuffer version 1: loop forever over [start, end)
+            wb->loop_count = -1;
+            wb->loop_start = wb->loop_end = 0;
+        }
+        wb->sent = 0;
+    }
+    if (v->is_new) { memset(out, 0, 0x10); return; }
+    memcpy(out, &v->played, 8);
+    memcpy(out + 8, &v->consumed, 4);
+}
 
 // one audio frame (sample_count / sample_rate: 5 ms at 240 samples and 48 kHz) at a time, in real time
 static DWORD WINAPI renderer_tick(void *arg) {
@@ -40,7 +171,13 @@ static DWORD WINAPI renderer_tick(void *arg) {
             SetWaitableTimer(timer, &t, 0, NULL, NULL, FALSE);
             WaitForSingleObject(timer, INFINITE);
         }
-        if (r->state == 0) InterlockedIncrement64(&r->elapsed_frames);
+        if (r->state == 0) {
+            AcquireSRWLockExclusive(&r->lock);
+            for (uint32_t i = 0; i < r->voices; i++)
+                if (r->voice[i].in_use) voice_frame(r, &r->voice[i]);
+            ReleaseSRWLockExclusive(&r->lock);
+            InterlockedIncrement64(&r->elapsed_frames);
+        }
         kernel_lock();
         kevent_signal(r->event);
         kernel_unlock();
@@ -87,9 +224,15 @@ static void request_update(Renderer *r, IpcCtx *x) {
         st = st == 4 ? 5 : st == 2 ? 3 : st;
         memcpy(op + o, &st, 4);
     }
-    // voices: nothing played yet (played samples, wave buffers consumed and drops all 0)
+    // voices (after the voice channel resources): where each is in its wave buffers
+    const uint8_t *vin = pin + pools_sz + h[4];
+    if (0x40ull + behavior_sz + pools_sz + h[4] + (uint64_t)nvoices * 0x170 > in->size) nvoices = 0;
     oh[3] = r->voices * 0x10;
-    o += nvoices * 0x10;
+    AcquireSRWLockExclusive(&r->lock);
+    for (uint32_t i = 0; i < r->voices; i++) r->voice[i].in_use = 0;
+    for (uint32_t i = 0; i < nvoices && o + 0x10 <= out->size; i++, o += 0x10)
+        if (vin[i * 0x170 + 9]) voice_update(r, &r->voice[i], vin + i * 0x170, op + o);
+    ReleaseSRWLockExclusive(&r->lock);
     // effects: reported enabled (3) or disabled (4) as asked
     const uint8_t *ein = pin + pools_sz + h[4] + voices_sz;
     oh[5] = neffects * 0x10;
@@ -167,6 +310,8 @@ static void audren_dispatch(IpcCtx *x) {
         r->sample_rate = p[0]; r->sample_count = p[1]; r->mix_buffers = p[2]; r->submixes = p[3];
         r->voices = p[4]; r->sinks = p[5]; r->effects = p[6]; r->splitters = p[9]; r->revision = p[12];
         r->state = 1;
+        InitializeSRWLock(&r->lock);
+        r->voice = calloc(r->voices ? r->voices : 1, sizeof *r->voice);
         uint32_t w;
         kernel_lock();
         r->event = kevent_create(&r->event_r, &w);

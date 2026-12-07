@@ -263,3 +263,32 @@ services on the way logged.
     in 10 s). New aids: `[vk] presents N:` every 100 presents (rate, recording, GPU wait, presenting), and
     `KOPPILE_NVN_PROFILE=1` (time and calls per NVN procedure, top 12 every 10 s).
   - Main menu (L+R on the title) draws right: Story, Mission, Side Stories (locked), Bingo Battle, the help box.
+  - Frame dumps (`KOPPILE_VK_DUMP`) read the mapped image once instead of per pixel: 2.7 s a frame to a few ms, so
+    timed input scripts stay in step.
+  - Intermittent: once in about 6 boots the game stayed on its black loading screen (7 draws a present) after the
+    audio threads started. Not reproduced since; not looked into.
+
+## M3 step 4: Mission stage 1 (2026-12-07)
+
+- Route from the title (`KOPPILE_INPUT`): L+R, L+R, down, left (Mission), A, A (Play Mission mode), A (Collect
+  treasure: Tropical Forest), A on Start, more A presses. The menus all draw right (main menu, the Mission mode
+  notice, the stage select, the stage page).
+- Fixed: **a timed-out condition-variable wait kept the mutex** (kernel.c `svc_wait_cv`). Horizon returns 0xEA01
+  without it and the SDK locks it itself (as libnx's `condvarWaitTimeout` does); since we had already taken it, the
+  SDK's own lock waited on its own thread forever. This hung Mission mode's movie thread, so Start did nothing.
+  Found with the SVC trace (now tagged with the thread) and a log of threads yielding in a loop.
+- Fixed: **switch tables reached by a branch** (engine/tools/gen.py `_bound`). `cmp rI, #N ; bls T` with the table's
+  `adr ; ldr ; add pc` block at T after an unconditional branch: the case count is now read at the one branch into
+  the block. Unresolved indexed jumps: main 26 -> 3, sdk 73 -> 24, subsdk0 31 -> 29. Two of them were on the path
+  into the stage (a movie routine in subsdk0, then main+0x1010ee4).
+- The audio renderer now reports each voice's progress through its wave buffers (played samples, buffers consumed;
+  LAS Recomp's voice walk without decoding), still silent. Streams wait on this.
+- **Mission stage 1 runs**: the stage loads, the timer counts down in real time at 30 presents a second, ~1100 draws
+  a present, 0 skipped. Against the old build at the same spot (`build/shots/proof/mission1_120.png`): layout, HUD,
+  Onion, Pikmin, lighting and bloom match. Differences: the captain isn't drawn after the first seconds, and the dark
+  puddle by the Pikmin is missing. `docs/engine_shots/mission1_m3_present3400.png` (local).
+- The stage page's preview movie shows the game's rainbow "Movie" stand-in: nvhost-nvdec gets no decoder yet (M4:
+  OpenH264 as in the old build).
+- Title load takes ~45 s against ~4 s in the old build (not looked into yet).
+- New aids: `KOPPILE_PEEK=<hex addr>` (logs a guest word when it changes, checked each present), the SVC trace's
+  thread tag, `[kernel] thread N yields in a loop from <lr>`.

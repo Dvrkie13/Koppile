@@ -2006,17 +2006,21 @@ void render_present(NvnTexture *tex) {
         char path[64];
         snprintf(path, sizeof path, "build/tmp/frame_%llu.ppm", (unsigned long long)(g_frame_no + 1));
         FILE *o = fopen(path, "wb");
-        if (o) {
+        uint64_t np = (uint64_t)b->w * b->h;
+        uint8_t *px = malloc(np * 4);                         // (one read of the mapped memory: per-pixel reads took 2.7 s)
+        if (o && px) {
             int bgr = b->fmt == VK_FORMAT_B8G8R8A8_UNORM || b->fmt == VK_FORMAT_B8G8R8A8_SRGB;
-            fprintf(o, "P6 %u %u 255\n", b->w, b->h);
-            for (uint64_t i = 0; i < (uint64_t)b->w * b->h; i++) {
-                const uint8_t *px = dump.ptr + i * 4;
-                uint8_t rgb[3] = {px[bgr ? 2 : 0], px[1], px[bgr ? 0 : 2]};
-                fwrite(rgb, 1, 3, o);
+            memcpy(px, dump.ptr, np * 4);
+            for (uint64_t i = 0; i < np; i++) {
+                uint8_t r = px[i * 4 + (bgr ? 2 : 0)], g = px[i * 4 + 1], bl = px[i * 4 + (bgr ? 0 : 2)];
+                px[i * 3] = r; px[i * 3 + 1] = g; px[i * 3 + 2] = bl;
             }
-            fclose(o);
+            fprintf(o, "P6 %u %u 255\n", b->w, b->h);
+            fwrite(px, 3, np, o);
             LOG("[vk] saved %s (%ux%u, vk format %d)\n", path, b->w, b->h, (int)b->fmt);
         }
+        if (o) fclose(o);
+        free(px);
     }
     if (g_rt_on) {
         if (!dumping) VKC(vkWaitForFences(V->dev, 1, &f->fence, VK_TRUE, UINT64_MAX));

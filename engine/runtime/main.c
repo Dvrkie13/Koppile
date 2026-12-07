@@ -8,6 +8,7 @@
 #include <string.h>
 #include <windows.h>
 #include "ipc.h"
+#include "gfx/gfx.h"
 
 // a host crash: say where (as a guest address when it's in the guest's space) before the process goes
 static LONG WINAPI on_crash(EXCEPTION_POINTERS *e) {
@@ -60,6 +61,7 @@ int main(int argc, char **argv) {
     }
     kmem_dump();
     hooks_init();
+    gfx_start();                       // the window (not with KOPPILE_HEADLESS=1)
     kernel_start();
     rt_log_flush();
     return 0;

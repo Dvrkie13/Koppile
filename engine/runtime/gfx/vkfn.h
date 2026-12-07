@@ -1,0 +1,67 @@
+// Copyright (c) 2026 Koppile contributors (MIT).
+// The Vulkan functions the engine uses, loaded at run time (vulkan-1.dll through SDL): no import library needed.
+//   VKG: global, VKI: instance, VKD: device
+#ifndef VKG
+#define VKG(name)
+#endif
+#ifndef VKI
+#define VKI(name)
+#endif
+#ifndef VKD
+#define VKD(name)
+#endif
+VKG(vkCreateInstance)
+VKG(vkEnumerateInstanceExtensionProperties)
+VKI(vkDestroyInstance)
+VKI(vkEnumeratePhysicalDevices)
+VKI(vkGetPhysicalDeviceProperties)
+VKI(vkGetPhysicalDeviceQueueFamilyProperties)
+VKI(vkGetPhysicalDeviceMemoryProperties)
+VKI(vkGetPhysicalDeviceFormatProperties)
+VKI(vkGetPhysicalDeviceSurfaceSupportKHR)
+VKI(vkGetPhysicalDeviceSurfaceCapabilitiesKHR)
+VKI(vkGetPhysicalDeviceSurfaceFormatsKHR)
+VKI(vkGetPhysicalDeviceSurfacePresentModesKHR)
+VKI(vkEnumerateDeviceExtensionProperties)
+VKI(vkCreateDevice)
+VKI(vkGetDeviceProcAddr)
+VKI(vkDestroySurfaceKHR)
+VKD(vkDestroyDevice)
+VKD(vkDeviceWaitIdle)
+VKD(vkGetDeviceQueue)
+VKD(vkCreateSwapchainKHR)
+VKD(vkDestroySwapchainKHR)
+VKD(vkGetSwapchainImagesKHR)
+VKD(vkAcquireNextImageKHR)
+VKD(vkQueuePresentKHR)
+VKD(vkQueueSubmit)
+VKD(vkQueueWaitIdle)
+VKD(vkCreateCommandPool)
+VKD(vkAllocateCommandBuffers)
+VKD(vkBeginCommandBuffer)
+VKD(vkEndCommandBuffer)
+VKD(vkResetCommandBuffer)
+VKD(vkCmdPipelineBarrier)
+VKD(vkCmdClearColorImage)
+VKD(vkCmdCopyBufferToImage)
+VKD(vkCmdBlitImage)
+VKD(vkCreateSemaphore)
+VKD(vkDestroySemaphore)
+VKD(vkCreateFence)
+VKD(vkWaitForFences)
+VKD(vkResetFences)
+VKD(vkCreateBuffer)
+VKD(vkDestroyBuffer)
+VKD(vkCreateImage)
+VKD(vkDestroyImage)
+VKD(vkGetBufferMemoryRequirements)
+VKD(vkGetImageMemoryRequirements)
+VKD(vkAllocateMemory)
+VKD(vkFreeMemory)
+VKD(vkBindBufferMemory)
+VKD(vkBindImageMemory)
+VKD(vkMapMemory)
+VKD(vkUnmapMemory)
+#undef VKG
+#undef VKI
+#undef VKD

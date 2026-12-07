@@ -47,9 +47,20 @@ add_library(koppile_rt STATIC
 target_include_directories(koppile_rt PUBLIC runtime)
 target_compile_options(koppile_rt PRIVATE ${KOPPILE_C_FLAGS})
 
+# The window and Vulkan (runtime/gfx/): SDL3 (zlib), the static build the old build's tools make in build/deps, and
+# the Vulkan headers SDL carries; Vulkan itself is loaded at run time. An object library, so its functions replace
+# the weak stand-ins in koppile_rt; the test hosts don't link it.
+set(KOPPILE_SDL3_DIR "${CMAKE_SOURCE_DIR}/../build/deps/sdl3-mingw" CACHE PATH "SDL3 build tree (SDL3Config.cmake)")
+set(KOPPILE_SDL3_SRC "${CMAKE_SOURCE_DIR}/../build/deps/SDL" CACHE PATH "SDL3 source (for its Vulkan headers)")
+find_package(SDL3 CONFIG REQUIRED PATHS "${KOPPILE_SDL3_DIR}" NO_DEFAULT_PATH)
+add_library(koppile_gfx OBJECT runtime/gfx/gfx.c)
+target_include_directories(koppile_gfx PRIVATE runtime "${KOPPILE_SDL3_SRC}/src/video/khronos")
+target_compile_options(koppile_gfx PRIVATE ${KOPPILE_C_FLAGS})
+target_link_libraries(koppile_gfx PRIVATE SDL3::SDL3-static)
+
 add_executable(koppile_engine runtime/main.c)
 target_compile_options(koppile_engine PRIVATE ${KOPPILE_C_FLAGS})
-target_link_libraries(koppile_engine PRIVATE koppile_rt)
+target_link_libraries(koppile_engine PRIVATE koppile_rt koppile_gfx SDL3::SDL3-static)
 
 if(KOPPILE_GAMECODE)
   file(GLOB KOPPILE_GEN_SOURCES "${KOPPILE_GEN_DIR}/*.c")

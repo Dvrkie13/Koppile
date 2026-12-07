@@ -7,6 +7,7 @@
 #include <windows.h>
 #include "kernel.h"
 #include "nvn/tegra.h"
+#include "gfx/gfx.h"
 
 #define MAXPROC 2048
 static struct { char name[96]; uint32_t addr; volatile long calls; } g_proc_tab[MAXPROC];
@@ -190,6 +191,10 @@ static void nvn_proc(Cpu *c) {
     }
     if (!strcmp(name, "nvnMemoryPoolGetSize") || !strcmp(name, "nvnBufferGetSize")) {
         c->r[0] = obj_get(c->r[0], &a, &s) ? s : 0;
+        return;
+    }
+    if (!strcmp(name, "nvnQueuePresentTexture")) {                     // (queue, window, index)
+        gfx_present(c->r[1]);
         return;
     }
     if (!strcmp(name, "nvnWindowAcquireTexture")) {                    // (window, sync, int *index) -> success

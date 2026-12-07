@@ -164,3 +164,16 @@ services on the way logged.
   the whole-function test instead (`KOPPILE_RECORD_N` samples per function, 16; see `engine/tests/fntest.py`).
 - Note for later: the RomFS layout is built on the game thread the first time the game opens its RomFS (up to 5 s on a
   cold disk). It should move to a background thread at start-up or be cached, so no disk scan blocks a game thread.
+
+## M3: NVN graphics
+
+- Step 1, the window (`runtime/gfx/gfx.c`): an SDL3 window on its own thread, which owns the Vulkan device (loaded at
+  run time through SDL, the first discrete GPU that can present), the swapchain (FIFO) and presenting. The game's
+  `nvnQueuePresentTexture` wakes it and each wake shows one frame; presents that arrive while a frame is shown
+  collapse into one. Nothing is drawn yet: the frame is a plain colour that changes with the frame count. Checked: a
+  40 s run on an RX 9060 XT showed 1,200 frames while the game ran its loop. `KOPPILE_HEADLESS=1` opens no window.
+  Closing the window ends the process. SDL3 comes from the static build the old build's tools make in
+  `build/deps/sdl3-mingw` (its source's Vulkan headers too).
+- Next: the NVN object layer (devices, pools, buffers, textures, samplers, programs, command buffers) recording
+  real commands, then the Vulkan backend and the Maxwell shader translator, following LAS Recomp's runtime/nvn
+  (MIT; its 64-bit object layouts and calling convention need the 32-bit ones).

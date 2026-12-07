@@ -12,7 +12,11 @@ are listed in the README's Credits.
 - Copied: `engine/tools/nso.py` (the NSO segment loader, `tools/nso.py` upstream, extended with Elf32, REL and
   `.ARM.exidx` support) and `engine/tools/game_addresses.py` (`tools/game_addresses.py` upstream, paths changed), and `engine/runtime/romfs_build.c` / `.h` (the RomFS image layout from `runtime/romfs_build.c`
   upstream; its folder-copy and game-finding parts left out), and `engine/runtime/nvn/formats.c`, `tegra.c`,
-  `tegra.h` (the NVN format table and the Tegra block-linear layout, from `runtime/nvn/`, unchanged).
+  `tegra.h` (the NVN format table and the Tegra block-linear layout, from `runtime/nvn/`, unchanged), and
+  `engine/runtime/nvn/maxwell/translate.c`, `shader.h` (the Maxwell shader translator, from `runtime/nvn/maxwell/`;
+  the fixes for LAS's own game removed).
+- Following its design, with its copyright line in the file: `engine/runtime/nvn/vk.c` (the format, vertex format,
+  blend, compare and stencil tables, from `runtime/nvn/vulkan`).
 - Following its design, with its copyright line in the file: `engine/runtime/audio.c` (the audio renderer's
   RequestUpdate reply layout, from `runtime/services/audio.c`, which is modelled on Ryujinx's AudioRenderer: see the
   Ryujinx entry below) and `engine/runtime/input.c` (replacing the SDK's `GetNpadState` functions, from

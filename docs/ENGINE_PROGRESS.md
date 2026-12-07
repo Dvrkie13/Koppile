@@ -195,5 +195,14 @@ services on the way logged.
     no submitted list reaches yet: to follow once frames are visible.
   - Procedures not written yet still answer neutrally; the first call of one is logged with "not implemented yet"
     (none on the way to the title screen so far).
-- Next: the Vulkan backend (textures from guest memory, render targets, clears, draws) and the Maxwell shader
-  translator, following LAS Recomp's runtime/nvn/vulkan and maxwell (shaderc from the Vulkan SDK).
+- Step 3 (in progress), the Vulkan renderer (`runtime/nvn/vk.c`, `vkshader.c`; `maxwell/translate.c`, `shader.h`
+  copied from LAS Recomp): Vulkan 1.3 with dynamic rendering and a per-frame ring; each submitted list is recorded
+  into the frame's command buffer, the window texture scaled into the swapchain at present. Textures are deswizzled
+  from guest memory (tegra.c); Maxwell shaders go to GLSL through LAS's translator, then to SPIR-V through shaderc
+  (loaded at run time). Textures over the same guest memory with the same shape share one image.
+  - Worker command lists are submitted now: the game skips lists whose control memory used is 0, and ours always was.
+  - Index conversion no longer reads back write-combined memory (1.4 s a frame down to about 30 ms).
+  - Debug aids: `KOPPILE_VK_DUMP_RT` (render targets to files), `KOPPILE_VK_DUMP_SHADER`, `KOPPILE_VK_PROFILE`, a
+    slow-frame log and a fuller `KOPPILE_VK_TRACE`.
+  - State at commit 1ac2a01: the G-buffer and the lit scene render; the tone-map composite after them writes black.
+    Ruled out so far: the input image, exposure and constants, triangle coverage, culling and depth clamp.

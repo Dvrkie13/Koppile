@@ -33,6 +33,9 @@ GPL. The rest of the repository keeps its current license until the old build is
 | `engine/runtime/*` (the rest: memory, log, kmem, loader, kernel, ipc, services, hooks, fs, am, misc, vi, hid, acc, time, nvn_stub) | MIT, ours. Horizon facts (SVC numbers, memory states, the CMIF message format) are public interface facts, written from our own docs (`docs/research.md`) and switchbrew-level knowledge; no code copied. |
 | `engine/runtime/nvn/nvn.h`, `objects.c`, `cmdbuf.c` | MIT. Adapted from LAS Recomp `runtime/nvn/nvn.h`, `objects.c`, `cmdbuf.c` (Peiikai's copyright line kept): host object types, builder field layouts, device values, record shapes. The 32-bit side (argument signatures, guest addresses, 4-byte pointer arrays, command tokens) is ours. |
 | `engine/runtime/nvn/abi.c`, `exec.c`, `engine/runtime/nvn_stub.c` | MIT, ours. |
+| `engine/runtime/nvn/maxwell/translate.c`, `shader.h` | MIT. Copied from LAS Recomp `runtime/nvn/maxwell/` (Peiikai's copyright line kept); LAS's fixes for its own game (light tiles, AO grid, shadow taps, per-draw tint) removed. |
+| `engine/runtime/nvn/vk.c` | MIT, ours. The format, vertex format, blend, compare and stencil tables follow LAS Recomp `runtime/nvn/vulkan` (Peiikai's copyright line kept). |
+| `engine/runtime/nvn/vkshader.c`, `vkshader.h`, `engine/runtime/gfx/vkapi.h`, `vkfn.h` | MIT, ours. shaderc (Apache-2.0, Vulkan SDK) is loaded at run time, not linked or shipped. |
 | `engine/runtime/fnrec.c`, `engine/runtime/gfx/*` | MIT, ours. The window uses SDL3 (zlib) and loads Vulkan at run time; the Vulkan headers come from SDL's source (Apache-2.0 / MIT, Khronos). |
 | `engine/tests/*` | MIT, ours. Uses Unicorn (GPL-2.0) as a separate Python package at test time only; not linked into anything shipped. |
 | `engine/CMakeLists.txt`, `engine/build.py` | MIT, ours. |
@@ -41,7 +44,7 @@ GPL. The rest of the repository keeps its current license until the old build is
 
 | Reference | License | Use |
 |---|---|---|
-| LAS Recomp (Peiikai), `D:\refs\koppile-engine\LASRecomp` @ 68fae10 | MIT | Structure; `nso.py`, `game_addresses.py`, the RomFS layout and the NVN format / Tegra layout code copied; `gen.py`, `patches.py`, the audio renderer's reply layout and the input approach follow its design. |
+| LAS Recomp (Peiikai), `D:\refs\koppile-engine\LASRecomp` @ 68fae10 | MIT | Structure; `nso.py`, `game_addresses.py`, the RomFS layout, the NVN format / Tegra layout code and the Maxwell shader translator copied; `gen.py`, `patches.py`, the audio renderer's reply layout and the input approach follow its design. |
 | Ryujinx (via LAS Recomp's audio renderer) | MIT | The audio renderer's update layout, through LAS Recomp; nothing copied from Ryujinx directly. |
 | ReTri (Peiikai), `D:\refs\koppile-engine\ReTri` @ b6f2e62 | MIT | Structure (nothing copied yet). |
 | TMSRecomp, `D:\refs\koppile-engine\TMSRecomp` @ d82de8c | GPL-2.0 | Read only. |

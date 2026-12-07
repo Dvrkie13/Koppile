@@ -236,3 +236,12 @@ services on the way logged.
   - Title screen (present 900, 30 FPS): `docs/engine_shots/title_m3s3_present900.png` (local, not in git). Against the
     old build's title: same layout and logo; missing the haze/bloom, the water is deep blue instead of clear, and
     "Press L+R" isn't up yet at present 900.
+  - TMML added to the translator (`emit_tmml`, marked as Koppile's in the copied file). The words the title hit,
+    `df580200eff7xxxx`, are opcode `1101 1111 0101 1` with Rb = RZ and a texture index (0x20) in bits 36-48, so the
+    non-bindless form (decoder tables disagree on which of 0xdf58 / 0xdf60 is the bindless one; the fields decide it).
+    Fields as TEX (Rd, Ra, array 28, target 29-30, mask 31-34); here cube maps. Result per enabled component: x the
+    clamped level, y the raw LOD, both 8.8 fixed point (`textureQueryLod * 256`); zero outside fragment shaders.
+    LAS Recomp's translator has no TMML (and no other LOD query), so there was nothing of its to check against.
+    Result: a 60 s title run translates all 120 shaders (0 failed, 0 draws skipped; before: 8 shaders, about 23,000
+    draws by present 600). No other unhandled instruction on the title screen. The picture barely changes (the TMML
+    shaders pick cube-map reflection levels); the water and the missing bloom are not from this.

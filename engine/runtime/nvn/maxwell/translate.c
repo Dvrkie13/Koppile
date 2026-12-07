@@ -853,6 +853,48 @@ static void emit_texs(Ctx *c, uint64_t w, bool fetch) {
 }
 
 // TEX (full form): coordinates from consecutive registers at gpr8, extra parameters at gpr20.
+// Koppile: TMML (0xdf58, "1101 1111 0101 1"), the level of detail a sample at these coordinates would use. Fields as
+// TEX: Rd 0-7, Ra 8-15 (the layer first when array), array 28, target 29-30, mask 31-34, texture index 36-48. Each
+// enabled component in turn: x the level the sampler picks (clamped, unsigned), y the raw LOD (signed), both 8.8
+// fixed point (lod * 256, as Ryujinx does); z and w zero. GLSL only; textureQueryLod exists in fragment shaders only.
+static void emit_tmml(Ctx *c, uint64_t w) {
+    int d = (int)bits(w, 0, 8), a = (int)bits(w, 8, 8);
+    uint32_t index = (uint32_t)bits(w, 36, 13), mask = (uint32_t)bits(w, 31, 4);
+    int target = (int)bits(w, 29, 2);
+    bool array = bits(w, 28, 1);
+    int type = target == 0 ? (array ? TEXTYPE_1D_ARRAY : TEXTYPE_1D)
+             : target == 1 ? (array ? TEXTYPE_2D_ARRAY : TEXTYPE_2D)
+             : target == 2 ? TEXTYPE_3D
+                           : (array ? TEXTYPE_CUBE_ARRAY : TEXTYPE_CUBE);
+    int ncoord = target == 0 ? 1 : target == 1 ? 2 : 3;
+    if (!c->glsl) { fail(c, "TMML (MSL)"); return; }
+    bool shadow = index < 8192 && c->tex_slot[index] && c->info->tex[c->tex_slot[index] - 1].shadow;  // (a LOD query works on either)
+    int slot = tex_slot(c, index, type, shadow, array);
+    int ar = a + (array ? 1 : 0);                              // (the layer doesn't change the LOD)
+    char co[96] = "";
+    for (int i = 0; i < ncoord; i++) {
+        char t[32];
+        snprintf(t, sizeof t, "%sas_type<float>(r%d)", i ? ", " : "", ar + i);
+        strcat(co, t);
+        c->reg_used[ar + i] = 1;
+    }
+    if (c->stage == STAGE_FRAGMENT)
+        sp(&c->body, "    { vec2 q = textureQueryLod(t%d, %s%s%s);\n", slot, ncoord > 1 ? (ncoord == 2 ? "vec2(" : "vec3(") : "", co,
+           ncoord > 1 ? ")" : "");
+    else
+        sp(&c->body, "    { vec2 q = vec2(0.0f);\n");
+    int n = 0;
+    for (int i = 0; i < 4; i++) {
+        if (!(mask & (1u << i))) continue;
+        if (d + n < RZ) {
+            c->reg_used[d + n] = 1;
+            sp(&c->body, "      r%d = %s;\n", d + n, i == 0 ? "uint(max(q.x, 0.0f) * 256.0f)" : i == 1 ? "uint(int(q.y * 256.0f))" : "0u");
+        }
+        n++;
+    }
+    sp(&c->body, "    }\n");
+}
+
 static void emit_tex(Ctx *c, uint64_t w, bool bindless) {
     int d = (int)bits(w, 0, 8), a = (int)bits(w, 8, 8), b = (int)bits(w, 20, 8);
     uint32_t index = bindless ? 0 : (uint32_t)bits(w, 36, 13);
@@ -1046,6 +1088,8 @@ static void emit_insn(Ctx *c, uint64_t w, uint32_t pc) {
         emit_tex(c, w, false);
     } else if (OPM(0xdeb8000000000000ull, 0xfff8000000000000ull)) {  // TEX.B (bindless)
         emit_tex(c, w, true);
+    } else if (OPM(0xdf58000000000000ull, 0xfff8000000000000ull)) {  // TMML (Koppile)
+        emit_tmml(c, w);
     } else if (OPM(0xdf48000000000000ull, 0xfff8000000000000ull)) {  // TXQ
         uint32_t index = (uint32_t)bits(w, 36, 13);
         int qt = (int)bits(w, 22, 6);

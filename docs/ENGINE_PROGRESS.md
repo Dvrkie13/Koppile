@@ -282,7 +282,8 @@ services on the way logged.
   the block. Unresolved indexed jumps: main 26 -> 3, sdk 73 -> 24, subsdk0 31 -> 29. Two of them were on the path
   into the stage (a movie routine in subsdk0, then main+0x1010ee4).
 - The audio renderer now reports each voice's progress through its wave buffers (played samples, buffers consumed;
-  LAS Recomp's voice walk without decoding), still silent. Streams wait on this.
+  LAS Recomp's voice walk without decoding), still silent. Added while chasing the hang; the hang turned out to be
+  the condition variable, and nothing shows yet that the game needed this (kept: it is what the console reports).
 - **Mission stage 1 runs**: the stage loads, the timer counts down in real time at 30 presents a second, ~1100 draws
   a present, 0 skipped. Against the old build at the same spot (`build/shots/proof/mission1_120.png`): layout, HUD,
   Onion, Pikmin, lighting and bloom match. Differences: the captain isn't drawn after the first seconds, and the dark

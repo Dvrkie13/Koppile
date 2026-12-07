@@ -6,7 +6,7 @@
 // the SDK checks (memory pools attached, voices, effects and sinks acknowledged), and signals the renderer's event
 // once per audio frame in real time, so the game's audio thread runs as it would on the console. Voices move through
 // their wave buffers at their own rate (played samples and buffers consumed are reported; the voice walk is LAS
-// Recomp's, without decoding), since the game waits on that to stream (Mission mode's start does). Mixing the voices
+// Recomp's, without decoding), as a streaming game expects of the console. Mixing the voices
 // and output to the PC's speakers is later work (LAS Recomp's mixer is the model). Command numbers and the parameter
 // layout are the public Horizon interfaces (switchbrew-level facts).
 #include <stdlib.h>
@@ -15,7 +15,7 @@
 #include "ipc.h"
 
 // A voice's place in its wave buffers (LAS Recomp's VoiceUpdateState and its walk, without decoding the samples):
-// the game streams music and voice by waiting for buffers to be consumed, so they are, at the voice's own rate.
+// buffers are consumed at the voice's own rate, so a stream that refills them as they finish keeps going.
 #define WB_COUNT 4
 typedef struct {
     uint32_t start, end, loop_start, loop_end;

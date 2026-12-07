@@ -143,8 +143,13 @@ services on the way logged.
   runs, twice, no crash). It records and submits command buffers every frame (draws, instanced draws, uniform updates,
   present, fence waits): about 80 loop passes a second while it works (thousands a second while idle, since nothing
   waits for a display yet). What is on screen is unknown until M3 draws it.
-- Unimplemented and logged: hid 1, 21, 31, 100, 102, 109, 120, 126 (activations and hold-type settings, answered with
-  success).
+- hid's activation and set-up commands are now handled explicitly (no-ops; the hold type is remembered, and 121 is
+  GetNpadJoyHoldType, which was wrongly on 122).
+- **M2 check (the plan's bar):** the game reaches its frame loop (main+0x8CD8) and calls nvnBootstrapLoader, and a
+  60 s run with input logs no unimplemented service command, no failed SVC, no Break and no crash. The services on the
+  path: sm:, fsp-srv, appletOE, apm, lm, pctl(:a/:s/:r), aoc:u, vi:m/s/u, nvdrv(:a/:s/:t), hid, set, acc:u0,
+  time:u/a/s, audren:u. **M2 done.** Silent or stand-in for now: audio output (M4), the display and drawing (M3),
+  keyboard and pads (M4; a test script drives player 1).
 - Debugging aids: `KOPPILE_WATCH=addr,addr` logs the arguments of calls to those guest functions (through the generated
   code's function-entry hook; `KOPPILE_WATCH_DUMP=<hex bytes>` adds the memory at r0, 1 meaning 0x80;
   `KOPPILE_WATCH_MAX` the calls logged per function, 64 by default).

@@ -22,6 +22,8 @@ static void applet_resource_dispatch(IpcCtx *x) {
 }
 static const Interface applet_resource_iface = {"hid IAppletResource", applet_resource_dispatch};
 
+static uint64_t g_hold_type = 1;                             // NpadJoyHoldType: 1 = horizontal (the default)
+
 // IActiveVibrationDeviceList: rumble devices the game turns on (no rumble yet)
 static void vibration_list_dispatch(IpcCtx *x) {
     switch (x->cmd) {
@@ -40,8 +42,16 @@ static void hid_dispatch(IpcCtx *x) {
         ipc_out_copy(x, r);
         return;
     }
-    case 108: ipc_out64(x, 0); return;                       // GetPlayerLedPattern
-    case 122: ipc_out32(x, 0); return;                       // GetNpadJoyHoldType
+    case 108: ipc_out64(x, 1); return;                       // GetPlayerLedPattern: player 1's light
+    // activations and set-up the game hands over: nothing to do (input comes through input.c)
+    case 1: case 11: case 21: case 31:                       // Activate DebugPad / TouchScreen / Mouse / Keyboard
+    case 100: case 102: case 103: case 104: case 107:        // SetSupportedNpadStyleSet / IdType, (De)ActivateNpad,
+    case 109:                                                // DisconnectNpad, ActivateNpadWithRevision
+    case 122: case 123: case 124: case 125: case 126: case 127: case 128: case 130: case 132:
+        return;                                              // joy assignment modes, LR assignment, handheld mode
+    case 120: g_hold_type = ipc_in64(x, 8); return;          // SetNpadJoyHoldType(aruid, type)
+    case 121: ipc_out64(x, g_hold_type); return;             // GetNpadJoyHoldType
+    case 129: ipc_out64(x, 0); return;                       // GetNpadHandheldActivationMode
     case 131: ipc_out32(x, 0); return;                       // IsUnintendedHomeButtonInputProtectionEnabled
     case 200: ipc_out32(x, 0); ipc_out32(x, 0); return;      // GetVibrationDeviceInfo
     case 201: case 206: case 207: return;                    // SendVibrationValue(s), SendVibrationGcErmCommand

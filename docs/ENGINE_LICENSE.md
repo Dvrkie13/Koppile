@@ -27,7 +27,10 @@ GPL. The rest of the repository keeps its current license until the old build is
 | `engine/runtime/game_addresses/*.h` | MIT, ours (addresses are facts about the game, not game code). |
 | `engine/runtime/cpu.h`, `dispatch.c` | MIT. Layout and dispatch idea from LAS Recomp (Peiikai's copyright line kept); the code is ours. |
 | `engine/runtime/romfs_build.c`, `romfs_build.h` | MIT. Copied from LAS Recomp `runtime/romfs_build.c` / `.h` (the layout part; Peiikai's copyright line kept). |
-| `engine/runtime/*` (the rest: memory, log, kmem, loader, kernel, ipc, services, hooks) | MIT, ours. Horizon facts (SVC numbers, memory states, the CMIF message format) are public interface facts, written from our own docs (`docs/research.md`) and switchbrew-level knowledge; no code copied. |
+| `engine/runtime/nvn/formats.c`, `tegra.c`, `tegra.h` | MIT. Copied unchanged from LAS Recomp `runtime/nvn/` (the NVN format table and the Tegra block-linear layout; Peiikai's copyright line added). |
+| `engine/runtime/audio.c` | MIT. The RequestUpdate reply layout follows LAS Recomp `runtime/services/audio.c` (Peiikai), itself modelled on Ryujinx's AudioRenderer (Ryujinx Team and Contributors, MIT); both copyright lines kept. The rest is ours. |
+| `engine/runtime/input.c` | MIT. The approach (replacing the SDK's `GetNpadState` functions) follows LAS Recomp `runtime/hle/input.c` (Peiikai's copyright line kept); the code is ours. |
+| `engine/runtime/*` (the rest: memory, log, kmem, loader, kernel, ipc, services, hooks, fs, am, misc, vi, hid, acc, time, nvn_stub) | MIT, ours. Horizon facts (SVC numbers, memory states, the CMIF message format) are public interface facts, written from our own docs (`docs/research.md`) and switchbrew-level knowledge; no code copied. |
 | `engine/tests/*` | MIT, ours. Uses Unicorn (GPL-2.0) as a separate Python package at test time only; not linked into anything shipped. |
 | `engine/CMakeLists.txt`, `engine/build.py` | MIT, ours. |
 
@@ -35,7 +38,8 @@ GPL. The rest of the repository keeps its current license until the old build is
 
 | Reference | License | Use |
 |---|---|---|
-| LAS Recomp (Peiikai), `D:\refs\koppile-engine\LASRecomp` @ 68fae10 | MIT | Structure; `nso.py`, `game_addresses.py` and the RomFS layout copied; `gen.py` and `patches.py` follow its design. |
+| LAS Recomp (Peiikai), `D:\refs\koppile-engine\LASRecomp` @ 68fae10 | MIT | Structure; `nso.py`, `game_addresses.py`, the RomFS layout and the NVN format / Tegra layout code copied; `gen.py`, `patches.py`, the audio renderer's reply layout and the input approach follow its design. |
+| Ryujinx (via LAS Recomp's audio renderer) | MIT | The audio renderer's update layout, through LAS Recomp; nothing copied from Ryujinx directly. |
 | ReTri (Peiikai), `D:\refs\koppile-engine\ReTri` @ b6f2e62 | MIT | Structure (nothing copied yet). |
 | TMSRecomp, `D:\refs\koppile-engine\TMSRecomp` @ d82de8c | GPL-2.0 | Read only. |
 | nx32recomp | GPL | Not found online; not used. |

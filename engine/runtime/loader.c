@@ -97,6 +97,35 @@ static int load_nso(const GameModule *m, const char *exefs) {
     return 0;
 }
 
+// A function's address by its name in a module's dynamic symbol table (MOD0 -> _DYNAMIC -> DT_SYMTAB / DT_STRTAB,
+// the count from DT_HASH). Reads the loaded image, so it works before or after rtld's relocation (the dynamic section's
+// pointers and symbol values are module offsets either way). 0 if not found.
+uint32_t loader_find_symbol(const char *module, const char *name) {
+    for (int i = 0; i < koppile_module_count; i++) {
+        const GameModule *m = koppile_modules[i];
+        if (strcmp(m->name, module)) continue;
+        uint32_t base = m->base, mod0 = base + rd32(rt_mem + base + 4);
+        if (memcmp(rt_mem + mod0, "MOD0", 4)) return 0;
+        uint32_t dyn = mod0 + rd32(rt_mem + mod0 + 4), symtab = 0, strtab = 0, hash = 0;
+        for (uint32_t d = dyn;; d += 8) {
+            uint32_t tag = rd32(rt_mem + d), val = rd32(rt_mem + d + 4);
+            if (tag == 0) break;
+            if (tag == 6) symtab = val;                  // DT_SYMTAB
+            else if (tag == 5) strtab = val;             // DT_STRTAB
+            else if (tag == 4) hash = val;               // DT_HASH
+        }
+        if (!symtab || !strtab || !hash) return 0;
+        uint32_t nsym = rd32(rt_mem + base + hash + 4);  // nchain = the symbol count
+        for (uint32_t k = 1; k < nsym; k++) {
+            const uint8_t *s = rt_mem + base + symtab + k * 16;
+            uint32_t value = rd32(s + 4);
+            if (value && !strcmp((const char *)rt_mem + base + strtab + rd32(s), name)) return base + value;
+        }
+        return 0;
+    }
+    return 0;
+}
+
 int loader_load(const char *exefs) {
     if (koppile_module_count == 0) { LOG("[loader] no game code linked\n"); return -1; }
     for (int i = 0; i < koppile_module_count; i++)

@@ -486,6 +486,8 @@ class Lifter:
                 raise Unsupported('ldrd/strd rt')
             if wb and rn in (rt, rt + 1) and op2 == 2:
                 raise Unsupported('ldrd writeback overlap')
+            if not I and op2 == 2 and bits(w, 0, 4) in (rt, rt + 1):
+                raise Unsupported('ldrd rm overlap')   # (UNPREDICTABLE; found by the difftest)
             if op2 == 2:     # LDRD
                 code = (f'{{ uint32_t a_ = {addr}; uint32_t v0_ = LD32(a_), v1_ = LD32(a_ + 4); {wb} '
                         f'c->r[{rt}] = v0_; c->r[{rt + 1}] = v1_; }}')

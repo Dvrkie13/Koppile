@@ -27,4 +27,5 @@ void services_init(void) {
     ipc_register("time:u", &time_iface);
     ipc_register("time:a", &time_iface);
     ipc_register("time:s", &time_iface);
+    ipc_register("audren:u", &audren_iface);
 }

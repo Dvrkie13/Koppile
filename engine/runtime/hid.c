@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Koppile contributors (MIT).
-// hid: controllers. M2 only lets the game start its input: the shared memory block it reads controller state from is
-// handed out empty (no controller connected). Feeding real keyboard and pad input into it is later work. Command
+// hid: controllers. The shared memory block is handed out empty: the controller state the game reads comes from
+// input.c, which replaces the SDK's GetNpadState functions. Command
 // numbers are the public hid interface (switchbrew-level facts). Commands not listed (activations and settings the
 // game hands over) are logged once and answered with success.
 #include <string.h>
@@ -22,12 +22,21 @@ static void applet_resource_dispatch(IpcCtx *x) {
 }
 static const Interface applet_resource_iface = {"hid IAppletResource", applet_resource_dispatch};
 
+// IActiveVibrationDeviceList: rumble devices the game turns on (no rumble yet)
+static void vibration_list_dispatch(IpcCtx *x) {
+    switch (x->cmd) {
+    case 0: return;                                          // ActivateVibrationDevice(handle)
+    default: x->unhandled = 1;
+    }
+}
+static const Interface vibration_list_iface = {"hid IActiveVibrationDeviceList", vibration_list_dispatch};
+
 static void hid_dispatch(IpcCtx *x) {
     switch (x->cmd) {
     case 0: ipc_out_object(x, &applet_resource_iface, NULL); return;   // CreateAppletResource(aruid)
     case 106: {                                              // AcquireNpadStyleSetUpdateEventHandle
-        uint32_t r, w;
-        kevent_create(&r, &w);
+        uint32_t r, w;                                       // (signalled: player 1 is connected from the start)
+        kevent_signal(kevent_create(&r, &w));
         ipc_out_copy(x, r);
         return;
     }
@@ -35,6 +44,13 @@ static void hid_dispatch(IpcCtx *x) {
     case 122: ipc_out32(x, 0); return;                       // GetNpadJoyHoldType
     case 131: ipc_out32(x, 0); return;                       // IsUnintendedHomeButtonInputProtectionEnabled
     case 200: ipc_out32(x, 0); ipc_out32(x, 0); return;      // GetVibrationDeviceInfo
+    case 201: case 206: case 207: return;                    // SendVibrationValue(s), SendVibrationGcErmCommand
+    case 202: ipc_out64(x, 0); ipc_out64(x, 0); return;      // GetActualVibrationValue: 4 floats, at rest
+    case 203: ipc_out_object(x, &vibration_list_iface, NULL); return;   // CreateActiveVibrationDeviceList
+    case 204: return;                                        // PermitVibration
+    case 205: ipc_out32(x, 1); return;                       // IsVibrationPermitted
+    case 66: case 67: case 68: case 69: case 70: case 71: case 72: case 73: return;   // six-axis sensor settings
+    case 74: case 75: case 76: case 77: case 78: case 79: case 80: case 81: case 82: return;
     default: x->unhandled = 1;
     }
 }

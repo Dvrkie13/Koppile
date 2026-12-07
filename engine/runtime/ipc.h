@@ -59,4 +59,5 @@ extern const Interface vi_iface, nvdrv_iface;                  // vi.c
 extern const Interface hid_iface;                              // hid.c
 extern const Interface acc_iface;                              // acc.c
 extern const Interface time_iface;                             // time.c
+extern const Interface audren_iface;                           // audio.c
 extern const char *g_romfs_dir, *g_sandbox_dir;

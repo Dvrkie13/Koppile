@@ -58,13 +58,18 @@ static void watch_hit(Cpu *c, uint32_t at) {
             if (InterlockedIncrement(&g_watch[i].calls) > max) return;
             LOG("[watch] %08x(%08x, %08x, %08x, %08x) sp %08x from %08x\n", at, c->r[0], c->r[1], c->r[2],
                 c->r[3], c->r[13], c->r[14]);
-            // KOPPILE_WATCH_DUMP=1: also the first 0x80 bytes r0 points to (when that memory is mapped)
-            static int dump = -1;
-            if (dump < 0) dump = getenv("KOPPILE_WATCH_DUMP") != NULL;
+            // KOPPILE_WATCH_DUMP=<bytes> (hex, 1 = 0x80): also the memory r0 points to (when that memory is mapped)
+            static long dump = -1;
+            if (dump < 0) {
+                const char *d = getenv("KOPPILE_WATCH_DUMP");
+                dump = d ? strtol(d, NULL, 16) : 0;
+                if (dump == 1) dump = 0x80;
+                dump = (dump + 0x1F) & ~0x1F;
+            }
             MemRegion r;
             kmem_query(c->r[0], &r);
-            if (dump && r.state != MS_FREE && c->r[0] + 0x80 <= r.addr + r.size)
-                for (int k = 0; k < 0x80; k += 0x20) {
+            if (dump && r.state != MS_FREE && c->r[0] + dump <= r.addr + r.size)
+                for (int k = 0; k < dump; k += 0x20) {
                     uint32_t w[8];
                     memcpy(w, rt_mem + c->r[0] + k, 32);
                     LOG("[watch]   +%02x: %08x %08x %08x %08x %08x %08x %08x %08x\n", k, w[0], w[1], w[2], w[3],
@@ -86,8 +91,11 @@ static void watch_init(void) {
     if (g_nwatch) { g_fnprof_cb = watch_hit; g_fnprof = 1; }
 }
 
+void input_init(void);                                          // input.c
+
 void hooks_init(void) {
     watch_init();
+    input_init();
     for (int i = 0; i < koppile_module_count; i++) {
         const GameModule *m = koppile_modules[i];
         if (!strcmp(m->name, "main")) g_main_base = m->base;

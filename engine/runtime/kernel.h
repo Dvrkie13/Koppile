@@ -44,6 +44,7 @@ typedef struct {
 } ProcessInfo;
 extern ProcessInfo g_proc;
 int loader_load(const char *exefs);                                          // 0 = ok
+uint32_t loader_find_symbol(const char *module, const char *name);           // a dynamic symbol's address, or 0
 
 // ---- results
 #define RES_OK                 0u

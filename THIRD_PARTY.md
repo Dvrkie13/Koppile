@@ -11,7 +11,12 @@ are listed in the README's Credits.
 - Copyright (c) 2026 Peiikai.
 - Copied: `engine/tools/nso.py` (the NSO segment loader, `tools/nso.py` upstream, extended with Elf32, REL and
   `.ARM.exidx` support) and `engine/tools/game_addresses.py` (`tools/game_addresses.py` upstream, paths changed), and `engine/runtime/romfs_build.c` / `.h` (the RomFS image layout from `runtime/romfs_build.c`
-  upstream; its folder-copy and game-finding parts left out).
+  upstream; its folder-copy and game-finding parts left out), and `engine/runtime/nvn/formats.c`, `tegra.c`,
+  `tegra.h` (the NVN format table and the Tegra block-linear layout, from `runtime/nvn/`, unchanged).
+- Following its design, with its copyright line in the file: `engine/runtime/audio.c` (the audio renderer's
+  RequestUpdate reply layout, from `runtime/services/audio.c`, which is modelled on Ryujinx's AudioRenderer: see the
+  Ryujinx entry below) and `engine/runtime/input.c` (replacing the SDK's `GetNpadState` functions, from
+  `runtime/hle/input.c`).
 - Following its design, with its copyright line in each file: `engine/tools/gen.py` (the generator's shape),
   `engine/tools/patches.py` (checked HOOKS / PATCHES), `engine/tools/a32.py` (the `Insn` / `Lifter` shape),
   `engine/runtime/cpu.h` (layout and helper style) and `engine/runtime/dispatch.c` (address -> function dispatch).
@@ -20,6 +25,36 @@ are listed in the README's Credits.
 MIT License
 
 Copyright (c) 2026 Peiikai
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+### Ryujinx
+
+- Source: Ryujinx (MIT), through LAS Recomp: LAS Recomp's audio renderer is modelled on Ryujinx's AudioRenderer, and
+  `engine/runtime/audio.c` follows LAS Recomp's version of its update layout. Nothing is copied from Ryujinx directly.
+- Copyright (c) Ryujinx Team and Contributors.
+
+```
+MIT License
+
+Copyright (c) Ryujinx Team and Contributors
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal

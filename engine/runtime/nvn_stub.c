@@ -6,6 +6,7 @@
 #include <string.h>
 #include <windows.h>
 #include "kernel.h"
+#include "nvn/tegra.h"
 
 #define MAXPROC 2048
 static struct { char name[96]; uint32_t addr; volatile long calls; } g_proc_tab[MAXPROC];
@@ -46,43 +47,69 @@ static int obj_get(uint32_t key, uint32_t *addr, uint32_t *size) {
     return ok;
 }
 
-// Texture builders' sizes (width, height, depth, levels), so GetStorageSize gives the game a size to allocate: 8 bytes
-// a texel (enough for RGBA8 and RGBA16F), mip chain included, until M3 sizes textures by their format. (16 bytes a
-// texel was too much: the game keeps its 1280x720 targets in a 16 MB heap and an allocation failed.)
-static struct { uint32_t key, w, h, d, levels; } g_tb[4096];
+// Texture builders' state (target, size, levels, format, flags, stride), so GetStorageSize answers what the console's
+// driver does: the Tegra block-linear size for the format (nvn/tegra.c, LAS Recomp's layout code), or stride x height
+// for linear textures. (An estimate of 8 bytes a texel doubled the game's render targets and its texture pool ran out.)
+typedef struct { uint32_t key, target, w, h, d, levels, format, flags, stride; } TexBuilder;
+static TexBuilder g_tb[4096];
 static SRWLOCK g_tb_lk = SRWLOCK_INIT;
-static int tb_slot(uint32_t key) {                  // (with g_tb_lk held) the builder's slot, made on first use
+static void tb_defaults(TexBuilder *t) {
+    uint32_t key = t->key;
+    memset(t, 0, sizeof *t);
+    t->key = key; t->target = 1; t->w = t->h = t->d = t->levels = 1;   // 2D, 1x1x1, one level
+}
+static TexBuilder *tb_get(uint32_t key) {           // (with g_tb_lk held) the builder's state, made on first use
     uint32_t h = (key * 2654435761u) & 4095;
     for (int k = 0; k < 4096; k++, h = (h + 1) & 4095) {
-        if (g_tb[h].key == key) return (int)h;
-        if (!g_tb[h].key) { g_tb[h].key = key; g_tb[h].w = g_tb[h].h = g_tb[h].d = g_tb[h].levels = 1; return (int)h; }
+        if (g_tb[h].key == key) return &g_tb[h];
+        if (!g_tb[h].key) { g_tb[h].key = key; tb_defaults(&g_tb[h]); return &g_tb[h]; }
     }
-    return 0;
+    return &g_tb[0];
 }
-static int tex_builder(const char *name, Cpu *c) {  // handles the size setters and queries; 1 if it did
+static int target_is_array(uint32_t t) { return t == 3 || t == 4 || t == 6 || t == 8 || t == 9; }
+static uint64_t tb_storage_size(const TexBuilder *b) {    // (LAS Recomp's builder_storage_size, on our state)
+    if (b->target == 10) return (uint64_t)b->w * nvn_format_info(b->format)->bpb;   // buffer texture
+    if ((b->flags & 0x10) && b->stride) return (uint64_t)b->stride * b->h;          // linear
+    TexLayout t = {0};
+    t.fmt = nvn_format_info(b->format);
+    t.width = b->w;
+    t.height = b->target == 0 || b->target == 3 ? 1 : b->h;
+    if (b->target == 3) t.layers = b->h;
+    t.depth = b->target == 2 ? b->d : 1;
+    if (target_is_array(b->target) && b->target != 3) t.layers = b->d;
+    if (b->target == 8) t.layers = 6;
+    if (!t.layers) t.layers = 1;
+    t.levels = b->levels ? b->levels : 1;
+    tegra_layout_init(&t);
+    return tegra_total_size(&t);
+}
+static int tex_builder(const char *name, Cpu *c) {  // handles the builder's setters and size queries; 1 if answered
     const char *p = "nvnTextureBuilder";
     if (strncmp(name, p, strlen(p))) return 0;
     const char *n = name + strlen(p);
     AcquireSRWLockExclusive(&g_tb_lk);
-    int s = tb_slot(c->r[0]), done = 1;
-    if (!strcmp(n, "SetWidth")) g_tb[s].w = c->r[1];
-    else if (!strcmp(n, "SetHeight")) g_tb[s].h = c->r[1];
-    else if (!strcmp(n, "SetDepth")) g_tb[s].d = c->r[1];
-    else if (!strcmp(n, "SetLevels")) g_tb[s].levels = c->r[1];
-    else if (!strcmp(n, "SetSize1D")) { g_tb[s].w = c->r[1]; g_tb[s].h = g_tb[s].d = 1; }
-    else if (!strcmp(n, "SetSize2D")) { g_tb[s].w = c->r[1]; g_tb[s].h = c->r[2]; g_tb[s].d = 1; }
-    else if (!strcmp(n, "SetSize3D")) { g_tb[s].w = c->r[1]; g_tb[s].h = c->r[2]; g_tb[s].d = c->r[3]; }
-    else if (!strcmp(n, "SetDefaults")) { g_tb[s].w = g_tb[s].h = g_tb[s].d = g_tb[s].levels = 1; }
+    TexBuilder *b = tb_get(c->r[0]);
+    int answered = 1;
+    if (!strcmp(n, "SetWidth")) b->w = c->r[1];
+    else if (!strcmp(n, "SetHeight")) b->h = c->r[1];
+    else if (!strcmp(n, "SetDepth")) b->d = c->r[1];
+    else if (!strcmp(n, "SetLevels")) b->levels = c->r[1];
+    else if (!strcmp(n, "SetTarget")) b->target = c->r[1];
+    else if (!strcmp(n, "SetFormat")) b->format = c->r[1];
+    else if (!strcmp(n, "SetFlags")) b->flags = c->r[1];
+    else if (!strcmp(n, "SetStride")) b->stride = c->r[1];
+    else if (!strcmp(n, "SetSize1D")) { b->w = c->r[1]; b->h = b->d = 1; }
+    else if (!strcmp(n, "SetSize2D")) { b->w = c->r[1]; b->h = c->r[2]; b->d = 1; }
+    else if (!strcmp(n, "SetSize3D")) { b->w = c->r[1]; b->h = c->r[2]; b->d = c->r[3]; }
+    else if (!strcmp(n, "SetDefaults")) tb_defaults(b);
     else if (!strcmp(n, "GetStorageSize")) {
-        uint64_t one = (uint64_t)(g_tb[s].w ? g_tb[s].w : 1) * (g_tb[s].h ? g_tb[s].h : 1) * (g_tb[s].d ? g_tb[s].d : 1) * 8;
-        uint64_t size = g_tb[s].levels > 1 ? one * 4 / 3 + 0x1000 : one;
-        size = (size + 0x1FF) & ~0x1FFull;
+        uint64_t size = tb_storage_size(b);
         c->r[0] = size > 0x40000000u ? 0x40000000u : (uint32_t)size;
         c->r[1] = 0;
-    } else if (!strcmp(n, "GetStorageAlignment")) { c->r[0] = 0x200; c->r[1] = 0; }
-    else done = 0;
+    } else if (!strcmp(n, "GetStorageAlignment")) { c->r[0] = (b->flags & 0x10) || b->target == 10 ? 32 : 512; c->r[1] = 0; }
+    else answered = 0;
     ReleaseSRWLockExclusive(&g_tb_lk);
-    return done && strncmp(n, "Set", 3) ? 1 : 0;     // setters still fall through (they return nothing anyway)
+    return answered && strncmp(n, "Set", 3) ? 1 : 0;   // setters still fall through (they return nothing anyway)
 }
 
 static uint32_t proc_addr(const char *name) {

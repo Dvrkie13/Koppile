@@ -543,9 +543,40 @@ static void rt_svc_inner(Cpu *c, uint32_t imm, uint32_t pc) {
     }
     case 0x0C: { KObj *o = handle_get(c->r[1], OBJ_THREAD); c->r[1] = o ? (uint32_t)o->thread->prio : 44; break; }
     case 0x0D: { KObj *o = handle_get(c->r[0], OBJ_THREAD); if (o) o->thread->prio = (int)c->r[1]; break; }
-    case 0x0E: c->r[1] = 0; c->r[2] = 0xF; c->r[3] = 0; break;                       // GetThreadCoreMask
-    case 0x0F: break;                                                               // SetThreadCoreMask
-    case 0x10: c->r[0] = 0; return;                                                 // GetCurrentProcessorNumber
+    // Cores: host threads run where Windows puts them, but each thread keeps the core it was given (CreateThread, or
+    // SetThreadCoreMask's ideal core; -2 = the process's default, core 0) and GetCurrentProcessorNumber answers it:
+    // the game keeps per-core state (a graphics context per core, picked by core number + 1 in a TLS slot), so two
+    // threads given different cores must not both see core 0.
+    case 0x0E: {                                                                    // GetThreadCoreMask(handle r2)
+        KObj *o = handle_get(c->r[2], OBJ_THREAD);
+        int core = o && o->thread->core >= 0 ? o->thread->core : 0;
+        c->r[1] = (uint32_t)core;
+        c->r[2] = o && o->thread->core >= 0 ? 1u << core : 0xFu;
+        c->r[3] = 0;
+        break;
+    }
+    case 0x0F: {                                                                    // SetThreadCoreMask(h, core, mask)
+        KObj *o = handle_get(c->r[0], OBJ_THREAD);
+        // ideal core: >= 0 sets it; -1 (don't care) keeps it if the mask allows, else the mask's lowest core; -2 the
+        // process's default (0); -3 no change
+        if (!o) { res = RES_INVALID_HANDLE; break; }
+        int32_t core = (int32_t)c->r[1];
+        uint32_t mask = c->r[2] & 0xF;
+        int cur = o->thread->core >= 0 ? o->thread->core : 0;
+        if (core >= 0 && core < 4) o->thread->core = core;
+        else if (core == -2) o->thread->core = 0;
+        else if (core == -1 && mask && !(mask & (1u << cur))) {
+            int k = 0;
+            while (!(mask & (1u << k))) k++;
+            o->thread->core = k;
+        }
+        break;
+    }
+    case 0x10: {                                                                    // GetCurrentProcessorNumber
+        GThread *t = t_self;
+        c->r[0] = t && t->core >= 0 && t->core < 4 ? (uint32_t)t->core : 0;
+        return;
+    }
     case 0x11: {                                                                    // SignalEvent
         KObj *o = handle_get(c->r[0], OBJ_EVENT_W);
         if (!o) res = RES_INVALID_HANDLE; else kevent_signal(o);
@@ -652,7 +683,7 @@ static void rt_svc_inner(Cpu *c, uint32_t imm, uint32_t pc) {
     }
     static volatile LONG failed_seen[256];
     // (not failures: timeouts, cancels, an empty WaitSynchronization, an address arbiter whose value changed)
-    int normal = (imm == 0x34 || imm == 0x35) && res == RES_INVALID_STATE;
+    int normal = (imm == 0x34 || imm == 0x35 || imm == 0x17) && res == RES_INVALID_STATE;   // (0x17: not signalled)
     if (res != RES_OK && res != RES_TIMEOUT && res != RES_CANCELLED && imm != 0x18 && !normal &&
         InterlockedIncrement(&failed_seen[imm & 0xFF]) <= 4)
         LOG("[kernel] svc %#x failed with %#x (at %08x, args %08x %08x %08x %08x)\n", imm, res, pc, c->r[0], c->r[1],

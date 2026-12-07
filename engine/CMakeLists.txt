@@ -38,6 +38,10 @@ add_library(koppile_rt STATIC
   runtime/hid.c
   runtime/acc.c
   runtime/time.c
+  runtime/audio.c
+  runtime/input.c
+  runtime/nvn/formats.c
+  runtime/nvn/tegra.c
 )
 target_include_directories(koppile_rt PUBLIC runtime)
 target_compile_options(koppile_rt PRIVATE ${KOPPILE_C_FLAGS})

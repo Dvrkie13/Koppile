@@ -23,6 +23,16 @@ entries at the bottom of each milestone. Numbers are from the player's 1.1.3 exe
   sign-extends a signed 16-bit result and extends the double form to 64 bits; NEON f16 conversions use the FPSCR's AHP
   bit (the "standard FPSCR" keeps it); VCVT f64 -> f32 flushes to zero on the value before rounding, as Arm does.
 - Smoke run (`--per-class 200 --words 60`): 22,636 samples compared, 0 mismatches.
+- Full run (`--per-class 10000 --words 2500`, December): 238,419 encodings, 1,351,398 samples compared, 1,351,187
+  equal, 211 mismatches, 67,187 skipped (Unicorn could not run them: memory past 4 GiB or unmapped). The mismatches
+  were all forms the Arm manual makes UNDEFINED or UNPREDICTABLE, or edge cases the game cannot reach:
+  - 207: VLD1 to all lanes from d31 with two registers (d32 doesn't exist). Now refused.
+  - 1: LDRD (register) whose offset register is also a destination (UNPREDICTABLE). Now refused.
+  - 3: word, halfword and doubleword accesses at 0xFFFFFFFF that wrap past the top of the 4 GiB space (the lifted code
+    doesn't wrap; the game never does this).
+  - 1: VFNMS.F64 in flush-to-zero mode whose exact result is tiny but rounds to the smallest normal number: Arm flushes
+    it to zero (tininess before rounding), the lifted code keeps the normal number. Left as is (one sample in 12,500).
+  Rechecking the five classes after the two refusals: 68,901 of 68,902 equal (the remaining one is a wrapping store).
 
 ## M1: the A32 lifter and generator
 
@@ -110,12 +120,33 @@ services on the way logged.
   (5,000+ passes in a minute's test, the first ones while it loads) until it asks for the audio renderer.
 - Kernel result codes fixed: InvalidState is 0xFA01 (description 125; an address arbiter whose value changed answers
   it, and the game Breaks on anything else), InvalidCurrentMemory 0xD401, TerminationRequested 0x7601.
-- Unimplemented when the run stops (logged, answered with success): audren:u (command 4,
-  GetAudioDeviceServiceWithRevisionInfo, then a null read in the game's code called from main+0x847214), hid commands
-  1, 21, 31, 100, 102, 109 (activations), and any nvdrv/vi commands beyond the ones above. Next: audren:u (an audio
-  renderer that takes the game's updates and plays nothing yet), then controller input.
+- Then (after the commit above): the game asked for audren:u and stopped on a null read.
+- audren:u (`runtime/audio.c`): a silent renderer. It answers RequestUpdate in the layout the SDK checks (memory pools
+  attached, voices, effects and sinks acknowledged; LAS Recomp's reply layout) and signals the renderer's event every
+  audio frame (240 samples at 48 kHz, 5 ms) from a high-resolution timer thread. The game opens one renderer: 96 voices,
+  14 effects, 30 mix buffers, revision REV7. Mixing and output to the speakers come later.
+- Cores: GetCurrentProcessorNumber answered 0 for every thread. The game gives each worker thread a core (with
+  SetThreadCoreMask, ideal core "don't care" and a one-core mask), stores core + 1 in a TLS slot at thread start and
+  keeps one graphics context per core, so every worker shared core 0's context and two threads crashed on it at once.
+  Each thread now keeps its core (CreateThread's, or the mask's when the ideal core is "don't care"), and
+  GetCurrentProcessorNumber / GetThreadCoreMask answer it. Host threads still run anywhere.
+- Controller input (`runtime/input.c`): the SDK's `nn::hid::GetNpadStyleSet` and `GetNpadState(s)` are replaced (LAS
+  Recomp's approach: no shared memory layout involved). Player 1 is a Pro Controller (docked); its buttons come from a
+  test script, `KOPPILE_INPUT="20:a;26:plus"` (seconds: buttons), until M3 brings a window and the keyboard. hid's
+  rumble interfaces answer (silently), six-axis commands are accepted. `loader_find_symbol` finds an sdk function by
+  name in the loaded module's dynamic symbol table.
+- With a controller connected the game started its rumble and motion sensor set-up, then failed to allocate a
+  1280x720 render target from its texture pool: the stand-in's 8-bytes-a-texel estimate doubled its targets. Texture
+  storage sizes now come from the format and the Tegra block-linear layout, as the console's driver reports them
+  (`runtime/nvn/formats.c`, `tegra.c`, copied from LAS Recomp; also needed by M3's renderer).
+- **Now:** the game boots, reaches its frame loop and keeps running with the test script pressing A and Plus (90 s
+  runs, twice, no crash). It records and submits command buffers every frame (draws, instanced draws, uniform updates,
+  present, fence waits): about 80 loop passes a second while it works (thousands a second while idle, since nothing
+  waits for a display yet). What is on screen is unknown until M3 draws it.
+- Unimplemented and logged: hid 1, 21, 31, 100, 102, 109, 120, 126 (activations and hold-type settings, answered with
+  success).
 - Debugging aids: `KOPPILE_WATCH=addr,addr` logs the arguments of calls to those guest functions (through the generated
-  code's function-entry hook; `KOPPILE_WATCH_DUMP=1` adds 0x80 bytes at r0, `KOPPILE_WATCH_MAX` the calls logged per
-  function, 64 by default).
+  code's function-entry hook; `KOPPILE_WATCH_DUMP=<hex bytes>` adds the memory at r0, 1 meaning 0x80;
+  `KOPPILE_WATCH_MAX` the calls logged per function, 64 by default).
 - Note for later: the RomFS layout is built on the game thread the first time the game opens its RomFS (up to 5 s on a
   cold disk). It should move to a background thread at start-up or be cached, so no disk scan blocks a game thread.

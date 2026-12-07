@@ -770,6 +770,8 @@ class Neon:
         out = [f'uint32_t a_ = c->r[{rn}];']
         if nst == 1:
             regs = T + 1
+            if d + regs > 32:                      # (d31 with two registers: UNPREDICTABLE; found by the difftest)
+                raise Unsupported('vld1 all range')
             out.append(f'uint64_t v_ = (uint64_t)LD{e}(a_) * {rep};')
             for r in range(regs):
                 out.append(f'c->d[{d + r}] = v_;')

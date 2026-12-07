@@ -1,0 +1,353 @@
+// Copyright (c) 2026 Peiikai (LAS Recomp, MIT): adapted from LAS runtime/nvn/cmdbuf.c (records in the game's command
+// memory, the record shapes of each command).
+// Copyright (c) 2026 Koppile contributors (MIT): the 32-bit guest (signatures, 4-byte pointer arrays, guest calls).
+//
+// NVN command buffers. Each command takes an 8-byte token in the game's own command memory (so its memory management
+// and out-of-memory callback work as designed; the game sizes that memory for NVN's compact commands, which LAS
+// Recomp's whole records in guest memory outgrew here) and its CmdRec lives on the host, found by the token's guest
+// address (nvn_rec_at). A command handle is the guest address of a list's first token.
+#include <stdlib.h>
+#include <windows.h>
+#include "nvn.h"
+
+int nvn_cmdbuf_linked;
+
+#define TOKEN 8u
+#define TOKEN_MAGIC 0x444D434Bu                                 // "KCMD"
+#define JUMP_RESERVE TOKEN
+static NvnCmdBuf *cb_of(uint64_t guest) { return HOST(NvnCmdBuf, guest); }
+
+// guest token address -> host record. Entries are only ever replaced (a token written again at the same address frees
+// the record it held), never removed.
+#define NREC (1u << 22)
+static struct RecSlot { uint32_t at; CmdRec *rec; } *g_recs;
+static SRWLOCK g_recs_lk = SRWLOCK_INIT;
+static void recs_put(uint32_t at, CmdRec *r) {
+    AcquireSRWLockExclusive(&g_recs_lk);
+    if (!g_recs) g_recs = calloc(NREC, sizeof *g_recs);
+    for (uint32_t h = ((at >> 3) * 2654435761u) & (NREC - 1);; h = (h + 1) & (NREC - 1))
+        if (!g_recs[h].at || g_recs[h].at == at) {
+            CmdRec *old = g_recs[h].at == at ? g_recs[h].rec : NULL;
+            g_recs[h].at = at;
+            g_recs[h].rec = r;
+            ReleaseSRWLockExclusive(&g_recs_lk);
+            free(old);
+            return;
+        }
+}
+const CmdRec *nvn_rec_at(uint32_t at) {
+    const CmdRec *r = NULL;
+    if (G(uint32_t, at, 0) != TOKEN_MAGIC) return NULL;
+    AcquireSRWLockShared(&g_recs_lk);
+    if (g_recs)
+        for (uint32_t h = ((at >> 3) * 2654435761u) & (NREC - 1); g_recs[h].at; h = (h + 1) & (NREC - 1))
+            if (g_recs[h].at == at) { r = g_recs[h].rec; break; }
+    ReleaseSRWLockShared(&g_recs_lk);
+    return r;
+}
+
+NVN(nvnCommandBufferInitialize, "ii") {
+    NvnCmdBuf *cb = calloc(1, sizeof *cb);
+    cb->guest = (uint32_t)A(0);
+    SET_HOST(A(0), cb);
+    RET(1);
+}
+NVN(nvnCommandBufferFinalize, "i") { (void)c; free(cb_of(A(0))); SET_HOST(A(0), 0); }
+NVN(nvnCommandBufferSetDebugLabel, "ii") { (void)c; (void)a; }
+
+// a record of `size` bytes (header included) for the token at `at`
+static CmdRec *raw_rec(uint32_t at, uint32_t op, uint32_t size) {
+    CmdRec *r = calloc(1, size);
+    r->op = op;
+    r->size = size;
+    G(uint32_t, at, 0) = TOKEN_MAGIC;
+    G(uint32_t, at, 4) = op;
+    recs_put(at, r);
+    return r;
+}
+
+NVN(nvnCommandBufferAddCommandMemory, "iiii") {               // (cmd, memory pool, offset, size)
+    (void)c;
+    NvnCmdBuf *cb = cb_of(A(0));
+    NvnPool *p = HOST(NvnPool, A(1));
+    uint32_t mem = (p ? p->storage : 0) + (uint32_t)A(2), size = (uint32_t)A(3);
+    static int logmem = -1;
+    if (logmem < 0) logmem = getenv("KOPPILE_NVN_LOG_MEM") != NULL;
+    if (logmem) LOG("[nvn] cmd %08x AddCommandMemory %08x + %u (was used %u of %u, recording %d)\n", cb->guest, mem, size,
+                    cb->used, cb->size, cb->recording);
+    if (cb->recording && cb->mem) {                            // chain the list being recorded into the new chunk
+        CmdRec *j = raw_rec(cb->mem + cb->used, CMD_JUMP, sizeof(CmdRec));
+        j->x[0] = mem;
+    }
+    cb->mem = mem;
+    cb->size = size;
+    cb->used = 0;
+}
+NVN(nvnCommandBufferAddControlMemory, "iii") { (void)c; (void)a; }
+NVN(nvnCommandBufferGetCommandMemorySize, "i") { RET(cb_of(A(0))->size); }
+NVN(nvnCommandBufferGetCommandMemoryUsed, "i") { RET(cb_of(A(0))->used); }
+NVN(nvnCommandBufferGetCommandMemoryFree, "i") {
+    NvnCmdBuf *cb = cb_of(A(0));
+    RET(cb->size > cb->used + JUMP_RESERVE ? cb->size - cb->used - JUMP_RESERVE : 0);
+}
+NVN(nvnCommandBufferGetControlMemorySize, "i") { (void)a; RET(0x10000); }
+NVN(nvnCommandBufferGetControlMemoryUsed, "i") { (void)a; RET(0); }
+NVN(nvnCommandBufferGetControlMemoryFree, "i") { (void)a; RET(0x10000); }
+NVN(nvnCommandBufferSetMemoryCallback, "ii") { (void)c; cb_of(A(0))->callback = (uint32_t)A(1); }
+NVN(nvnCommandBufferSetMemoryCallbackData, "ii") { (void)c; cb_of(A(0))->callback_data = (uint32_t)A(1); }
+NVN(nvnCommandBufferSetCommandMemoryCallbackEnabled, "ii") { (void)c; (void)a; }
+
+// Reserve a record. May call the game back for more memory (its callback calls AddCommandMemory), so the arguments
+// are decoded before.
+static CmdRec *rec(Cpu *c, NvnCmdBuf *cb, uint32_t op, uint32_t extra) {
+    uint32_t size = (uint32_t)((sizeof(CmdRec) + extra + 7) & ~7u);
+    for (int tries = 0; !cb->mem || cb->used + TOKEN + JUMP_RESERVE > cb->size; tries++) {
+        if (!cb->callback || tries == 2)
+            FATAL("[nvn] command buffer %08x out of command memory (chunk %08x size %u used %u, callback %08x)\n",
+                  cb->guest, cb->mem, cb->size, cb->used, cb->callback);
+        // callback(cmd, NVN_COMMAND_BUFFER_MEMORY_EVENT_OUT_OF_COMMAND_MEMORY, minSize, data)
+        nvn_guest_call(c, cb->callback, cb->guest, 0, TOKEN + JUMP_RESERVE, cb->callback_data);
+    }
+    CmdRec *r = raw_rec(cb->mem + cb->used, op, size);
+    cb->used += TOKEN;
+    return r;
+}
+
+NVN(nvnCommandBufferBeginRecording, "i") {
+    NvnCmdBuf *cb = cb_of(A(0));
+    cb->recording = true;
+    rec(c, cb, CMD_BARRIER, 0);                                // makes sure memory exists; the list starts here
+    cb->start = cb->mem + cb->used - TOKEN;
+}
+NVN(nvnCommandBufferEndRecording, "i") {
+    NvnCmdBuf *cb = cb_of(A(0));
+    rec(c, cb, CMD_END, 0);
+    cb->recording = false;
+    RET(cb->start);                                            // NVNcommandHandle (64-bit: r0:r1)
+}
+NVN(nvnCommandBufferIsRecording, "i") { RET(cb_of(A(0))->recording); }
+
+// ---- generic recorders: arguments 1.. go into x[0..6], the floats into f[]
+static CmdRec *record(Cpu *c, uint32_t op, uint32_t extra, const NvnArgs *s) {
+    CmdRec *r = rec(c, cb_of(s->x[0]), op, extra);
+    memcpy(r->x, s->x + 1, sizeof r->x);
+    memcpy(r->f, s->f, sizeof r->f);
+    return r;
+}
+// with a copy of `len` bytes from the guest pointer in argument `arg`
+static CmdRec *record_copy(Cpu *c, NvnArgs *a, uint32_t op, int arg, uint32_t len) {
+    CmdRec *r = record(c, op, len, a);
+    if (a->x[arg] && len) memcpy(r->extra, AP(arg), len);
+    return r;
+}
+#define PLAIN(name, sig, op) NVN(name, sig) { record(c, op, 0, a); }
+
+// ---- state
+NVN(nvnCommandBufferBindProgram, "iii") {                    // (cmd, program, stage bits)
+    CmdRec *r = record(c, CMD_BIND_PROGRAM, 0, a);
+    r->x[0] = A(1) ? (uint64_t)(uintptr_t)HOST(NvnProgram, A(1)) : 0;
+}
+NVN(nvnCommandBufferBindBlendState, "ii") { record_copy(c, a, CMD_BIND_BLEND, 1, 8); }
+NVN(nvnCommandBufferBindChannelMaskState, "ii") { record_copy(c, a, CMD_BIND_CHANNEL_MASK, 1, 4); }
+NVN(nvnCommandBufferBindColorState, "ii") { record_copy(c, a, CMD_BIND_COLOR, 1, 4); }
+NVN(nvnCommandBufferBindDepthStencilState, "ii") { record_copy(c, a, CMD_BIND_DEPTH_STENCIL, 1, 8); }
+NVN(nvnCommandBufferBindMultisampleState, "ii") { record_copy(c, a, CMD_BIND_MULTISAMPLE, 1, 0x18); }
+NVN(nvnCommandBufferBindPolygonState, "ii") { record_copy(c, a, CMD_BIND_POLYGON, 1, 4); }
+NVN(nvnCommandBufferBindVertexAttribState, "iii") { record_copy(c, a, CMD_BIND_VERTEX_ATTRIB, 2, (uint32_t)A(1) * 4); }
+NVN(nvnCommandBufferBindVertexStreamState, "iii") { record_copy(c, a, CMD_BIND_VERTEX_STREAM, 2, (uint32_t)A(1) * 8); }
+
+// (cmd, first, count, const NVNbufferRange *) and the single forms; NVNbufferRange = {u64 address, u64 size}
+NVN(nvnCommandBufferBindVertexBuffers, "iiii") { record_copy(c, a, CMD_BIND_VERTEX_BUFFERS, 3, (uint32_t)A(2) * 16); }
+NVN(nvnCommandBufferBindVertexBuffer, "iiLL") {               // (cmd, index, address, size)
+    CmdRec *r = record(c, CMD_BIND_VERTEX_BUFFERS, 16, a);
+    r->x[0] = A(1); r->x[1] = 1;
+    memcpy(r->extra, &a->x[2], 16);
+}
+NVN(nvnCommandBufferBindUniformBuffers, "iiiii") { record_copy(c, a, CMD_BIND_UNIFORM_BUFFERS, 4, (uint32_t)A(3) * 16); }
+NVN(nvnCommandBufferBindUniformBuffer, "iiiLL") {             // (cmd, stage, index, address, size)
+    CmdRec *r = record(c, CMD_BIND_UNIFORM_BUFFERS, 16, a);
+    r->x[0] = A(1); r->x[1] = A(2); r->x[2] = 1;
+    memcpy(r->extra, &a->x[3], 16);
+}
+NVN(nvnCommandBufferBindStorageBuffers, "iiiii") { record_copy(c, a, CMD_BIND_STORAGE_BUFFERS, 4, (uint32_t)A(3) * 16); }
+NVN(nvnCommandBufferBindStorageBuffer, "iiiLL") {
+    CmdRec *r = record(c, CMD_BIND_STORAGE_BUFFERS, 16, a);
+    r->x[0] = A(1); r->x[1] = A(2); r->x[2] = 1;
+    memcpy(r->extra, &a->x[3], 16);
+}
+// (cmd, stage, first, count, const NVNtextureHandle *): 8 bytes each
+NVN(nvnCommandBufferBindTextures, "iiiii") { record_copy(c, a, CMD_BIND_TEXTURES, 4, (uint32_t)A(3) * 8); }
+NVN(nvnCommandBufferBindTexture, "iiiL") {                    // (cmd, stage, index, handle)
+    CmdRec *r = record(c, CMD_BIND_TEXTURES, 8, a);
+    r->x[0] = A(1); r->x[1] = A(2); r->x[2] = 1;
+    memcpy(r->extra, &a->x[3], 8);
+}
+NVN(nvnCommandBufferBindImages, "iiiii") { record_copy(c, a, CMD_BIND_IMAGES, 4, (uint32_t)A(3) * 8); }
+NVN(nvnCommandBufferBindImage, "iiiL") {
+    CmdRec *r = record(c, CMD_BIND_IMAGES, 8, a);
+    r->x[0] = A(1); r->x[1] = A(2); r->x[2] = 1;
+    memcpy(r->extra, &a->x[3], 8);
+}
+NVN(nvnCommandBufferSetTexturePool, "ii") {
+    CmdRec *r = record(c, CMD_SET_TEXTURE_POOL, 0, a);
+    r->x[0] = A(1) ? (uint64_t)(uintptr_t)HOST(NvnDescPool, A(1)) : 0;
+}
+NVN(nvnCommandBufferSetSamplerPool, "ii") {
+    CmdRec *r = record(c, CMD_SET_SAMPLER_POOL, 0, a);
+    r->x[0] = A(1) ? (uint64_t)(uintptr_t)HOST(NvnDescPool, A(1)) : 0;
+}
+
+// SetRenderTargets(cmd, n, const NVNtexture *const *colors, const NVNtextureView *const *views, depth, depthView):
+// the arrays hold 4-byte guest pointers
+typedef struct {
+    uint64_t tex[8];
+    NvnTextureView views[8];
+    uint8_t has_view[8];
+    uint64_t depth;
+    NvnTextureView dview;
+    uint8_t has_dview;
+} RtRec;
+NVN(nvnCommandBufferSetRenderTargets, "iiiiii") {
+    int n = (int)A(1);
+    if (n > 8) n = 8;
+    if (n < 0) n = 0;
+    RtRec rt = {0};
+    const uint32_t *colors = A(2) ? AP(2) : NULL, *views = A(3) ? AP(3) : NULL;
+    for (int i = 0; i < n; i++) {
+        rt.tex[i] = colors && colors[i] ? (uint64_t)(uintptr_t)HOST(NvnTexture, colors[i]) : 0;
+        if (views && views[i]) { rt.has_view[i] = 1; memcpy(&rt.views[i], GADDR(views[i]), sizeof(NvnTextureView)); }
+    }
+    rt.depth = A(4) ? (uint64_t)(uintptr_t)HOST(NvnTexture, A(4)) : 0;
+    if (A(5)) { rt.has_dview = 1; memcpy(&rt.dview, AP(5), sizeof(NvnTextureView)); }
+    CmdRec *r = record(c, CMD_SET_RENDER_TARGETS, sizeof rt, a);
+    r->x[0] = (uint64_t)n;
+    memcpy(r->extra, &rt, sizeof rt);
+}
+
+NVN(nvnCommandBufferSetViewports, "iiii") { record_copy(c, a, CMD_SET_VIEWPORTS, 3, (uint32_t)A(2) * 16); }
+NVN(nvnCommandBufferSetViewport, "iiiii") {                   // (cmd, x, y, w, h)
+    float v[4] = {(float)(int32_t)A(1), (float)(int32_t)A(2), (float)(int32_t)A(3), (float)(int32_t)A(4)};
+    CmdRec *r = record(c, CMD_SET_VIEWPORTS, 16, a);
+    r->x[0] = 0; r->x[1] = 1;
+    memcpy(r->extra, v, 16);
+}
+NVN(nvnCommandBufferSetScissors, "iiii") { record_copy(c, a, CMD_SET_SCISSORS, 3, (uint32_t)A(2) * 16); }
+NVN(nvnCommandBufferSetScissor, "iiiii") {
+    int32_t v[4] = {(int32_t)A(1), (int32_t)A(2), (int32_t)A(3), (int32_t)A(4)};
+    CmdRec *r = record(c, CMD_SET_SCISSORS, 16, a);
+    r->x[0] = 0; r->x[1] = 1;
+    memcpy(r->extra, v, 16);
+}
+NVN(nvnCommandBufferSetDepthRanges, "iiii") { record_copy(c, a, CMD_SET_DEPTH_RANGES, 3, (uint32_t)A(2) * 8); }
+NVN(nvnCommandBufferSetDepthRange, "iff") {
+    CmdRec *r = record(c, CMD_SET_DEPTH_RANGES, 8, a);
+    r->x[0] = 0; r->x[1] = 1;
+    memcpy(r->extra, a->f, 8);
+}
+NVN(nvnCommandBufferSetBlendColor, "ii") { record_copy(c, a, CMD_SET_BLEND_COLOR, 1, 16); }
+NVN(nvnCommandBufferSetStencilRef, "iii") { CmdRec *r = record(c, CMD_SET_STENCIL, 0, a); r->x[6] = 0; }
+NVN(nvnCommandBufferSetStencilMask, "iii") { CmdRec *r = record(c, CMD_SET_STENCIL, 0, a); r->x[6] = 1; }
+NVN(nvnCommandBufferSetStencilValueMask, "iii") { CmdRec *r = record(c, CMD_SET_STENCIL, 0, a); r->x[6] = 2; }
+PLAIN(nvnCommandBufferSetPrimitiveRestart, "iii", CMD_SET_PRIMITIVE_RESTART)
+PLAIN(nvnCommandBufferSetAlphaRef, "if", CMD_SET_ALPHA_REF)
+PLAIN(nvnCommandBufferSetDepthBounds, "iiff", CMD_SET_DEPTH_BOUNDS)
+PLAIN(nvnCommandBufferSetPolygonOffsetClamp, "ifff", CMD_SET_POLYGON_OFFSET)
+PLAIN(nvnCommandBufferSetLineWidth, "if", CMD_SET_LINE_WIDTH)
+PLAIN(nvnCommandBufferSetPointSize, "if", CMD_SET_POINT_SIZE)
+PLAIN(nvnCommandBufferSetSampleMask, "ii", CMD_SET_SAMPLE_MASK)
+PLAIN(nvnCommandBufferSetRenderEnable, "ii", CMD_SET_RENDER_ENABLE)
+NVN(nvnCommandBufferSetDepthClamp, "ii") { (void)c; (void)a; }
+NVN(nvnCommandBufferSetRasterizerDiscard, "ii") { (void)c; (void)a; }
+NVN(nvnCommandBufferSetShaderScratchMemory, "iiii") { (void)c; (void)a; }
+
+// ---- clears
+NVN(nvnCommandBufferClearColor, "iiii") { record_copy(c, a, CMD_CLEAR_COLOR, 2, 16); }       // (cmd, index, color, mask)
+NVN(nvnCommandBufferClearColori, "iiii") { CmdRec *r = record_copy(c, a, CMD_CLEAR_COLOR, 2, 16); r->x[5] = 1; }
+NVN(nvnCommandBufferClearColorui, "iiii") { CmdRec *r = record_copy(c, a, CMD_CLEAR_COLOR, 2, 16); r->x[5] = 2; }
+PLAIN(nvnCommandBufferClearDepthStencil, "ifiii", CMD_CLEAR_DEPTH_STENCIL)  // (cmd, depth, depth mask, stencil, mask)
+NVN(nvnCommandBufferDiscardColor, "ii") {                     // treated as a clear to 0 (as the Switch reads it back)
+    CmdRec *r = record(c, CMD_CLEAR_COLOR, 16, a);
+    memset(r->extra, 0, 16);
+    r->x[2] = 0xF;
+    r->x[5] = 0;
+}
+NVN(nvnCommandBufferDiscardDepthStencil, "i") { (void)c; (void)a; }
+// ClearTexture(cmd, texture, view, region, color, mask)
+typedef struct { uint64_t tex; NvnTextureView view; uint8_t has_view; int32_t region[6]; float color[4]; } ClearTexRec;
+static void clear_texture(Cpu *c, NvnArgs *a, int kind) {
+    ClearTexRec ct = {0};
+    ct.tex = A(1) ? (uint64_t)(uintptr_t)HOST(NvnTexture, A(1)) : 0;
+    if (A(2)) { ct.has_view = 1; memcpy(&ct.view, AP(2), sizeof ct.view); }
+    if (A(3)) memcpy(ct.region, AP(3), sizeof ct.region);
+    if (A(4)) memcpy(ct.color, AP(4), 16);
+    CmdRec *r = record(c, CMD_CLEAR_TEXTURE, sizeof ct, a);
+    r->x[6] = (uint64_t)kind;
+    memcpy(r->extra, &ct, sizeof ct);
+}
+NVN(nvnCommandBufferClearTexture, "iiiiii") { clear_texture(c, a, 0); }
+NVN(nvnCommandBufferClearTexturei, "iiiiii") { clear_texture(c, a, 1); }
+NVN(nvnCommandBufferClearTextureui, "iiiiii") { clear_texture(c, a, 2); }
+
+// ---- draws: (cmd, mode, first, count) / (cmd, mode, type, count, index buffer, base vertex, base instance, instances)
+NVN(nvnCommandBufferDrawArrays, "iiii") { CmdRec *r = record(c, CMD_DRAW_ARRAYS, 0, a); r->x[3] = 0; r->x[4] = 1; }
+NVN(nvnCommandBufferDrawArraysInstanced, "iiiiii") { record(c, CMD_DRAW_ARRAYS, 0, a); }
+NVN(nvnCommandBufferDrawElements, "iiiiL") {
+    CmdRec *r = record(c, CMD_DRAW_ELEMENTS, 0, a);
+    r->x[4] = 0; r->x[5] = 0; r->x[6] = 1;                     // base vertex, base instance, instances
+}
+NVN(nvnCommandBufferDrawElementsBaseVertex, "iiiiLi") {
+    CmdRec *r = record(c, CMD_DRAW_ELEMENTS, 0, a);
+    r->x[5] = 0; r->x[6] = 1;
+}
+NVN(nvnCommandBufferDrawElementsInstanced, "iiiiLiii") { record(c, CMD_DRAW_ELEMENTS, 0, a); }
+PLAIN(nvnCommandBufferDrawArraysIndirect, "iiL", CMD_DRAW_ARRAYS_INDIRECT)
+PLAIN(nvnCommandBufferDrawElementsIndirect, "iiiLL", CMD_DRAW_ELEMENTS_INDIRECT)
+PLAIN(nvnCommandBufferDispatchCompute, "iiii", CMD_DISPATCH)
+
+// ---- copies
+typedef struct { uint64_t tex; NvnTextureView view; uint8_t has_view; int32_t region[6]; } TexRef;
+static void tex_ref(TexRef *t, uint32_t tex, uint32_t view, uint32_t region) {
+    t->tex = tex ? (uint64_t)(uintptr_t)HOST(NvnTexture, tex) : 0;
+    if (view) { t->has_view = 1; memcpy(&t->view, GADDR(view), sizeof t->view); }
+    if (region) memcpy(t->region, GADDR(region), sizeof t->region);
+}
+NVN(nvnCommandBufferCopyBufferToTexture, "iLiiii") {          // (cmd, src address, dst, dstView, dstRegion, flags)
+    TexRef t = {0};
+    tex_ref(&t, (uint32_t)A(2), (uint32_t)A(3), (uint32_t)A(4));
+    CmdRec *r = record(c, CMD_COPY_BUFFER_TO_TEXTURE, sizeof t, a);
+    memcpy(r->extra, &t, sizeof t);
+}
+NVN(nvnCommandBufferCopyTextureToBuffer, "iiiiLi") {          // (cmd, src, srcView, srcRegion, dst address, flags)
+    TexRef t = {0};
+    tex_ref(&t, (uint32_t)A(1), (uint32_t)A(2), (uint32_t)A(3));
+    CmdRec *r = record(c, CMD_COPY_TEXTURE_TO_BUFFER, sizeof t, a);
+    memcpy(r->extra, &t, sizeof t);
+}
+NVN(nvnCommandBufferCopyTextureToTexture, "iiiiiiii") {       // (cmd, src, srcView, srcRegion, dst, dstView, dstRegion, flags)
+    TexRef t[2] = {{0}};
+    tex_ref(&t[0], (uint32_t)A(1), (uint32_t)A(2), (uint32_t)A(3));
+    tex_ref(&t[1], (uint32_t)A(4), (uint32_t)A(5), (uint32_t)A(6));
+    CmdRec *r = record(c, CMD_COPY_TEXTURE_TO_TEXTURE, sizeof t, a);
+    memcpy(r->extra, t, sizeof t);
+}
+PLAIN(nvnCommandBufferCopyBufferToBuffer, "iLLii", CMD_COPY_BUFFER_TO_BUFFER)   // (cmd, src, dst, size, flags)
+NVN(nvnCommandBufferDownsample, "iii") {
+    TexRef t[2] = {{0}};
+    tex_ref(&t[0], (uint32_t)A(1), 0, 0);
+    tex_ref(&t[1], (uint32_t)A(2), 0, 0);
+    CmdRec *r = record(c, CMD_DOWNSAMPLE, sizeof t, a);
+    memcpy(r->extra, t, sizeof t);
+}
+// UpdateUniformBuffer(cmd, buffer address, buffer size, offset, data size, data)
+NVN(nvnCommandBufferUpdateUniformBuffer, "iLiiii") { record_copy(c, a, CMD_UPDATE_UNIFORM_BUFFER, 5, (uint32_t)A(4)); }
+
+// ---- synchronisation and the rest
+NVN(nvnCommandBufferFenceSync, "iiii") { record(c, CMD_FENCE_SYNC, 0, a); }
+PLAIN(nvnCommandBufferWaitSync, "ii", CMD_WAIT_SYNC)
+PLAIN(nvnCommandBufferBarrier, "ii", CMD_BARRIER)
+PLAIN(nvnCommandBufferReportCounter, "iiL", CMD_REPORT_COUNTER)                    // (cmd, counter, buffer address)
+NVN(nvnCommandBufferCallCommands, "iii") { record_copy(c, a, CMD_CALL, 2, (uint32_t)A(1) * 8); }
+NVN(nvnCommandBufferCopyCommands, "iii") { record_copy(c, a, CMD_CALL, 2, (uint32_t)A(1) * 8); }
+NVN(nvnCommandBufferInsertDebugMarker, "ii") { (void)c; (void)a; }
+NVN(nvnCommandBufferPushDebugGroup, "ii") { (void)c; (void)a; }
+NVN(nvnCommandBufferPopDebugGroup, "i") { (void)c; (void)a; }

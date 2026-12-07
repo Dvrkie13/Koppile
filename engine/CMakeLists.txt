@@ -43,6 +43,10 @@ add_library(koppile_rt STATIC
   runtime/fnrec.c
   runtime/nvn/formats.c
   runtime/nvn/tegra.c
+  runtime/nvn/abi.c
+  runtime/nvn/objects.c
+  runtime/nvn/cmdbuf.c
+  runtime/nvn/exec.c
 )
 target_include_directories(koppile_rt PUBLIC runtime)
 target_compile_options(koppile_rt PRIVATE ${KOPPILE_C_FLAGS})

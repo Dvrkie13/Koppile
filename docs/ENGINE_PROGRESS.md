@@ -174,6 +174,26 @@ services on the way logged.
   40 s run on an RX 9060 XT showed 1,200 frames while the game ran its loop. `KOPPILE_HEADLESS=1` opens no window.
   Closing the window ends the process. SDL3 comes from the static build the old build's tools make in
   `build/deps/sdl3-mingw` (its source's Vulkan headers too).
-- Next: the NVN object layer (devices, pools, buffers, textures, samplers, programs, command buffers) recording
-  real commands, then the Vulkan backend and the Maxwell shader translator, following LAS Recomp's runtime/nvn
-  (MIT; its 64-bit object layouts and calling convention need the 32-bit ones).
+- Step 2, the NVN object layer (`runtime/nvn/objects.c`, `cmdbuf.c`, adapted from LAS Recomp's; `abi.c`, `exec.c`):
+  devices, queues, syncs, memory pools, buffers, textures, samplers, texture and sampler pools, programs, the window
+  and the state objects are real objects now, and command buffers record real commands.
+  - The 32-bit calling convention: hard-float AAPCS-VFP. Floats arrive in s0.. (SetLineWidth's r1 holds junk); 64-bit
+    arguments (buffer addresses, texture handles, command handles, timeouts) take an even register pair or 8-aligned
+    stack (BindVertexBuffer: cmd r0, index r1, address r2:r3, size on the stack); size_t and ptrdiff_t are 32-bit.
+    Each procedure is declared with a signature string ("iiLL") and its arguments decoded into LAS Recomp's shape (a
+    list of integer arguments and one of floats), so its procedure bodies carry over. Pointer arrays in arguments and
+    structs (render targets, window textures) are 4 bytes an entry; NVNshaderData and the Ext form are both 16 bytes a
+    stage here (LAS's 64-bit Ext is 24: that difference crashed the first run).
+  - Command memory: the game hands each command buffer a slice of a ring sized for NVN's compact commands, and LAS's
+    whole records (80 bytes and up) ran it out within a minute. Each command now takes an 8-byte token in the game's
+    memory, and its record lives on the host, found by the token's address.
+  - Presents keep the console's pace: the window's present interval (2 here: 30 FPS) in 60 Hz frames, by a
+    high-resolution timer; when the game falls behind the schedule restarts (no catching up).
+  - Checked: 90 s runs with the test script, no crash, no out-of-memory, 27-30 presents a second. The game submits one
+    list a frame with 1 to 9 draws so far (`[nvn] present` lines; `KOPPILE_NVN_LOG_MAX=1` logs each busiest frame,
+    `KOPPILE_NVN_LOG_MEM=1` each command memory hand-over). Worker threads record bigger lists (instanced draws) that
+    no submitted list reaches yet: to follow once frames are visible.
+  - Procedures not written yet still answer neutrally; the first call of one is logged with "not implemented yet"
+    (none on the way to the title screen so far).
+- Next: the Vulkan backend (textures from guest memory, render targets, clears, draws) and the Maxwell shader
+  translator, following LAS Recomp's runtime/nvn/vulkan and maxwell (shaderc from the Vulkan SDK).

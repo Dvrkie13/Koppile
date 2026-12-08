@@ -165,5 +165,6 @@ void backend_present(NvnTexture *tex, uint32_t guest_tex, int interval);   // in
 void render_execute(uint32_t handle);
 void render_present(NvnTexture *tex);
 void render_texture_written(NvnTexture *tex);   // the CPU wrote its texels (WriteTexels): upload again
+void render_range_written(uint32_t addr, uint32_t size);   // the CPU wrote guest memory (FlushMappedRange): textures there upload again
 uint32_t nvn_window_origin(void);               // 0 lower left, 1 upper left (objects.c)
 uint32_t nvn_depth_mode(void);                  // 0 near is -w, 1 near is 0

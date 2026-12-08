@@ -3,8 +3,8 @@
 The plan is `docs/settings/KOPPILE_OWN_ENGINE_PLAN.md`; how the engine is built is `docs/ENGINE_ARCH.md`. Newest
 entries at the bottom of each milestone. Numbers are from the player's 1.1.3 exefs (main build ID d467f5ad…).
 
-**Next run: start with** M4 movies: findings and the chosen approach (`movie::` HLE on Media Foundation) are in
-"M4: Movies" at the end; then hid (keyboard, real pads). Audio output is done (see "M4: Audio output" at
+**Next run: start with** M4 hid (keyboard, real pads, our remapping), then saves both ways. Movies play (see
+"Movies played" at the end: the stage page preview in correct colour; a 3D-LUT render-target bug fixed on the way). Audio output is done (see "M4: Audio output" at
 the end: proven by a WAV dump and the game's Aux counters; how it sounds needs the owner's ears). M3 is closed: see
 "M3 close-out". The two intermittent boot hangs (M3 step 5, last bullets) are still open, if they keep costing reruns. How to
 run things:
@@ -535,7 +535,7 @@ difference, share of pixels within 8 / 24 levels, brightness, colour shift; writ
 - Next in M4: movies (nvhost-nvdec / OpenH264: the stage page's preview shows the "Movie" stand-in), then the
   keyboard and real pads (hid), then saves both ways (old -> engine is done: M3 step 5).
 
-### Movies: findings and the chosen approach (2026-12-08, not started)
+### Movies: findings and the chosen approach (2026-12-08; done, see "Movies played" below)
 
 - The romfs has 146 movies, all MP4 (H.264 + AAC presumably; `CMCmn/movie/`, e.g. `HowToOperate/*.mp4`).
 - main imports the SDK's `movie::` library (in subsdk0: Android NuPlayer/stagefright, FDK AAC, Hantro `h264bsd*`, and
@@ -559,3 +559,34 @@ difference, share of pixels within 8 / 24 levels, brightness, colour shift; writ
   read the `MediaData` keys the game asks for after `GetOutputFormat`), then hook the 24 imports through
   `engine/tools/patches.py` HOOKS / `rt_hook`. Proof: a frame dump of the stage page preview against the old
   build's (which plays it through its NVDEC path).
+
+### Movies played (2026-12-08)
+
+- `runtime/movie.c`: `movie::Decoder`'s constructor is replaced (`dispatch_override`); an AVC decoder gets our vtable
+  (19 slots, read from subsdk0) and a host slot; everything else (Extractor demuxing, AAC, MediaData, Buffer) stays the
+  game's. Decoding: Windows' H.264 MFT (`CLSID_CMSH264DecoderMFT`, low latency), NV12 out, packed to stride = width with
+  UV at width * height (what the game's `GetOutputFormat` keys say). The stream has no SPS / PPS of its own, so the
+  avcC box is read from the MP4 named in `Extractor::SetDataSource` (also hooked) and put before the first input.
+  Missing Media Foundation (Windows N) is logged once; the game keeps its "Movie" stand-in.
+- How the game shows a frame: it copies our NV12 out of its own heap buffers (345,600 bytes for 640x360) into two
+  block-linear textures with `CopyBufferToTexture` (Y R8 640x360, UV RG8 320x180 at +0x3C200 in its virtual pool),
+  converts to RGBA in a draw (cb 1.164 = BT.601), then runs a screen effect that samples an **8x8x8 colour-grading LUT**.
+- The bug that made the preview blue/red: the game draws each LUT in one pass with **8 colour targets, one depth slice
+  of the 3D texture each** (view min_layer 0..7, pool flags 0xa1: GPU only). We gave every target the whole-volume 3D
+  view, so the LUT stayed uninitialised memory (0xffffffff, 1, 0x200...). Fix (`nvn/vk.c`): a 3D image as a target is a
+  one-slice 2D-array view (`2D_ARRAY_COMPATIBLE` was already set); sampling a 3D image is always a 3D view.
+- Also in: `nvnMemoryPoolMapVirtual` maps a physical pool at virtual offset 0 onto its storage (the movie planes and
+  many render targets live in the 47.5 MB virtual pool; other mappings are logged); `FlushMappedRange` re-uploads CPU
+  textures in the range. Trace aids: `KOPPILE_VK_TRACE` now prints copies (`copy buffer ... -> texture`, copy strides)
+  and texture flags / stride.
+- **Proof** (stage page route `50:l+r;56:l+r;62:down;64:left;66:a;70:a;80:a;95:a`, dumps at presents 3060 / 3200):
+  the MisPoko_00 preview plays in correct colour with the game's faint scanline effect, and moves between dumps (vines
+  at 3060, the gold nugget and Pikmin at 3200). `KOPPILE_VK_DUMP_RT` + `KOPPILE_VK_PROBE_TEX=276fd000,27739200`
+  showed the Y and UV planes and the converted RGBA frame clean before the fix, which located the bug in the LUT pass.
+- **No regression in play** from the 3D-target change (in-game grading LUTs are drawn the same way, ~3,000 LUT textures
+  made by the time the stage page opens): Mission stage 1 diffed against the old build at the same timer value:
+  p3780 (06:48) vs `clean_mission` (06:47) mad 5.8, 94.5% within 24, brightness 93.5 / 93.7; p3960 (06:42) vs `t30c`
+  (06:42) mad 6.0, 94.5%, 96.6 / 96.9. Brightness is now within 0.3 (at close-out 0.5 and 0.7). The Story area was
+  not re-diffed.
+- Not checked: movie audio (AAC is the game's own decoder through the audio renderer; not listened to), the other
+  145 movies (only `MisPoko_00` was played), the old build's preview frame for a side by side.

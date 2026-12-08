@@ -139,9 +139,36 @@ NVN(nvnMemoryPoolMap, "i") { NvnPool *p = HOST(NvnPool, A(0)); RET(p ? p->storag
 NVN(nvnMemoryPoolGetBufferAddress, "i") { NvnPool *p = HOST(NvnPool, A(0)); RET(p ? p->storage : 0); }
 NVN(nvnMemoryPoolGetSize, "i") { NvnPool *p = HOST(NvnPool, A(0)); RET(p ? p->size : 0); }
 NVN(nvnMemoryPoolGetFlags, "i") { NvnPool *p = HOST(NvnPool, A(0)); RET(p ? p->flags : 0); }
-NVN(nvnMemoryPoolFlushMappedRange, "iii") { (void)c; (void)a; }
+// The CPU wrote [offset, +size) of a pool (the movie planes are written this way, each frame): textures there upload again.
+NVN(nvnMemoryPoolFlushMappedRange, "iii") {
+    (void)c;
+    NvnPool *p = HOST(NvnPool, A(0));
+    if (p && p->storage) render_range_written(p->storage + (uint32_t)A(1), (uint32_t)A(2));
+}
 NVN(nvnMemoryPoolInvalidateMappedRange, "iii") { (void)c; (void)a; }
-NVN(nvnMemoryPoolMapVirtual, "iii") { (void)a; RET(1); }
+// MapVirtual(pool, count, NVNmappingRequest *): requests of 0x28 bytes: physical pool (+0), its offset (+8),
+// virtual offset (+0x10), size (+0x18), storage class (+0x20). The game maps one physical pool at offset 0 of its
+// virtual pool (47.5 MB, at boot); the movie planes and many render targets live there. A virtual pool mapped from
+// offset 0 gets the physical pool's guest storage, so its textures read what the CPU writes through the physical one.
+// shortcut: one contiguous mapping from virtual offset 0; anything else is logged and left without storage.
+NVN(nvnMemoryPoolMapVirtual, "iii") {
+    NvnPool *p = HOST(NvnPool, A(0));
+    for (uint32_t i = 0; p && i < (uint32_t)A(1); i++) {
+        uint32_t req = (uint32_t)A(2) + i * 0x28;
+        uint32_t phys_obj = G(uint32_t, req, 0);
+        NvnPool *phys = phys_obj ? HOST(NvnPool, phys_obj) : NULL;
+        uint32_t poff = G(uint32_t, req, 8), voff = G(uint32_t, req, 0x10), size = G(uint32_t, req, 0x18);
+        if (phys && phys->storage && voff == 0 && !p->storage) {
+            p->storage = phys->storage + poff;
+            LOG("[nvn] virtual pool %08x mapped onto %08x + %#x (%#x bytes)\n", (uint32_t)A(0), phys->storage, poff, size);
+        } else {
+            static int n;
+            if (n++ < 8) LOG("[nvn] MapVirtual %08x: %#x bytes at %#x from %08x + %#x not mapped\n", (uint32_t)A(0), size,
+                             voff, phys ? phys->storage : 0, poff);
+        }
+    }
+    RET(1);
+}
 
 // ================================================================== buffers
 // Builder: device@0 pool@8 offset@0x10 size@0x18. Buffer: address@0 pool@8 offset@0x10 size@0x18 id@0x20

@@ -21,6 +21,9 @@ are listed in the README's Credits.
   ADPCM / PCM decoding, the wave buffer walk, resampling, biquads, mix routing and the RequestUpdate parsing and reply,
   from `runtime/services/audio.c`, which is modelled on Ryujinx's AudioRenderer: see the Ryujinx entry below; changed
   for 32-bit guest addresses and Windows timing; the Aux effect is Koppile's own).
+- Following its design, with its copyright line in the file: `engine/runtime/movie.c` (`movie::` decoder objects answered
+  by the host: input / output slots, a pending queue, backpressure, events cleared on Stop; from `runtime/hle/movie.c`;
+  the 32-bit layouts and the Media Foundation decode are Koppile's own).
 - Following its design, with its copyright line in the file: `engine/runtime/input.c` (replacing the SDK's `GetNpadState` functions, from
   `runtime/hle/input.c`).
 - Following its design, with its copyright line in each file: `engine/tools/gen.py` (the generator's shape),

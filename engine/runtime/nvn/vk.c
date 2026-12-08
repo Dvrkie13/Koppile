@@ -540,6 +540,7 @@ static TexBk *tex_bk(NvnTexture *t) {
 }
 
 static VkImageViewType view_type(TexBk *b, int textype) {
+    if (b->is3d) return VK_IMAGE_VIEW_TYPE_3D;                 // (2D-array views of a 3D image are for targets only)
     switch (textype) {
     case TEXTYPE_1D: return VK_IMAGE_VIEW_TYPE_1D;
     case TEXTYPE_1D_ARRAY: return VK_IMAGE_VIEW_TYPE_1D_ARRAY;
@@ -553,12 +554,15 @@ static VkImageViewType view_type(TexBk *b, int textype) {
 
 static VkImageView get_view(TexBk *b, VkImageViewType type, VkFormat fmt, uint32_t lv0, uint32_t nlv, uint32_t ly0,
                             uint32_t nly, VkComponentMapping sw, VkImageAspectFlags aspect) {
-    if (b->is3d && type != VK_IMAGE_VIEW_TYPE_3D) { type = VK_IMAGE_VIEW_TYPE_3D; ly0 = 0; nly = 1; }
+    // A 3D image: sampled whole; as a target, one depth slice through a 2D-array view (the game draws its 8x8x8
+    // colour-grading LUTs with 8 targets, one slice each).
+    if (b->is3d && type != VK_IMAGE_VIEW_TYPE_3D && type != VK_IMAGE_VIEW_TYPE_2D_ARRAY) { type = VK_IMAGE_VIEW_TYPE_3D; ly0 = 0; nly = 1; }
     if (!b->is3d && type == VK_IMAGE_VIEW_TYPE_3D) type = VK_IMAGE_VIEW_TYPE_2D;
     if (type == VK_IMAGE_VIEW_TYPE_2D || type == VK_IMAGE_VIEW_TYPE_1D) nly = 1;
     if (type == VK_IMAGE_VIEW_TYPE_CUBE) nly = 6;
     if (type == VK_IMAGE_VIEW_TYPE_CUBE_ARRAY) nly -= nly % 6;
-    if (ly0 + nly > (b->is3d ? 1 : b->layers)) { ly0 = 0; nly = b->is3d ? 1 : b->layers; }
+    uint32_t nlayer = !b->is3d ? b->layers : type == VK_IMAGE_VIEW_TYPE_3D ? 1 : (b->d >> lv0) ? b->d >> lv0 : 1;
+    if (ly0 + nly > nlayer) { ly0 = 0; nly = type == VK_IMAGE_VIEW_TYPE_2D_ARRAY && b->is3d ? 1 : nlayer; }
     if (lv0 >= b->levels) lv0 = b->levels - 1;
     if (!nlv || lv0 + nlv > b->levels) nlv = b->levels - lv0;
     uint32_t key[6] = {(uint32_t)type, (uint32_t)fmt, lv0 | nlv << 8 | (uint32_t)aspect << 16, ly0 | nly << 16,
@@ -624,7 +628,7 @@ static VkImageView target_view(NvnTexture *t, const NvnTextureView *v, TexBk **o
     b->gpu = 1;
     b->uploaded = 1;
     uint32_t lv = v &&(v->setmask & 1) ? v->base_level : 0, ly = v && (v->setmask & 2) ? v->min_layer : 0;
-    return get_view(b, b->is3d ? VK_IMAGE_VIEW_TYPE_3D : VK_IMAGE_VIEW_TYPE_2D, b->fmt, lv, 1, ly, 1, IDENTITY, b->aspect);
+    return get_view(b, b->is3d ? VK_IMAGE_VIEW_TYPE_2D_ARRAY : VK_IMAGE_VIEW_TYPE_2D, b->fmt, lv, 1, ly, 1, IDENTITY, b->aspect);
 }
 
 static void pass_end(void);
@@ -671,6 +675,20 @@ static void upload(NvnTexture *t, TexBk *b) {
 
 void render_texture_written(NvnTexture *t) {
     if (t && t->backend) { TexBk *b = t->backend; b->uploaded = 0; b->gpu = 0; }
+}
+
+// Textures the CPU fills (not the GPU) overlapping [addr, +size) upload again before their next use. Runs on the
+// game's thread while the renderer may add aliases: entries are only ever pushed at a bucket's head, so a walk sees
+// a consistent list.
+void render_range_written(uint32_t addr, uint32_t size) {
+    if (!size) return;
+    uint64_t lo = addr, hi = (uint64_t)addr + size;
+    for (int i = 0; i < ALIAS_N; i++)
+        for (Alias *a = g_alias[i]; a; a = a->next) {
+            if (a->addr >> 63 || a->b->gpu || !a->b->uploaded) continue;
+            uint64_t end = a->addr + tegra_total_size(&a->t->layout);
+            if (a->addr < hi && end > lo) a->b->uploaded = 0;
+        }
 }
 
 // ================================================================== samplers
@@ -1723,11 +1741,21 @@ static void trace(const CmdRec *r) {
         uint64_t h = *(const uint64_t *)r->extra;
         uint32_t tic = (uint32_t)(h & 0xFFFFF);
         NvnTexture *t = h && st.tpool && tic < (uint32_t)st.tpool->count ? ((NvnTexEntry *)st.tpool->entries)[tic].tex : NULL;
-        LOG("[trace] textures stage %llu first %llu count %llu: %llx = %ux%u fmt %#x at %08llx image %p\n", (unsigned long long)r->x[0],
+        LOG("[trace] textures stage %llu first %llu count %llu: %llx = %ux%u fmt %#x at %08llx image %p flags %#x stride %llu\n", (unsigned long long)r->x[0],
             (unsigned long long)r->x[1], (unsigned long long)r->x[2], (unsigned long long)h, t ? t->width : 0, t ? t->height : 0,
-            t ? t->format : 0, t ? (unsigned long long)t->addr : 0ull, t ? t->backend : NULL);
+            t ? t->format : 0, t ? (unsigned long long)t->addr : 0ull, t ? t->backend : NULL, t ? t->flags : 0,
+            t ? (unsigned long long)t->stride : 0ull);
         break;
     }
+    case CMD_COPY_BUFFER_TO_TEXTURE: {
+        const TexRef *d = (const TexRef *)r->extra;
+        NvnTexture *t = (NvnTexture *)(uintptr_t)d->tex;
+        LOG("[trace] copy buffer %08llx -> %ux%u fmt %#x at %08x region %d %d %d %dx%dx%d, strides %u %u\n", (unsigned long long)r->x[0],
+            t ? t->width : 0, t ? t->height : 0, t ? t->format : 0, t ? t->addr : 0, d->region[0], d->region[1], d->region[2],
+            d->region[3], d->region[4], d->region[5], g_copy_stride[0], g_copy_stride[1]);
+        break;
+    }
+    case CMD_SET_COPY_STRIDES: LOG("[trace] copy strides %llu %llu\n", (unsigned long long)r->x[0], (unsigned long long)r->x[1]); break;
     case CMD_CLEAR_COLOR: { const float *f = (const float *)r->extra; LOG("[trace] clear color %llu: %g %g %g %g mask %llx\n", (unsigned long long)r->x[0], f[0], f[1], f[2], f[3], (unsigned long long)r->x[2]); break; }
     case CMD_CLEAR_TEXTURE: {
         typedef struct { uint64_t tex; NvnTextureView view; uint8_t has_view; int32_t region[6]; float color[4]; } ClearTexRec;

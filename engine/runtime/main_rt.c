@@ -42,6 +42,7 @@ struct NvnTexture;
 __attribute__((weak)) void render_execute(uint32_t handle) { (void)handle; }
 __attribute__((weak)) void render_present(struct NvnTexture *tex) { (void)tex; }
 __attribute__((weak)) void render_texture_written(struct NvnTexture *tex) { (void)tex; }
+__attribute__((weak)) void render_range_written(uint32_t addr, uint32_t size) { (void)addr; (void)size; }
 
 // Hook sites (engine/tools/patches.py HOOKS): 0 = run the original instruction.
 __attribute__((weak)) int rt_hook(Cpu *c, uint32_t site) { (void)c; (void)site; return 0; }

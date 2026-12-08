@@ -39,6 +39,7 @@ add_library(koppile_rt STATIC
   runtime/acc.c
   runtime/time.c
   runtime/audio.c
+  runtime/movie.c
   runtime/input.c
   runtime/fnrec.c
   runtime/nvn/formats.c
@@ -49,6 +50,7 @@ add_library(koppile_rt STATIC
   runtime/nvn/exec.c
 )
 target_include_directories(koppile_rt PUBLIC runtime)
+target_link_libraries(koppile_rt PUBLIC mfplat mfuuid ole32)   # movie.c: Media Foundation's H.264 decoder
 target_compile_options(koppile_rt PRIVATE ${KOPPILE_C_FLAGS})
 
 # The window and Vulkan (runtime/gfx/): SDL3 (zlib), the static build the old build's tools make in build/deps, and

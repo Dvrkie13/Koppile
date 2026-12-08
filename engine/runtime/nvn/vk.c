@@ -942,10 +942,13 @@ static ShMod *shader(const NvnShaderStage *ss, int stage, const ShaderKey *key) 
         if (o) { fputs(m->si->msl, o); fclose(o); }
     }
     const char *src = m->si->msl;
-    char *over = NULL;                                         // build/tmp/override/<name>.glsl replaces it (debugging)
-    {
+    uint32_t hash = 2166136261u;                               // FNV-1a of the translation: stays put when the code moves
+    for (const char *c = src; *c; c++) hash = (hash ^ (uint8_t)*c) * 16777619u;
+    char *over = NULL;                    // build/tmp/override/<name>.glsl or <hash>.glsl replaces it (debugging)
+    for (int k = 0; k < 2 && !over; k++) {
         char path[96];
-        snprintf(path, sizeof path, "build/tmp/override/%s.glsl", name);
+        if (k) snprintf(path, sizeof path, "build/tmp/override/%08x.glsl", hash);
+        else snprintf(path, sizeof path, "build/tmp/override/%s.glsl", name);
         FILE *o = fopen(path, "rb");
         if (o) {
             fseek(o, 0, SEEK_END);
@@ -953,6 +956,7 @@ static ShMod *shader(const NvnShaderStage *ss, int stage, const ShaderKey *key) 
             fseek(o, 0, SEEK_SET);
             over = calloc(1, (size_t)n + 1);
             if (over && fread(over, 1, (size_t)n, o) == (size_t)n) { src = over; LOG("[vk] %s: using %s\n", name, path); }
+            else { free(over); over = NULL; }
             fclose(o);
         }
     }
@@ -968,7 +972,7 @@ static ShMod *shader(const NvnShaderStage *ss, int stage, const ShaderKey *key) 
     m->ok = 1;
     g_nshaders++;
     if (getenv("KOPPILE_VK_LOG_SHADERS"))
-        LOG("[vk] %s: %u instructions, cbufs %#x, %d textures%s\n", name, m->si->num_insts, m->si->cbuf_mask, m->si->ntex,
+        LOG("[vk] %s (%08x): %u instructions, cbufs %#x, %d textures%s\n", name, hash, m->si->num_insts, m->si->cbuf_mask, m->si->ntex,
             m->si->uses_gmem ? ", global memory" : "");
     return m;
 }

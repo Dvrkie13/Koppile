@@ -305,7 +305,7 @@ services on the way logged.
   **1,318 samples in 113 functions, 0 mismatches** (`fntest.py --recorded`), so the hot functions lift correctly; a
   thread race or an HLE answer is the likelier cause. Next: find the culling test (the camera frustum check that
   feeds the colour pass list) and watch its inputs with `KOPPILE_PEEK`.
-- **Puddle**: drawn by pass "rt 033/035" of the frame (two 11x11 grids, 600 indices, `vs_80dd5000`, fragments
+- **Puddle**: explained, see "Puddle explained" below (the next lines are the first, partly wrong, write-up). Drawn by pass "rt 033/035" of the frame (two 11x11 grids, 600 indices, `vs_80dd5000`, fragments
   `80dd5600` / `80db0700`; addresses move a little between runs) into a 640x360 RGB10A2 mask cleared to white. The
   fragment shader does its own depth test: 4 raw taps of the scene depth (format 0x34, the main pass's depth image,
   same `VkImage`) times `cb1[0][0]` (0.9999) against the water's depth. Ours keeps the water over the whole grid (a
@@ -352,3 +352,40 @@ services on the way logged.
 - Result: title **29.9 presents a second** (was 19.5), the picture unchanged; the title is up at ~7-9 s (was ~11 s;
   the old build ~4 s). Mission stage 1: 30 a second, recording 5.7 ms a present (was 6.4). The timed input script
   reaches the stage later in present numbers now (the stage runs from ~present 3500).
+
+### Puddle explained (2026-12-08; not a bug on our side as far as the game's numbers go)
+
+- What the old build shows under the Onion: a dark disc with light grid lines and reflections, partly over the Onion's
+  shadow. Ours shows the plain shadow there.
+- The water layer is rt 035 (640x360 RGB10A2, cleared to (1,1,1,0)), composited over the scene with
+  SRC_ALPHA / ONE_MINUS_SRC_ALPHA, so its mask is its alpha. Measured with debug shader overrides (alpha and
+  intermediate values written as colour, then `KOPPILE_VK_DUMP_RT`):
+  - Of the two 600-index grid draws only the second (`fs_80db0700`) reaches the target: the two grids are the same
+    11x11 plane with opposite winding (decoded half-float vertices), the first faces down and is culled from above,
+    as it would be on hardware (cull back, front CCW; the 558 other cull-back draws of the frame render right).
+  - The second writes alpha 0 over its whole footprint: all four scene-depth taps are in front of the water and the
+    depth fade is 0. The earlier note "keeps the water over the whole grid" was read from RGB dumps without alpha.
+  - Linearised scene depth (n 1, f 10000 from cb6[1]) against the water's own view depth: the ground is 10-20 units
+    in front of the water plane everywhere the grid is drawn, and the depth image is the real scene (terrain and
+    vines visible in it). So the shader's test is right to hide the water there.
+  - Where the grid is: world position written as colour. Model matrix (stage 0 slot 4) scale 6.5, centre
+    (-445, 22, -430); vertices -50..50, so cells of 65 units. On screen only the grid's far edge shows (relative
+    z +101..+325, lower right of the screen); its centre is off-screen toward the camera and the spot under the Onion
+    lies beyond the far edge. The old build's disc is outside this footprint and its cells are about 6x smaller.
+- Conclusion: with the game's own matrix and vertices (both from lifted code; the recorded-input replay has 0
+  mismatches), this grid can't reach the Onion, and where it does reach the water is correctly hidden. The old build's
+  disc can't be this grid drawn with these numbers, so it is most likely an old-build artifact. Not proven: that
+  needs a hardware capture of this spot (listed under Blocked).
+- New aid: a shader override can be named by the FNV-1a hash of its translation, `build/tmp/override/<hash>.glsl`
+  (`KOPPILE_VK_LOG_SHADERS=1` logs each shader's hash), so it survives the shader moving between runs. Hash the
+  translation with LF line ends (`KOPPILE_VK_DUMP_SHADER` files are written with CRLF).
+- Seen again tonight: the intermittent boot that stays on the black loading screen (7 draws a present), 1 run in 9.
+  And the wall-clock input script landed differently once (3,222 draws, black frame at present 4000): runs that use
+  `KOPPILE_INPUT` routes should check where they ended up before reading dumps.
+
+## Blocked
+
+- **Mission stage 1 puddle (M3)**: needs a reference capture from hardware (or a trusted emulator) of the Onion's
+  landing spot in Tropical Wilds, Mission stage 1, to confirm the old build's dark disc is an artifact. Tried:
+  everything under "Puddle explained". Our renderer follows the game's numbers; nothing left to fix without a
+  reference.

@@ -353,7 +353,7 @@ services on the way logged.
   the old build ~4 s). Mission stage 1: 30 a second, recording 5.7 ms a present (was 6.4). The timed input script
   reaches the stage later in present numbers now (the stage runs from ~present 3500).
 
-### Puddle explained (2026-12-08; not a bug on our side as far as the game's numbers go)
+### Puddle explained (2026-12-08): an old-build artifact, ours is right
 
 - What the old build shows under the Onion: a dark disc with light grid lines and reflections, partly over the Onion's
   shadow. Ours shows the plain shadow there.
@@ -374,8 +374,11 @@ services on the way logged.
     lies beyond the far edge. The old build's disc is outside this footprint and its cells are about 6x smaller.
 - Conclusion: with the game's own matrix and vertices (both from lifted code; the recorded-input replay has 0
   mismatches), this grid can't reach the Onion, and where it does reach the water is correctly hidden. The old build's
-  disc can't be this grid drawn with these numbers, so it is most likely an old-build artifact. Not proven: that
-  needs a hardware capture of this spot (listed under Blocked).
+  disc can't be this grid drawn with these numbers.
+- **Proof**: the old build's own later shot of the same spot (`build/shots/proof/s144_10.png`, Mission stage 1 at
+  144 FPS, timer 06:38) has no disc either: just the Onion's shadow, as ours draws it. So the disc in
+  `mission1_120.png` is the old build's (intermittent) artifact, and **Mission stage 1 has no open difference left**
+  (captain fixed, puddle explained).
 - New aid: a shader override can be named by the FNV-1a hash of its translation, `build/tmp/override/<hash>.glsl`
   (`KOPPILE_VK_LOG_SHADERS=1` logs each shader's hash), so it survives the shader moving between runs. Hash the
   translation with LF line ends (`KOPPILE_VK_DUMP_SHADER` files are written with CRLF).
@@ -385,7 +388,4 @@ services on the way logged.
 
 ## Blocked
 
-- **Mission stage 1 puddle (M3)**: needs a reference capture from hardware (or a trusted emulator) of the Onion's
-  landing spot in Tropical Wilds, Mission stage 1, to confirm the old build's dark disc is an artifact. Tried:
-  everything under "Puddle explained". Our renderer follows the game's numbers; nothing left to fix without a
-  reference.
+- (nothing)

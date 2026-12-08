@@ -115,6 +115,31 @@ static void hid_states_fullkey(Cpu *c) {
     c->r[0] = (uint32_t)count;
 }
 
+// SixAxisSensorState (0x60 bytes): s64 delta time, s64 sampling number, float3 acceleration, angular velocity, angle,
+// float3x3 direction (+0x34), u32 attributes (+0x58, bit 0 connected). Without this the SDK reads hid's empty shared
+// memory and leaves the caller's struct as it was: the game builds the captain's matrix from that stack garbage (NaN).
+// shortcut: a controller lying still (identity direction, no gravity), until there is real motion input.
+static void six_fill(uint8_t *s) {
+    memset(s, 0, 0x60);
+    int64_t dt = 5000000, n = InterlockedIncrement64(&g_sampling);   // 5 ms in ns
+    memcpy(s, &dt, 8);
+    memcpy(s + 8, &n, 8);
+    static const float dir[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
+    memcpy(s + 0x34, dir, sizeof dir);
+    uint32_t attr = 1;
+    memcpy(s + 0x58, &attr, 4);
+}
+// GetSixAxisSensorState(State *out, const SixAxisSensorHandle &h)
+static void hid_six_state(Cpu *c) { six_fill(rt_mem + c->r[0]); }
+// GetSixAxisSensorStates(State *out, int count, const SixAxisSensorHandle &h) -> count written
+static void hid_six_states(Cpu *c) {
+    int count = (int)c->r[1];
+    if (count > 16) count = 16;
+    if (count < 1) { c->r[0] = 0; return; }
+    for (int i = 0; i < count; i++) six_fill(rt_mem + c->r[0] + i * 0x60);
+    c->r[0] = (uint32_t)count;
+}
+
 static void hook(const char *name, GuestFn fn) {
     uint32_t a = loader_find_symbol("sdk", name);
     if (!a || !dispatch_override(a, fn)) LOG("[input] %s: not found, left as it is\n", name);
@@ -132,4 +157,6 @@ void input_init(void) {
     hook("_ZN2nn3hid12GetNpadStateEPNS0_16NpadJoyDualStateERKj", hid_state_other);
     hook("_ZN2nn3hid12GetNpadStateEPNS0_16NpadJoyLeftStateERKj", hid_state_other);
     hook("_ZN2nn3hid12GetNpadStateEPNS0_17NpadJoyRightStateERKj", hid_state_other);
+    hook("_ZN2nn3hid21GetSixAxisSensorStateEPNS0_18SixAxisSensorStateERKNS0_19SixAxisSensorHandleE", hid_six_state);
+    hook("_ZN2nn3hid22GetSixAxisSensorStatesEPNS0_18SixAxisSensorStateEiRKNS0_19SixAxisSensorHandleE", hid_six_states);
 }

@@ -297,7 +297,7 @@ services on the way logged.
 
 ### Mission stage 1 differences (2026-12-07, both time-boxed; open)
 
-- **Captain**: intermittent. In some runs he vanishes 10-20 s into the stage, in others (same input) he stays to
+- **Captain**: fixed, see "Captain fixed" below. As first written up: intermittent. In some runs he vanishes 10-20 s into the stage, in others (same input) he stays to
   present 4400; neither the A press, a traced frame's stall nor idling triggers it reliably. When he is gone, his
   draws (index counts 3660/4146 body, 672, 420, 1140) are still submitted to the shadow pass (depth only) but not to
   the 1280x720 colour pass: the game's camera culling drops him, decided on the CPU (no GPU readback: no copies to
@@ -321,6 +321,25 @@ services on the way logged.
 - `fntest.py` now finds numpy and Unicorn in `D:\pylib` as `difftest.py` does.
 - Aids: `KOPPILE_VK_TRACE=n,m,...` traces several presents; the trace shows all 18 uniform slots, the depth target of
   each render-target set and each draw's `cb1` (compiler constants).
+
+### Captain fixed (2026-12-07)
+
+- Cause: the gyro. Each frame the game calls `nn::hid::GetSixAxisSensorState` into a stack struct and builds a
+  rotation from its `direction` (3x3 at +0x34, `f_08cafedc` -> `f_08cb81b0`). We replaced the Npad state calls but
+  not the six-axis ones, so the SDK read hid's empty shared memory and left the struct as it was: stack garbage
+  (old pointers and return addresses). Most frames the garbage happened to be harmless floats; when it held large
+  values, squaring overflowed, a normalisation made NaN, and the NaN reached the captain's joint matrices
+  (`f_08fc29d0`). His bounding sphere's centre went NaN, the camera test (`f_088a4318`, through `f_08897104`) set his
+  hidden-in-viewport-0 bit every frame from then on, and the shadow pass (other viewport) still drew him. That is
+  why it was intermittent: it depended on what an earlier call left on the stack.
+- Fix: `input.c` replaces `GetSixAxisSensorState` / `GetSixAxisSensorStates` and writes a controller lying still
+  (identity direction, zero rates, connected). `shortcut:` no gravity and no motion until there is real input.
+- Checked: 3 Mission runs with the earlier debug wrappers, no NaN and the hidden bit never set to present 5500; a
+  clean build's run shows him at presents 3600 and 5000 (`docs/engine_shots/mission1_fix_present5000.png`, local).
+- Found with: a wrapper on the hidden-bit setter (caller and its sphere), a hardware data breakpoint on his matrix
+  (the writer), unmasked SSE invalid-operation traps with host stacks (where the NaN is born), then an entry/exit
+  dump of that function. These were temporary and are not kept. Kept: `KOPPILE_NVN_DRAW_STACK=<index count>`
+  (with `KOPPILE_NVN_DRAW_STACK_MAX`, default 64) logs who recorded indexed draws of that count.
 
 ### Title at 30 (2026-12-07)
 

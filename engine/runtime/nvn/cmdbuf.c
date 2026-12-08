@@ -303,15 +303,48 @@ NVN(nvnCommandBufferClearTextureui, "iiiiii") { clear_texture(c, a, 2); }
 // ---- draws: (cmd, mode, first, count) / (cmd, mode, type, count, index buffer, base vertex, base instance, instances)
 NVN(nvnCommandBufferDrawArrays, "iiii") { CmdRec *r = record(c, CMD_DRAW_ARRAYS, 0, a); r->x[3] = 0; r->x[4] = 1; }
 NVN(nvnCommandBufferDrawArraysInstanced, "iiiiii") { record(c, CMD_DRAW_ARRAYS, 0, a); }
+// KOPPILE_NVN_DRAW_STACK=<index count>: for the first 64 indexed draws of that count, log who recorded them: lr and
+// the stack words that look like return addresses (just after a BL/BLX in a module's code). A debugging aid.
+static void draw_stack(Cpu *c, NvnArgs *a) {
+    static long want = -1, max;                               // KOPPILE_NVN_DRAW_STACK_MAX: draws logged (64)
+    if (want < 0) {
+        const char *e = getenv("KOPPILE_NVN_DRAW_STACK"), *m = getenv("KOPPILE_NVN_DRAW_STACK_MAX");
+        want = e ? atol(e) : 0;
+        max = m ? atol(m) : 64;
+    }
+    if (!want || (uint32_t)A(3) != (uint32_t)want) return;
+    static volatile LONG n;
+    if (InterlockedIncrement(&n) > max) return;
+    MemRegion st;
+    kmem_query(c->r[13], &st);
+    char buf[640];
+    int len = snprintf(buf, sizeof buf, "[nvn] draw count %u cmd %08x lr %08x, stack:", (uint32_t)A(3), (uint32_t)A(0),
+                       c->r[14]);
+    for (uint32_t p = c->r[13], k = 0; p + 4 <= st.addr + st.size && p < c->r[13] + 0x1000 && k < 24; p += 4) {
+        uint32_t w = G(uint32_t, p, 0) & ~1u;
+        for (int i = 0; i < koppile_module_count; i++) {
+            const GameModule *m = koppile_modules[i];
+            if (w < m->text_lo + 4 || w >= m->text_hi) continue;
+            uint32_t ins = G(uint32_t, w - 4, 0);
+            if ((ins & 0x0F000000u) == 0x0B000000u || (ins & 0x0FFFFFF0u) == 0x012FFF30u || (ins >> 25) == 0x7D) {
+                len += snprintf(buf + len, sizeof buf - len, " %08x", w);
+                k++;
+            }
+        }
+    }
+    LOG("%s\n", buf);
+}
 NVN(nvnCommandBufferDrawElements, "iiiiL") {
+    draw_stack(c, a);
     CmdRec *r = record(c, CMD_DRAW_ELEMENTS, 0, a);
     r->x[4] = 0; r->x[5] = 0; r->x[6] = 1;                     // base vertex, base instance, instances
 }
 NVN(nvnCommandBufferDrawElementsBaseVertex, "iiiiLi") {
+    draw_stack(c, a);
     CmdRec *r = record(c, CMD_DRAW_ELEMENTS, 0, a);
     r->x[5] = 0; r->x[6] = 1;
 }
-NVN(nvnCommandBufferDrawElementsInstanced, "iiiiLiii") { record(c, CMD_DRAW_ELEMENTS, 0, a); }
+NVN(nvnCommandBufferDrawElementsInstanced, "iiiiLiii") { draw_stack(c, a); record(c, CMD_DRAW_ELEMENTS, 0, a); }
 PLAIN(nvnCommandBufferDrawArraysIndirect, "iiL", CMD_DRAW_ARRAYS_INDIRECT)
 PLAIN(nvnCommandBufferDrawElementsIndirect, "iiiLL", CMD_DRAW_ELEMENTS_INDIRECT)
 PLAIN(nvnCommandBufferDispatchCompute, "iiii", CMD_DISPATCH)

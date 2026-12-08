@@ -1282,6 +1282,10 @@ static void draw(uint32_t mode, int itype, uint32_t first, uint32_t count, uint6
                 const uint32_t *w = (const uint32_t *)(rt_mem + (uint32_t)r.addr);
                 LOG("[trace]   ubo stage %d slot %d: %08llx +%llu: %08x %08x %08x %08x %08x %08x %08x %08x %08x %08x %08x %08x\n", s, u,
                     (unsigned long long)r.addr, (unsigned long long)r.size, w[0], w[1], w[2], w[3], w[4], w[5], w[6], w[7], w[8], w[9], w[10], w[11]);
+                static int more = -1;                          // KOPPILE_VK_TRACE_UBO=<words>: also the rest, up to that many, as floats
+                if (more < 0) more = getenv("KOPPILE_VK_TRACE_UBO") ? atoi(getenv("KOPPILE_VK_TRACE_UBO")) : 0;
+                for (uint32_t i = 12; i < (uint32_t)more && i < r.size / 4; i += 4)
+                    LOG("[trace]     +%03x: %g %g %g %g\n", i * 4, *(const float *)&w[i], *(const float *)&w[i + 1], *(const float *)&w[i + 2], *(const float *)&w[i + 3]);
             }
     if (!pr) { skip(SKIP_PROG); return; }
     // textures may need uploading: before the pass begins (copies can't run inside it)
@@ -1297,9 +1301,12 @@ static void draw(uint32_t mode, int itype, uint32_t first, uint32_t count, uint6
             if (!t) continue;
             TexBk *b = tex_bk(t);
             if (b && !b->uploaded && !b->gpu) upload(t, b);
-            static long long probe_tex = -1;                   // KOPPILE_VK_PROBE_TEX=<hex address>: dump it when sampled
-            if (probe_tex < 0) probe_tex = getenv("KOPPILE_VK_PROBE_TEX") ? strtoll(getenv("KOPPILE_VK_PROBE_TEX"), NULL, 16) : 0;
-            if (g_rt_on && probe_tex && t->addr == (uint64_t)probe_tex) {
+            static const char *probe_tex = (const char *)-1;  // KOPPILE_VK_PROBE_TEX=<hex address>[,...]: dump them when sampled
+            if (probe_tex == (const char *)-1) probe_tex = getenv("KOPPILE_VK_PROBE_TEX");
+            int probed = 0;
+            for (const char *p = g_rt_on ? probe_tex : NULL; p && *p && !probed; p = strchr(p, ',') ? strchr(p, ',') + 1 : "")
+                probed = t->addr == (uint64_t)strtoull(p, NULL, 16);
+            if (probed) {
                 pass_end();
                 if (g_trace) LOG("[trace]   (texture %08llx as sampled here is the next rt)\n", (unsigned long long)t->addr);
                 rt_capture(t);

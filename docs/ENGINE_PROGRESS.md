@@ -3,14 +3,16 @@
 The plan is `docs/settings/KOPPILE_OWN_ENGINE_PLAN.md`; how the engine is built is `docs/ENGINE_ARCH.md`. Newest
 entries at the bottom of each milestone. Numbers are from the player's 1.1.3 exefs (main build ID d467f5ad…).
 
-**Next run: start with** the cursor's missing bright double ring (M3 step 5, "Open"), in the Story area or Mission
-stage 1: find its draw (`KOPPILE_VK_TRACE` at a stage present; the shader-hash overrides in "Puddle explained" help),
-then compare the rest of the Story frame again. After that, M4. How to run things:
+**Next run: start with** the M3 close-out: a pixel diff of our title / Mission stage 1 / Story frames against the old
+build's 30 FPS shots (the plan's "pixel diff, differences explained"; so far the comparisons were by eye), then M4
+(audio output first). The cursor ring and the Onion's landing-spot disc are fixed (M3 step 5, "Screen-linear
+inputs"). Then look at the two intermittent boot hangs (M3 step 5, last bullets) if they keep costing reruns. How to
+run things:
 - Build: `python engine/build.py --gamecode` (without `--gamecode` the exe has no game code).
 - Runs: `build/tmp/run.ps1 -Name x -Seconds 160 -Env 'A=1|B=2'` with `KOPPILE_INPUT` set first. Mission stage 1:
   `50:l+r;56:l+r;62:down;64:left;66:a;70:a;80:a;95:a;105:a` (stage at ~present 3500). Story: see M3 step 5.
 - The input script is wall-clock: check a run reached the stage (draw counts, a dump) before reading results; about
-  1 boot in 9 stays on the black loading screen (rerun).
+  1 boot in 9 stays on the black loading screen (rerun; on 2026-12-08, 2 of 16 runs, plus 1 different hang).
 
 ## M0: skeleton, build, differential test harness
 
@@ -304,7 +306,7 @@ services on the way logged.
 - New aids: `KOPPILE_PEEK=<hex addr>` (logs a guest word when it changes, checked each present), the SVC trace's
   thread tag, `[kernel] thread N yields in a loop from <lr>`.
 
-### Mission stage 1 differences (2026-12-07, both time-boxed; open)
+### Mission stage 1 differences (2026-12-07; both fixed by 2026-12-08)
 
 - **Captain**: fixed, see "Captain fixed" below. As first written up: intermittent. In some runs he vanishes 10-20 s into the stage, in others (same input) he stays to
   present 4400; neither the A press, a traced frame's stall nor idling triggers it reliably. When he is gone, his
@@ -314,7 +316,7 @@ services on the way logged.
   **1,318 samples in 113 functions, 0 mismatches** (`fntest.py --recorded`), so the hot functions lift correctly; a
   thread race or an HLE answer is the likelier cause. Next: find the culling test (the camera frustum check that
   feeds the colour pass list) and watch its inputs with `KOPPILE_PEEK`.
-- **Puddle**: explained, see "Puddle explained" below (the next lines are the first, partly wrong, write-up). Drawn by pass "rt 033/035" of the frame (two 11x11 grids, 600 indices, `vs_80dd5000`, fragments
+- **Puddle**: fixed, see "Screen-linear inputs" in M3 step 5 (it is the Onion's landing-spot ground decal, not the water grid; "Puddle explained" below was wrong). The first write-up: Drawn by pass "rt 033/035" of the frame (two 11x11 grids, 600 indices, `vs_80dd5000`, fragments
   `80dd5600` / `80db0700`; addresses move a little between runs) into a 640x360 RGB10A2 mask cleared to white. The
   fragment shader does its own depth test: 4 raw taps of the scene depth (format 0x34, the main pass's depth image,
   same `VkImage`) times `cb1[0][0]` (0.9999) against the water's depth. Ours keeps the water over the whole grid (a
@@ -362,7 +364,10 @@ services on the way logged.
   the old build ~4 s). Mission stage 1: 30 a second, recording 5.7 ms a present (was 6.4). The timed input script
   reaches the stage later in present numbers now (the stage runs from ~present 3500).
 
-### Puddle explained (2026-12-08): an old-build artifact, ours is right
+### Puddle explained (2026-12-08): WRONG, see "Screen-linear inputs" in M3 step 5
+
+The disc is the Onion's landing-spot decal (`c3_pod_spot_ground_loop`), which our translator broke. The water-grid
+measurements below are right but are about a different draw; kept for the record.
 
 - What the old build shows under the Onion: a dark disc with light grid lines and reflections, partly over the Onion's
   shadow. Ours shows the plain shadow there.
@@ -421,7 +426,42 @@ services on the way logged.
   5.7 ms recording a present.
 - Explained: the Master Onion's rainbow is animated (its pattern differs between our own runs, and between the old
   build's three shots).
-- **Open: the cursor's bright double ring** (the white-blue ellipse around the throw cursor) is in all three old
-  shots and never in ours, in Story and in Mission stage 1 (ours shows only the soft glow and the blue dot). Next.
+- **The cursor's bright double ring** (the white-blue ellipse around the throw cursor) was in all three old shots and
+  never in ours, in Story and in Mission stage 1: fixed, see "Screen-linear inputs" below.
 - The first stencil calls of the run come as the area loads (SetStencilValueMask/Mask/Ref, depth bounds); stencil is
   implemented, but nothing on screen has been checked against them yet.
+  Checked 2026-12-08: the effects pass's depth target is format 0x32, DEPTH16 (no stencil), so the effects' stencil
+  state does nothing there, as on hardware.
+
+### Screen-linear inputs (2026-12-08): the cursor ring and the landing-spot disc fixed
+
+- **Cause** (`maxwell/translate.c`, copied from LAS Recomp): the shader program header's input map (SPH byte 0x18 + n,
+  2 bits a component: unused / constant / perspective / screen linear) was never read; `noperspective_mask` existed
+  but stayed 0. Every fragment input was interpolated perspective-correct, and IPA "pass" was translated as
+  `v * gl_FragCoord.w` (right for perspective inputs: attr/w). The game's ground decals (36-index boxes, half-size
+  effects pass) send a screen UV their vertex shader has already divided by w, as a screen-linear input; the
+  fragment shader reads it with IPA pass, which on hardware is the plain value. Ours multiplied it by 1/w (about
+  1/400), so the UV was ~(0, 1) everywhere: the decal read the depth of one corner pixel, reconstructed every
+  position outside its box and discarded all of it.
+- **Fix**: screen-linear inputs are declared `noperspective` and IPA (pass and multiply) reads them without the
+  `pos.w` factor. Marked as Koppile's in the copied file.
+- **Proof** (local shots, not in git): Mission stage 1 at present 4500 shows the cursor's blue ring and, under the
+  Onion's shadow, the landing-spot disc with its grid, as the old build's `mission1_120.png`
+  (`docs/engine_shots/mission1_noperspective_present4500.png`); the Story area at present 5000 shows the bright double
+  ring as the old build's `clean_story.png`, the rest unchanged (`story_noperspective_present5000.png`); the title
+  still renders, 120 shaders (0 failed), 0 draws skipped (`title_noperspective_present900.png`; it looks hazier than
+  before, closer to the old build: not measured). Mission 28.8 and Story 29.0 presents a second.
+- So "Puddle explained" (M3 step 4) was wrong: the disc is the Onion's landing-spot decal (`c3_pod_spot_ground_loop`,
+  its name is in the draw's uniform slot 6), and the old build's later shot without it is the effect not playing at
+  that moment, not an artifact.
+- How it was found: the cursor's 9 quads (a 3D layout: projection + 3x4 matrix, panes 6-36 units, rotated only in
+  the screen plane) hold no ellipse, so the ring had to be a ground decal. Solid-colour overrides of the decal
+  fragment shaders showed their boxes rasterise; outputs of the shader's own intermediate values (depth read, decal
+  UV, inside-box flag, then the screen UV against `gl_FragCoord`) showed the UV was constant.
+- Aids added: `KOPPILE_VK_PROBE_TEX` takes a comma list; `KOPPILE_VK_TRACE_UBO=<words>` traces each bound uniform
+  block past the first 12 words (as floats). Known limit: `KOPPILE_VK_DUMP_RT` / `PROBE_TEX` dumps of
+  block-compressed textures (BC4 here) are not valid (the blit to the float scratch doesn't happen; the dump shows
+  whatever the scratch held).
+- Boot hangs seen tonight (16 runs: 14 Mission, 1 Story, 1 title): 2 stayed on the black loading screen after the audio
+  renderer started (7 draws a present; the good boots go on to open `prepo:u`), 1 made no present at all with
+  `[kernel] thread 8020 yields in a loop from 088fc658`. Not looked into.

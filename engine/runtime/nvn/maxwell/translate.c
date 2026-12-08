@@ -347,10 +347,12 @@ static void attr_load(Ctx *c, int dst, uint32_t addr, const char *idx) {
                 // IPA "pass" yields attr/w (the shader multiplies by w itself); Metal gives attr. "multiply" is the
                 // pass value times a register - usually w (from the pass of position w: Metal's attr again), but a
                 // shader may pass its own (the Mysterious Woods mist: 1/(v4.w * pos.w), a projective screen lookup)
-                if (c->ipa_mode == 0) sprintf(e, "as_type<uint>(in.v%d[%d] * in.pos.w)", a, comp);
+                // (Koppile: a screen-linear input is interpolated as it is, without the 1/w: no pos.w factor)
+                const char *pw = (c->noperspective_mask & (1u << a)) ? "" : " * in.pos.w";
+                if (c->ipa_mode == 0) sprintf(e, "as_type<uint>(in.v%d[%d]%s)", a, comp, pw);
                 else if (c->ipa_mode == 1 && c->ipa_mul != RZ) {
                     char mb[16];
-                    sprintf(e, "as_type<uint>(in.v%d[%d] * in.pos.w * as_type<float>(%s))", a, comp, reg(c, c->ipa_mul, mb));
+                    sprintf(e, "as_type<uint>(in.v%d[%d]%s * as_type<float>(%s))", a, comp, pw, reg(c, c->ipa_mul, mb));
                 } else sprintf(e, "as_type<uint>(in.v%d[%d])", a, comp);
             }
         } else if (addr == 0x3FC) { c->uses_front_facing = true; strcpy(e, "(front_facing ? 0xFFFFFFFFu : 0u)"); }
@@ -3130,6 +3132,11 @@ ShaderInfo *maxwell_translate(const uint8_t *blob, size_t max_size, int stage, c
     if (stage == STAGE_FRAGMENT) {
         c->omap_target = *(const uint32_t *)(sph + 0x48);
         c->omap_depth = (*(const uint32_t *)(sph + 0x4C) >> 1) & 1;
+        // Koppile: the SPH's input map (0x18: a byte per generic input, 2 bits per component: 0 unused, 1 constant,
+        // 2 perspective, 3 screen linear). Screen-linear inputs (the decals' pre-divided screen UVs) are noperspective.
+        for (int i = 0; i < 32; i++)
+            for (int k = 0; k < 4; k++)
+                if (((sph[0x18 + i] >> (2 * k)) & 3) == 3) c->noperspective_mask |= 1u << i;
     }
     // find the end: the last EXIT followed by self-branch padding, or max_size
     size_t n = (max_size - (code - blob)) / 8;

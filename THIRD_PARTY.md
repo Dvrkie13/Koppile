@@ -17,9 +17,11 @@ are listed in the README's Credits.
   the fixes for LAS's own game removed).
 - Following its design, with its copyright line in the file: `engine/runtime/nvn/vk.c` (the format, vertex format,
   blend, compare and stencil tables, from `runtime/nvn/vulkan`).
-- Following its design, with its copyright line in the file: `engine/runtime/audio.c` (the audio renderer's
-  RequestUpdate reply layout and the voices' walk through their wave buffers, from `runtime/services/audio.c`, which is modelled on Ryujinx's AudioRenderer: see the
-  Ryujinx entry below) and `engine/runtime/input.c` (replacing the SDK's `GetNpadState` functions, from
+- Copied and adapted, with its copyright line in the file: `engine/runtime/audio.c` (the audio renderer's mixer:
+  ADPCM / PCM decoding, the wave buffer walk, resampling, biquads, mix routing and the RequestUpdate parsing and reply,
+  from `runtime/services/audio.c`, which is modelled on Ryujinx's AudioRenderer: see the Ryujinx entry below; changed
+  for 32-bit guest addresses and Windows timing; the Aux effect is Koppile's own).
+- Following its design, with its copyright line in the file: `engine/runtime/input.c` (replacing the SDK's `GetNpadState` functions, from
   `runtime/hle/input.c`).
 - Following its design, with its copyright line in each file: `engine/tools/gen.py` (the generator's shape),
   `engine/tools/patches.py` (checked HOOKS / PATCHES), `engine/tools/a32.py` (the `Insn` / `Lifter` shape),
@@ -52,7 +54,7 @@ SOFTWARE.
 ### Ryujinx
 
 - Source: Ryujinx (MIT), through LAS Recomp: LAS Recomp's audio renderer is modelled on Ryujinx's AudioRenderer, and
-  `engine/runtime/audio.c` follows LAS Recomp's version of its update layout. Nothing is copied from Ryujinx directly.
+  `engine/runtime/audio.c` is LAS Recomp's version of its mixer. Nothing is copied from Ryujinx directly.
 - Copyright (c) Ryujinx Team and Contributors.
 
 ```

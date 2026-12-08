@@ -3,10 +3,10 @@
 The plan is `docs/settings/KOPPILE_OWN_ENGINE_PLAN.md`; how the engine is built is `docs/ENGINE_ARCH.md`. Newest
 entries at the bottom of each milestone. Numbers are from the player's 1.1.3 exefs (main build ID d467f5ad…).
 
-**Next run: start with** M4 (audio output first: the audio renderer is wired but silent). M3 is closed: see "M3
-close-out" at the end of M3 (Mission and Story match the old build at 30 FPS by pixel diff at the same timer; the
-title's lighting varies per boot even in the old build). Then look at the two intermittent boot hangs (M3 step 5,
-last bullets) if they keep costing reruns. How to
+**Next run: start with** M4 movies (nvhost-nvdec: the stage page's preview shows the game's "Movie" stand-in; the
+old build fetches an OpenH264 DLL), then hid (keyboard, real pads). Audio output is done (see "M4: Audio output" at
+the end: proven by a WAV dump and the game's Aux counters; how it sounds needs the owner's ears). M3 is closed: see
+"M3 close-out". The two intermittent boot hangs (M3 step 5, last bullets) are still open, if they keep costing reruns. How to
 run things:
 - Build: `python engine/build.py --gamecode` (without `--gamecode` the exe has no game code).
 - Runs: `build/tmp/run.ps1 -Name x -Seconds 160 -Env 'A=1|B=2'` with `KOPPILE_INPUT` set first. Mission stage 1:
@@ -500,3 +500,37 @@ difference, share of pixels within 8 / 24 levels, brightness, colour shift; writ
   game's lighting choice in both builds (left for later; not a rendering bug shown by anything here).
 - **M3 done** by the plan's check (title renders; Mission stage 1 and the Story area compared at 30 FPS, pixel diff,
   differences explained). Diff images: `build/shots/diff/` (local).
+
+## M4: audio, input, movies, saves
+
+### Audio output (2026-12-08)
+
+- `runtime/audio.c` is now a mixer (LAS Recomp's, modelled on Ryujinx's AudioRenderer; MIT, credited in
+  THIRD_PARTY.md): voices decode PCM16 / DSP ADPCM / float wave buffers (guest addresses checked mapped when the game
+  hands them over, so the mixer thread can't fault), resample to 48 kHz (4-point Hermite), run their two biquads, mix
+  into their mix's buffers with ramped volumes per channel resource; the sub mix routes into the final mix; the device
+  sink's six inputs are downmixed to stereo. Output: `runtime/gfx/audio_out.c`, an SDL3 stream (WASAPI here: 48 kHz,
+  2 channels, 480-frame periods), engine only; test hosts keep weak silent stand-ins (as with `render_*`).
+- Pacing: with a device, a frame is mixed whenever the device's queue drops below 1,200 samples (two periods and a
+  frame), so the device's clock paces the game's audio thread; without one (`KOPPILE_NO_AUDIO=1`, no device), the
+  old 5 ms real-time clock.
+- **Aux effect** (Koppile's own; the interface read from the old build's notes, not its code): the game opens 4 Aux
+  slots on sub mix 1 (buffers 6, 7 in and out) and runs its own reverb on them. Each Aux has a send and a return ring
+  in guest memory (a header for the game and one for the renderer, 0x40 bytes each, then int32 samples planar per
+  frame; ring 1,920 samples): we write the mix's buffers to the send ring and replace them with what the return ring
+  holds, moving only our own offsets. No other effect type is used by the game (logged per type if one appears).
+  Splitters: 0 opened.
+- **Proof** (Mission stage 1 route, 160 s, `KOPPILE_AUDIO_WAV=build/tmp/aud3.wav`; stage reached, 30.0 presents a
+  second as before):
+  - The WAV (what was sent to the device) has sound in every 20 s window from the renderer's start to the end of the
+    run: rms -29 to -34 dBFS per channel, peaks 0.17-0.37, 0 clipped samples, both channels. 153 s of audio in a
+    160 s run (the renderer opens a few seconds in), so the device clock keeps real time.
+  - The game runs its side of the Aux exchange: every 30 s `[audren] aux slot N at frame F` shows the game's own
+    ring offsets in step with ours (0 / 1440), and the slots with sound return samples at the size of what was sent
+    (sent peak 2839 -> returned 3458, 1595 -> 1817, 1379 -> 1671, ...; PCM16 units).
+  - Not proven: that it *sounds* the same as the old build (needs a listener; the old build has no audio dump to
+    diff against). For the owner: run Mission stage 1 in both and listen for missing sounds, pitch or reverb.
+- Aids: `KOPPILE_AUDIO_WAV=<file>` (float stereo WAV of what is played), `KOPPILE_NO_AUDIO=1`, `KOPPILE_AUDIO_GAIN`;
+  `engine/tests/wavstat.py <wav> [seconds]` prints the level per window.
+- Next in M4: movies (nvhost-nvdec / OpenH264: the stage page's preview shows the "Movie" stand-in), then the
+  keyboard and real pads (hid), then saves both ways (old -> engine is done: M3 step 5).

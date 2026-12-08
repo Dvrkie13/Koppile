@@ -3,8 +3,8 @@
 The plan is `docs/settings/KOPPILE_OWN_ENGINE_PLAN.md`; how the engine is built is `docs/ENGINE_ARCH.md`. Newest
 entries at the bottom of each milestone. Numbers are from the player's 1.1.3 exefs (main build ID d467f5ad…).
 
-**Next run: start with** M4 movies (nvhost-nvdec: the stage page's preview shows the game's "Movie" stand-in; the
-old build fetches an OpenH264 DLL), then hid (keyboard, real pads). Audio output is done (see "M4: Audio output" at
+**Next run: start with** M4 movies: findings and the chosen approach (`movie::` HLE on Media Foundation) are in
+"M4: Movies" at the end; then hid (keyboard, real pads). Audio output is done (see "M4: Audio output" at
 the end: proven by a WAV dump and the game's Aux counters; how it sounds needs the owner's ears). M3 is closed: see
 "M3 close-out". The two intermittent boot hangs (M3 step 5, last bullets) are still open, if they keep costing reruns. How to
 run things:
@@ -534,3 +534,28 @@ difference, share of pixels within 8 / 24 levels, brightness, colour shift; writ
   `engine/tests/wavstat.py <wav> [seconds]` prints the level per window.
 - Next in M4: movies (nvhost-nvdec / OpenH264: the stage page's preview shows the "Movie" stand-in), then the
   keyboard and real pads (hid), then saves both ways (old -> engine is done: M3 step 5).
+
+### Movies: findings and the chosen approach (2026-12-08, not started)
+
+- The romfs has 146 movies, all MP4 (H.264 + AAC presumably; `CMCmn/movie/`, e.g. `HowToOperate/*.mp4`).
+- main imports the SDK's `movie::` library (in subsdk0: Android NuPlayer/stagefright, FDK AAC, Hantro `h264bsd*`, and
+  NVIDIA's TVMR/NVDEC path): `movie::Extractor(ContainerType, CacheSize)`, `movie::Decoder(DecoderType,
+  DecoderOutputFormat, DecoderMode, int)`, `movie::Buffer`, `movie::MediaData`, `movie::SetAllocator`.
+- On the Mission stage page (`KOPPILE_WATCH`, subsdk0 at 09ebe000): `Extractor` C1 (0a009f08) from main 08d928fc
+  with (this, 1, 1); `Decoder` C1 (0a007f44) from main 08d92df4 with **type 1 (AVC), output format 4, mode 1**.
+  `DecoderImpl::IsOutputFormatSupported` (0a00448c) read from the generated C: mode 1 accepts video types 1-3 with
+  formats 2 or 4 and audio types 4-5 with format 1, mode 2 only format 3. So **mode 1 is the CPU-output mode**
+  (there is no software/hardware switch to flip). Underneath, the library opens `/dev/nvhost-nvdec`, maps buffers
+  and submits jobs (ioctls 40044801, 40040007, c01c0009, c0080002, c01c000a...), which our nvdrv answers with
+  success and no decode, so the game shows its rainbow "Movie" stand-in.
+- **Decision: HLE at the `movie::` API level (LAS Recomp's `runtime/hle/movie.c` design, MIT, with its vtable slot
+  list), decoding with Windows Media Foundation** (`IMFSourceReader` on the romfs file: demux, H.264 and AAC in
+  one, part of Windows, nothing to download or ship). Why not the old build's way (nvhost-nvdec + VIC emulation with
+  OpenH264): it needs host1x command parsing, NVDEC picture structs, SPS/PPS rebuilt from them and a VIC copy, and
+  is AGPL code we may not copy. Why not FFmpeg as LAS does: a large new dependency. Risk: Windows "N" editions
+  lack Media Foundation without the Media Feature Pack; then log it once and leave the game's stand-in (as now).
+- First steps for the next run: dump the 32-bit layouts the game uses (Extractor/Decoder objects are game-owned
+  with a vtable at +0: watch the vtable calls from main 08d92xxx), find what output format 4 is (NV12 or ABGR:
+  read the `MediaData` keys the game asks for after `GetOutputFormat`), then hook the 24 imports through
+  `engine/tools/patches.py` HOOKS / `rt_hook`. Proof: a frame dump of the stage page preview against the old
+  build's (which plays it through its NVDEC path).

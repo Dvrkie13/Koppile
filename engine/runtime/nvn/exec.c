@@ -56,6 +56,7 @@ void backend_execute(uint64_t handle) {
 
 // The console's present waits for the display: `interval` 60 Hz frames after the last one (2: the game's 30 FPS).
 // Presents keep that pace here; when the game falls behind, the schedule restarts from now (no catching up).
+volatile double g_pace_wait_ms;   // how long the last present waited for its slot (the F7 overlay: not game time)
 static void pace(int interval) {
     static LARGE_INTEGER freq, next;
     static HANDLE timer;
@@ -71,6 +72,7 @@ static void pace(int interval) {
     if (!next.QuadPart || now.QuadPart > next.QuadPart + period) next.QuadPart = now.QuadPart - period;
     next.QuadPart += period;
     int64_t wait = next.QuadPart - now.QuadPart;
+    g_pace_wait_ms = wait > 0 ? wait * 1000.0 / freq.QuadPart : 0;
     if (wait > 0 && timer) {
         LARGE_INTEGER due = {.QuadPart = -(wait * 10000000 / freq.QuadPart)};   // 100 ns units, relative
         SetWaitableTimer(timer, &due, 0, NULL, NULL, FALSE);
@@ -78,7 +80,9 @@ static void pace(int interval) {
     }
 }
 
+volatile int g_present_interval = 2;   // the game's last present interval (the F7 overlay's target: 60 / it)
 void backend_present(NvnTexture *tex, uint32_t guest_tex, int interval) {
+    g_present_interval = interval < 1 ? 1 : interval;
     AcquireSRWLockExclusive(&g_lk);
     uint64_t n = ++g_presents;
     {   // KOPPILE_PEEK=<hex address>: log the guest word there whenever a present finds it changed (a debugging aid)

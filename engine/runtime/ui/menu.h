@@ -12,6 +12,8 @@ int ui_open(void);                     // the menu is showing
 // renderer thread, after the game's frame is in t->image (TRANSFER_DST_OPTIMAL): draws the menu if it is open.
 // Returns the image's layout afterwards.
 VkImageLayout ui_draw(VkCommandBuffer cb, const GfxTarget *t);
+// renderer thread, once a present just before ui_draw: this frame's recording time and the last measured GPU time
+void ui_frame_times(double record_ms, double gpu_ms);
 #ifdef __cplusplus
 }
 #endif

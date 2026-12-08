@@ -783,3 +783,20 @@ difference, share of pixels within 8 / 24 levels, brightness, colour shift; writ
   that would have hung); an earlier build of the fix also went 50 of 50.
 - `engine/tests/fntest_host.c` stubs `rt_hook` and `game_gfx_lock` (the patched function pulled hooks.c, and with it
   the kernel, into the test host: duplicate `rt_svc`).
+
+### F7 performance overlay (2026-12-08)
+
+- `runtime/ui/overlay.cpp`, drawn with the menu's ImGui (background draw list: under the F1 menu) to the design in
+  `docs/settings/fps-overlay.html`, its pixels at 1280x720 times window height / 720 times `overlay_size`. F7 cycles
+  Off / Compact / Detailed and saves `show_fps`; the Display tab has Performance overlay, corner, size, opacity.
+- Compact: status dot and FPS (green >= 95% of the target, yellow >= 80%, red under). Detailed: FPS, 1% and 0.1% lows
+  over 10 s, the frame-time graph of the last 2 s against the dashed target, then KOPPILE: Game (presenting thread's
+  busy time minus recording), Graphics (recording), GPU (Vulkan timestamps around a frame's commands); THIS PC: CPU %
+  and GPU % as 10 s sparklines (GetSystemTimes; the "GPU Engine" 3D counters), VRAM (DXGI, against the budget), RAM.
+  The target is 60 / the game's present interval. A log line every 10 s carries the numbers it shows.
+- Fonts: Fredoka 600 and Nunito 800 (OFL; the old build's `menu_fonts_koppile.h`, included where it is) now load into
+  ImGui at 2x and are drawn at the display scale; the F1 menu uses Nunito too.
+- **Proof** (local shots `build/tmp/ovt_*`, `ovu_*`, title screen at 1280x720, a scratch ini): F7 -> compact card top
+  right (`30 FPS`); F7 -> detailed, 284 x 367 px as designed, numbers matching the log line (`30 FPS (target 30),
+  lows 25 / 24 ... game 20.8, graphics 9.0, GPU 2.0 ms; CPU 38%, GPU 13%, VRAM 0.57 GB`); F1 draws over it; F7 -> off
+  and `show_fps=0` in the ini.

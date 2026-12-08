@@ -15,9 +15,13 @@
 #include <stdlib.h>
 #include <SDL3/SDL_vulkan.h>
 #include "menu.h"
+#include "overlay.h"
 #include "imgui.h"
 #include "backends/imgui_impl_sdl3.h"
 #include "backends/imgui_impl_vulkan.h"
+// shortcut: the old build's font header (Fredoka 600 + Nunito 800, SIL OFL 1.1, made by tools/make_menu_fonts.py),
+// used where it is; move it into engine/ when the old tree goes
+#include "../../../recompiler/switchrecomp/runtime/menu_fonts_koppile.h"
 
 extern "C" {
 int las_imgui_dyn_vertex = 0;   // LAS Recomp's backend patches stay off: upstream ImGui behaviour
@@ -34,6 +38,9 @@ void gfx_display_changed(int fullscreen);
 static CRITICAL_SECTION g_cs;
 static volatile LONG g_open;
 static int g_ctx, g_vk_ok, g_vk_failed;
+static ImFont *g_head, *g_big;
+ImFont *ui_font_head(void) { return g_head; }
+ImFont *ui_font_big(void) { return g_big; }
 
 // ---- rows: a toggle (0/1), a choice between values, or a slider of whole steps stored as step / scale
 enum { TOG, SEG, SLD, SEL };   // SEL: a drop-down list
@@ -52,6 +59,10 @@ static const Row DISPLAY_ROWS[] = {
      "Native (match monitor)|1280 x 720|1600 x 900|1920 x 1080|2560 x 1440|3840 x 2160",
      "native|1280x720|1600x900|1920x1080|2560x1440|3840x2160"},
     {SEL, "Monitor", DISPLAY, "monitor", "0", NULL, NULL},   // (options from gfx_monitors)
+    {SEG, "Performance overlay", "Performance overlay", "show_fps", "0", "Off|Compact|Detailed", "0|1|2"},
+    {SEL, "Overlay corner", "Performance overlay", "overlay_corner", "1", "Top left|Top right|Bottom left|Bottom right", NULL},
+    {SLD, "Overlay size", "Performance overlay", "overlay_size", "100", 0, 0, 75, 150, 1, "%%"},
+    {SLD, "Overlay opacity", "Performance overlay", "overlay_opacity", "90", 0, 0, 40, 100, 1, "%%"},
 };
 static const Row CONTROL_ROWS[] = {
     {SEG, "Control scheme", "Gamepad", "control_scheme", "keyboard", "Controller|Keyboard + mouse", "controller|keyboard"},
@@ -164,7 +175,7 @@ static void draw_menu(void) {
     if (ImGui::BeginTabBar("tabs")) {
         if (ImGui::BeginTabItem("Display")) {
             for (const Row &r : DISPLAY_ROWS) row(r);
-            ImGui::TextDisabled("F11 or Alt+Enter switches the window mode for this run.");
+            ImGui::TextDisabled("F11 or Alt+Enter switches the window mode for this run. F7 cycles the overlay.");
             ImGui::EndTabItem();
         }
         if (ImGui::BeginTabItem("Controls")) {
@@ -206,6 +217,12 @@ extern "C" void ui_init(SDL_Window *win) {
     io.IniFilename = NULL;                                     // no imgui.ini
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard | ImGuiConfigFlags_NoMouseCursorChange;
     ImGui::StyleColorsDark();
+    // the fonts at twice their size at 1280x720 (13 px), drawn at FontGlobalScale = display scale / 2 (ui_draw)
+    ImFontConfig fc;
+    fc.FontDataOwnedByAtlas = false;                           // (static arrays)
+    io.Fonts->AddFontFromMemoryTTF((void *)menu_font_body, sizeof menu_font_body, 26.0f, &fc);
+    g_head = io.Fonts->AddFontFromMemoryTTF((void *)menu_font_head, sizeof menu_font_head, 26.0f, &fc);
+    g_big = io.Fonts->AddFontFromMemoryTTF((void *)menu_font_head, sizeof menu_font_head, 88.0f, &fc);
     ImGui_ImplSDL3_InitForVulkan(win);
     ImGui_ImplSDL3_SetGamepadMode(ImGui_ImplSDL3_GamepadMode_Manual, NULL, 0);
     g_ctx = 1;
@@ -255,6 +272,10 @@ extern "C" int ui_event(const SDL_Event *e) {
         if (k == ImGuiKey_Escape && down && !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId)) set_open(0);
         else ImGui::GetIO().AddKeyEvent(k, down);
         LeaveCriticalSection(&g_cs);
+        return 1;
+    }
+    if (e->type == SDL_EVENT_KEY_DOWN && !e->key.repeat && e->key.key == SDLK_F7) {
+        overlay_cycle();
         return 1;
     }
     if (e->type == SDL_EVENT_KEY_DOWN && !e->key.repeat &&
@@ -314,7 +335,7 @@ static void barrier(VkCommandBuffer cb, VkImage img, VkImageLayout from, VkImage
 }
 
 extern "C" VkImageLayout ui_draw(VkCommandBuffer cb, const GfxTarget *t) {
-    if (!g_open || g_vk_failed || !t->view) return VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+    if ((!g_open && !overlay_mode()) || g_vk_failed || !t->view) return VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
     EnterCriticalSection(&g_cs);
     if (!g_vk_ok && !(g_vk_ok = vk_setup(t))) {
         g_vk_failed = 1;
@@ -322,11 +343,12 @@ extern "C" VkImageLayout ui_draw(VkCommandBuffer cb, const GfxTarget *t) {
         LeaveCriticalSection(&g_cs);
         return VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
     }
-    ImGui::GetIO().FontGlobalScale = t->height >= 1000 ? 2.0f : t->height >= 700 ? 1.5f : 1.0f;
+    ImGui::GetIO().FontGlobalScale = (t->height >= 1000 ? 2.0f : t->height >= 700 ? 1.5f : 1.0f) / 2;
     ImGui_ImplVulkan_NewFrame();
     ImGui_ImplSDL3_NewFrame();
     ImGui::NewFrame();
-    draw_menu();
+    overlay_draw();
+    if (g_open) draw_menu();
     ImGui::Render();
     barrier(cb, t->image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
     VkRenderingAttachmentInfo ca = {VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};

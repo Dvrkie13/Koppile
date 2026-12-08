@@ -73,6 +73,7 @@ typedef struct {
     VkDescriptorPool dpool;
     Ring ring;
     int open;
+    int timed;   // both GPU timestamps were recorded
 } Frame;
 static Frame fr[FRAMES];
 static int cur;
@@ -83,6 +84,8 @@ static VkCommandBuffer cmd(void);
 static int g_trace;  // KOPPILE_VK_TRACE=n[,m...]: log every command of presents n, m
 static double now_ms(void);
 static double g_fence_ms;   // time this present spent waiting for an older frame's GPU work
+static VkQueryPool g_tsq;   // two GPU timestamps a frame (start, end), for the F7 overlay; NULL if the queue has none
+static double g_gpu_ms;     // the GPU time of the last frame whose fence was waited for
 
 // `size` bytes in the frame's ring, aligned; returns the offset (UINT64_MAX when the ring is full: the draw is dropped)
 static VkDeviceSize ring_alloc(VkDeviceSize size, VkDeviceSize align, void **ptr) {
@@ -124,6 +127,12 @@ static VkCommandBuffer cmd(void) {
         VKC(vkWaitForFences(V->dev, 1, &f->fence, VK_TRUE, UINT64_MAX));
         g_fence_ms += now_ms() - t0;
         VKC(vkResetFences(V->dev, 1, &f->fence));
+        if (g_tsq && f->timed) {                               // (the fence is signalled: both timestamps are written)
+            uint64_t ts[2];
+            if (vkGetQueryPoolResults(V->dev, g_tsq, (uint32_t)(f - fr) * 2, 2, sizeof ts, ts, 8, VK_QUERY_RESULT_64_BIT) == VK_SUCCESS)
+                g_gpu_ms = (double)(ts[1] - ts[0]) * V->props.limits.timestampPeriod / 1e6;
+        }
+        f->timed = 0;
         VKC(vkResetCommandBuffer(f->cmd, 0));
         VKC(vkResetDescriptorPool(V->dev, f->dpool, 0));
         f->ring.used = 0;
@@ -131,6 +140,10 @@ static VkCommandBuffer cmd(void) {
         VkCommandBufferBeginInfo bi = {.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
                                        .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
         VKC(vkBeginCommandBuffer(f->cmd, &bi));
+        if (g_tsq) {
+            vkCmdResetQueryPool(f->cmd, g_tsq, (uint32_t)(f - fr) * 2, 2);
+            vkCmdWriteTimestamp(f->cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, g_tsq, (uint32_t)(f - fr) * 2);
+        }
         f->open = 1;
         dedupe_reset();
     }
@@ -1898,6 +1911,11 @@ static int start(void) {
     if (!vkshader_init()) return 0;
     maxwell_gmem_base = 0;                                     // global memory: the frame ring (see stage_set)
     maxwell_gmem_size = RING_SIZE;
+    if (V->props.limits.timestampComputeAndGraphics) {
+        VkQueryPoolCreateInfo qi = {.sType = VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO, .queryType = VK_QUERY_TYPE_TIMESTAMP,
+                                    .queryCount = FRAMES * 2};
+        if (vkCreateQueryPool(V->dev, &qi, NULL, &g_tsq) != VK_SUCCESS) g_tsq = VK_NULL_HANDLE;
+    }
     for (int i = 0; i < FRAMES; i++) {
         Frame *f = &fr[i];
         VkCommandPoolCreateInfo pci = {.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO,
@@ -2025,7 +2043,8 @@ void render_present(NvnTexture *tex) {
                               {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {{ox, oy, 0}, {ox + ow, oy + oh, 1}}};
             vkCmdBlitImage(cb, b->img, VK_IMAGE_LAYOUT_GENERAL, tg.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &bl, VK_FILTER_LINEAR);
         }
-        image_barrier(tg.image, VK_IMAGE_ASPECT_COLOR_BIT, ui_draw(cb, &tg), VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);   // F1 menu
+        ui_frame_times(g_walk_ms, g_gpu_ms);
+        image_barrier(tg.image, VK_IMAGE_ASPECT_COLOR_BIT, ui_draw(cb, &tg), VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);   // F1 menu, F7 overlay
     }
     // KOPPILE_VK_DUMP=n[,m...]: the window texture of presents n, m as build/tmp/frame_<n>.ppm (local only: game output)
     static Ring dump;
@@ -2045,6 +2064,7 @@ void render_present(NvnTexture *tex) {
         if (b->w <= 4096 && b->h <= 4096) vkCmdCopyImageToBuffer(cb, b->img, VK_IMAGE_LAYOUT_GENERAL, dump.buf, 1, &c);
         else dumping = 0;
     }
+    if (g_tsq) vkCmdWriteTimestamp(cb, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, g_tsq, (uint32_t)cur * 2 + 1), f->timed = 1;
     VKC(vkEndCommandBuffer(cb));
     f->open = 0;
     VkPipelineStageFlags ws = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;

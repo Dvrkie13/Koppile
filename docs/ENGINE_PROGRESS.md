@@ -3,7 +3,7 @@
 The plan is `docs/settings/KOPPILE_OWN_ENGINE_PLAN.md`; how the engine is built is `docs/ENGINE_ARCH.md`. Newest
 entries at the bottom of each milestone. Numbers are from the player's 1.1.3 exefs (main build ID d467f5ad…).
 
-**Next run: start with** M5: the launcher / KoppileSetup integration (point the engine at the old build's save folder and Koppile.ini), then the F1 menu's other tabs as their features land. Done in M5: the F7 overlay, the F1 menu in the settings.html look with Display and Controls tabs, gamepad navigation, the game paused while it is open (see the M5 entries at the end). Test-pad presses are seconds since the window opened; menu navigation's starting row varies between runs (check
+**Next run: start with** M5: the F1 menu's other tabs as their features land, and porting the game patches (fps/legacy, creature fixes); shipping the engine in KoppileSetup waits for M7. Done in M5: the engine plays from the old build's game folder (`--game`, its ini and save) and the launcher can start it (`KOPPILE_ENGINE`). Done in M5: the F7 overlay, the F1 menu in the settings.html look with Display and Controls tabs, gamepad navigation, the game paused while it is open (see the M5 entries at the end). Test-pad presses are seconds since the window opened; menu navigation's starting row varies between runs (check
 the log, not the expected row). Done in M4: audio, movies, keyboard,
 pads, Koppile.ini remapping, mouse aim, saves both ways, vibration. M4's "30-minute session feels the same" needs the owner (sound, pad
 and mouse feel), so it is listed for them, not blocking. Movies play (see
@@ -817,3 +817,22 @@ difference, share of pixels within 8 / 24 levels, brightness, colour shift; writ
 - Not done: the CRT open / close animation, tab icons, the custom accent colour picker, the tabs whose features don't
   exist yet (Graphics, Gameplay, Cheats, Silly, Extras), key remapping pages. Pad shoulders / A / d-pad were not run
   with a real pad this time (same paths as the keys).
+
+### Launcher integration: the engine plays from the old build's game folder (2026-12-08)
+
+- `koppile_engine --game <folder>` (the launcher's `build\recomp`): works in that folder, so it reads its `Koppile.ini`
+  (the same file the old build and the launcher's Settings page write), loads `Koppile_data\exefs` and `romfs`, and
+  the account save is `Koppile_data\save\user` itself (no copy; `fs.c` `g_user_save_dir`). The SD card and system
+  saves go to `Koppile_data\engine`. The log is `koppile_engine.log` there (unless `KOPPILE_LOG_FILE`).
+  `KOPPILE_SANDBOX` still wins, for tests.
+- Launcher: `KOPPILE_ENGINE=<koppile_engine.exe>` makes Play start it with `--game <game folder>` (and the "closed by
+  itself" message names koppile_engine.log). A switch for testing: players have no engine in the package yet.
+- **Proof** (on `build/oldsave`, a copy of the old build's folder; the owner's own save not used): the engine took the
+  ini's 2560x1440 fullscreen and showed the Story save select with slot 1 **Day 36, 2026/12/08 06:49**, slots 2 and 3
+  Day 20 / Day 22, the old build's save as it is (local shot `build/tmp/game2_1.png`); the 178 save files have the
+  same md5 after both runs. Launcher test mode (`KOPPILE_LAUNCHER_TEST`, work folder whose `recomp` is a junction to
+  that copy, `postMessage('play')`): it started `koppile_engine.exe --game "...\recomp"`, which opened that save.
+- Not done: KoppileSetup does not ship the engine (its game code is built from the player's dump by `engine/tools/gen.py`
+  and `engine/build.py` with MSVC; the package's pipeline only knows the old build's llvm-mingw path), so the page has
+  no engine choice yet. That is the M7 switch-over work. Saving through the engine into the old build's folder was
+  shown with a copy earlier ("Saves both ways"), not again here.

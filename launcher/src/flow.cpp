@@ -152,13 +152,17 @@ static BOOL CALLBACK find_cb(HWND h, LPARAM p) {
 void flow_play() {
   if (game_running()) { post_text("game", "running"); tell("The game is already running."); return; }
   fs::path exe = g_game / L"Koppile.exe"; std::wstring cmd = L"\"" + exe.wstring() + L"\""; wchar_t extra[512];
+  // KOPPILE_ENGINE=<koppile_engine.exe>: play on the new engine, with this game folder's ini, game files and save.
+  // shortcut: a switch for testing; the page gets a choice when the package ships the engine (M7).
+  wchar_t eng[1024]; bool engine = GetEnvironmentVariableW(L"KOPPILE_ENGINE", eng, 1024) && fs::exists(eng);
+  if (engine) exe = eng, cmd = L"\"" + exe.wstring() + L"\" --game \"" + g_game.wstring() + L"\"";
   if (!g_test.empty() && GetEnvironmentVariableW(L"KOPPILE_GAME_ARGS", extra, 512)) cmd += std::wstring(L" ") + extra;
   STARTUPINFOW si{sizeof si}; PROCESS_INFORMATION pi{};
   if (!CreateProcessW(exe.c_str(), cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, g_game.c_str(), &si, &pi)) {
     post("{\"t\":\"game\",\"v\":\"ended\",\"error\":\"The game could not be started.\"}"); return; }
   CloseHandle(pi.hThread); { std::lock_guard<std::mutex> l(g_m); g_gproc = pi.hProcess; }
   HANDLE p = pi.hProcess; DWORD pid = pi.dwProcessId;
-  std::thread([p, pid] {
+  std::thread([p, pid, engine] {
     ULONGLONG t0 = GetTickCount64(); bool seen = false;
     while (WaitForSingleObject(p, seen ? INFINITE : 250) == WAIT_TIMEOUT) {
       Find f{pid, false}; EnumWindows(find_cb, (LPARAM)&f);
@@ -167,7 +171,7 @@ void flow_play() {
     DWORD code = 0; GetExitCodeProcess(p, &code); ULONGLONG ms = GetTickCount64() - t0;
     { std::lock_guard<std::mutex> l(g_m); CloseHandle(p); g_gproc = nullptr; }
     std::string err;
-    if (code >= 0xC0000000u || (ms < 15000 && code)) err = "The game closed by itself. Koppile.log in the game folder says more.";
+    if (code >= 0xC0000000u || (ms < 15000 && code)) err = std::string("The game closed by itself. ") + (engine ? "koppile_engine.log" : "Koppile.log") + " in the game folder says more.";
     post("{\"t\":\"game\",\"v\":\"ended\",\"error\":" + js(err) + "}");
     if (g_test.empty()) PostMessageW(g_hwnd, WM_APP_MIN, 0, 0);
     saves_send(); settings_send();

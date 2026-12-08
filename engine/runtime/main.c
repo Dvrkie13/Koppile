@@ -1,7 +1,9 @@
 // Copyright (c) 2026 Koppile contributors (MIT).
 // koppile_engine.exe: the new engine's entry point. Sets up the guest address space and the dispatch table, loads the
 // player's exefs and starts the game's first thread (rtld).
-//   koppile_engine [--exefs DIR] [--version]
+//   koppile_engine [--exefs DIR] [--game DIR] [--version]
+// --game DIR: play from the old build's game folder (the launcher's build\recomp): its Koppile.ini, its
+// Koppile_data\exefs and romfs, and its save (Koppile_data\save\user), the same files the old build uses.
 // The log goes where log.c says (KOPPILE_LOG_FILE).
 #include <stdio.h>
 #include <stdlib.h>
@@ -31,10 +33,17 @@ static LONG WINAPI on_crash(EXCEPTION_POINTERS *e) {
 int main(int argc, char **argv) {
     SetUnhandledExceptionFilter(on_crash);
     const char *exefs = getenv("KOPPILE_EXEFS");
-    int version = 0;
+    int version = 0, game = 0;
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--version")) version = 1;
         else if (!strcmp(argv[i], "--exefs") && i + 1 < argc) exefs = argv[++i];
+        else if (!strcmp(argv[i], "--game") && i + 1 < argc) {
+            if (!SetCurrentDirectoryA(argv[++i])) {     // (before the first log line: the log goes in that folder)
+                fprintf(stderr, "koppile_engine: no game folder %s\n", argv[i]);
+                return 1;
+            }
+            game = 1;
+        }
     }
     if (mem_init()) {
         fprintf(stderr, "koppile_engine: could not reserve the guest address space\n");
@@ -46,14 +55,15 @@ int main(int argc, char **argv) {
     printf("koppile_engine: guest space at %p, %d modules, %d functions\n", (void *)rt_mem, koppile_module_count, fns);
     LOG("koppile_engine started: %d modules, %d functions\n", koppile_module_count, fns);
     if (version || !koppile_module_count) { rt_log_flush(); return 0; }
-    if (!exefs) exefs = "build/dump/exefs";
+    if (!exefs) exefs = game ? "Koppile_data/exefs" : "build/dump/exefs";
     // the RomFS folder: KOPPILE_ROMFS, else romfs/ next to the exefs folder; saves in the sandbox, never the real ones
     static char romfs[1024];
     const char *rf = getenv("KOPPILE_ROMFS");
     if (rf) snprintf(romfs, sizeof romfs, "%s", rf);
     else snprintf(romfs, sizeof romfs, "%s/../romfs", exefs);
     g_romfs_dir = romfs;
-    g_sandbox_dir = getenv("KOPPILE_SANDBOX") ? getenv("KOPPILE_SANDBOX") : "build\\sandbox\\engine";
+    g_sandbox_dir = getenv("KOPPILE_SANDBOX") ? getenv("KOPPILE_SANDBOX") : game ? "Koppile_data\\engine" : "build\\sandbox\\engine";
+    if (game && !getenv("KOPPILE_SANDBOX")) g_user_save_dir = "Koppile_data\\save\\user";
     if (loader_load(exefs)) {
         fprintf(stderr, "koppile_engine: could not load the game from %s (see the log)\n", exefs);
         rt_log_flush();

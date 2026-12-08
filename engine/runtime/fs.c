@@ -15,6 +15,7 @@
 
 const char *g_romfs_dir;                    // main.c: the dump's romfs folder
 const char *g_sandbox_dir;                  // main.c: the sandbox root for saves
+const char *g_user_save_dir;                // main.c (--game): the old build's folder for the account save
 
 #define FS_PATH_NOT_FOUND   0x202u
 #define FS_PATH_EXISTS      0x402u
@@ -357,8 +358,13 @@ static void fsp_dispatch(IpcCtx *x) {
         uint32_t type = ipc_in32(x, 40) & 0xFF;
         char sub[96];
         snprintf(sub, sizeof sub, "save\\%u_%016llx%016llx", type, (unsigned long long)uid1, (unsigned long long)uid0);
-        LOG("[fs] OpenSaveDataFileSystem type %u -> %s\n", type, sub);
-        ipc_out_object(x, &fs_iface, hostfs_new(sub));
+        HostFs *f = hostfs_new(sub);
+        if (type == 1 && g_user_save_dir) {                 // the account save: the old build's one user folder
+            snprintf(f->root, sizeof f->root, "%s", g_user_save_dir);
+            mkdirs(f->root);
+        }
+        LOG("[fs] OpenSaveDataFileSystem type %u -> %s\n", type, f->root);
+        ipc_out_object(x, &fs_iface, f);
         return;
     }
     case 52: {                                              // OpenSaveDataFileSystemBySystemSaveDataId

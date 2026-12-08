@@ -293,3 +293,30 @@ services on the way logged.
 - Title load takes ~45 s against ~4 s in the old build (not looked into yet).
 - New aids: `KOPPILE_PEEK=<hex addr>` (logs a guest word when it changes, checked each present), the SVC trace's
   thread tag, `[kernel] thread N yields in a loop from <lr>`.
+
+### Mission stage 1 differences (2026-12-07, both time-boxed; open)
+
+- **Captain**: intermittent. In some runs he vanishes 10-20 s into the stage, in others (same input) he stays to
+  present 4400; neither the A press, a traced frame's stall nor idling triggers it reliably. When he is gone, his
+  draws (index counts 3660/4146 body, 672, 420, 1140) are still submitted to the shadow pass (depth only) but not to
+  the 1280x720 colour pass: the game's camera culling drops him, decided on the CPU (no GPU readback: no copies to
+  buffers, NVN counters are timestamps only). Recorded inputs through the stage (`KOPPILE_RECORD`, 170 s) replay with
+  **1,318 samples in 113 functions, 0 mismatches** (`fntest.py --recorded`), so the hot functions lift correctly; a
+  thread race or an HLE answer is the likelier cause. Next: find the culling test (the camera frustum check that
+  feeds the colour pass list) and watch its inputs with `KOPPILE_PEEK`.
+- **Puddle**: drawn by pass "rt 033/035" of the frame (two 11x11 grids, 600 indices, `vs_80dd5000`, fragments
+  `80dd5600` / `80db0700`; addresses move a little between runs) into a 640x360 RGB10A2 mask cleared to white. The
+  fragment shader does its own depth test: 4 raw taps of the scene depth (format 0x34, the main pass's depth image,
+  same `VkImage`) times `cb1[0][0]` (0.9999) against the water's depth. Ours keeps the water over the whole grid (a
+  straight edge across the screen instead of a puddle shape). Checked and fine: the depth taps (a debug override
+  read d ≈ 0.9988, varying), the image is the scene depth, `cb1` = compiler constants (0.9999, 0.01), the model
+  matrix (slot 4: scale 6.5, at (-445, 22, -430)). Left: the water's own depth term and the shader maths after the
+  taps (a translation error is possible).
+- Fixed on the way (no visible change here): a plain texture lookup now gets its sampler with depth compare off
+  (Maxwell compares only in depth-compare lookups; Vulkan leaves the other case undefined).
+- Noticed: the game uses virtual memory pools (`nvnMemoryPoolMapVirtual`, a stub). Textures in them get address
+  0 + offset, so several (1280x720 and 854x480 depth, 1280x720 colour) share key 0 as separate images. Harmless for
+  the puddle (checked), unknown elsewhere.
+- `fntest.py` now finds numpy and Unicorn in `D:\pylib` as `difftest.py` does.
+- Aids: `KOPPILE_VK_TRACE=n,m,...` traces several presents; the trace shows all 18 uniform slots, the depth target of
+  each render-target set and each draw's `cb1` (compiler constants).

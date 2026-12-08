@@ -79,7 +79,7 @@ static VkSemaphore g_rendered[8];
 static int g_ring_full;
 
 static VkCommandBuffer cmd(void);
-static int g_trace;  // KOPPILE_VK_TRACE=n: log every command of present n
+static int g_trace;  // KOPPILE_VK_TRACE=n[,m...]: log every command of presents n, m
 static double now_ms(void);
 static double g_fence_ms;   // time this present spent waiting for an older frame's GPU work
 
@@ -1170,6 +1170,11 @@ static VkDescriptorSet stage_set(Prog *pr, int stage, ShMod *m) {
             uint64_t size = s->const_size ? s->const_size : 16;
             if (size > decl) size = decl;
             off = guest_copy(s->code_addr + s->const_offset, size, fill ? fill : (size + 15) & ~15ull);
+            if (g_trace) {
+                const uint32_t *cw = (const uint32_t *)(rt_mem + s->code_addr + s->const_offset);
+                LOG("[trace]   cb1 stage %d: code %08x + %#x, %#x bytes: %08x %08x %08x %08x\n", stage, s->code_addr,
+                    s->const_offset, s->const_size, cw[0], cw[1], cw[2], cw[3]);
+            }
         } else {
             Range r = k >= 3 ? st.ubo[stage][k - 3] : (Range){0, 0};
             uint64_t size = r.size < decl ? r.size : decl;
@@ -1206,7 +1211,12 @@ static VkDescriptorSet stage_set(Prog *pr, int stage, ShMod *m) {
             NvnTexEntry *e = &((NvnTexEntry *)st.tpool->entries)[tic];
             if (e->tex) view = sample_view(e->tex, e->has_view ? &e->view : NULL, t->type);
         }
-        if (h && st.spool && tsc < (uint32_t)st.spool->count) smp = make_sampler(&((NvnSamplerDesc *)st.spool->entries)[tsc]);
+        if (h && st.spool && tsc < (uint32_t)st.spool->count) {
+            // Maxwell compares only in depth-compare lookups; Vulkan leaves a plain lookup with a compare sampler undefined
+            NvnSamplerDesc d = ((NvnSamplerDesc *)st.spool->entries)[tsc];
+            if (!t->shadow) d.compare_mode = 0;
+            smp = make_sampler(&d);
+        }
         if (t->shadow && view) {                               // a compare lookup needs a depth view
             NvnTexEntry *e = &((NvnTexEntry *)st.tpool->entries)[tic];
             if (!is_depth_fmt(e->tex->format)) view = VK_NULL_HANDLE;
@@ -1258,7 +1268,7 @@ static void draw(uint32_t mode, int itype, uint32_t first, uint32_t count, uint6
     if (g_trace) LOG("[trace]   shaders %s %s\n", pr ? pr->vs->name : "(failed)", pr && pr->fs ? pr->fs->name : "-");
     if (g_trace)
         for (int s = 0; s < 2; s++)
-            for (int u = 0; u < 4; u++) {
+            for (int u = 0; u < 18; u++) {
                 Range r = st.ubo[s][u];
                 if (!r.addr) continue;
                 const uint32_t *w = (const uint32_t *)(rt_mem + (uint32_t)r.addr);
@@ -1543,15 +1553,15 @@ static void rt_write(unsigned long long frame) {
 }
 
 // ================================================================== the command walker
+typedef struct {
+    uint64_t tex[8];
+    NvnTextureView views[8];
+    uint8_t has_view[8];
+    uint64_t depth;
+    NvnTextureView dview;
+    uint8_t has_dview;
+} RtRec;                                                       // (cmdbuf.c)
 static void set_render_targets(const CmdRec *r) {
-    typedef struct {
-        uint64_t tex[8];
-        NvnTextureView views[8];
-        uint8_t has_view[8];
-        uint64_t depth;
-        NvnTextureView dview;
-        uint8_t has_dview;
-    } RtRec;                                                   // (cmdbuf.c)
     const RtRec *rt = (const RtRec *)r->extra;
     pass_end();
     if (g_rt_on && g_draws != g_rt_draws0 && st.ncolor > 0) rt_capture(st.color_t[0]);
@@ -1686,11 +1696,12 @@ static uint64_t g_unhandled[CMD_COUNT];
 static void trace(const CmdRec *r) {
     switch (r->op) {
     case CMD_SET_RENDER_TARGETS: {
-        const uint64_t *tex = (const uint64_t *)r->extra;
-        NvnTexture *c0 = (NvnTexture *)(uintptr_t)tex[0];
-        LOG("[trace] render targets n=%llu c0=%ux%u fmt %#x at %08llx image %p (%s)\n", (unsigned long long)r->x[0], c0 ? c0->width : 0,
-            c0 ? c0->height : 0, c0 ? c0->format : 0, c0 ? (unsigned long long)c0->addr : 0ull, c0 ? c0->backend : NULL,
-            c0 ? c0->label : "");
+        const RtRec *rt = (const RtRec *)r->extra;
+        NvnTexture *c0 = (NvnTexture *)(uintptr_t)rt->tex[0], *d = (NvnTexture *)(uintptr_t)rt->depth;
+        LOG("[trace] render targets n=%llu c0=%ux%u fmt %#x at %08llx image %p (%s), depth %ux%u fmt %#x at %08llx image %p\n",
+            (unsigned long long)r->x[0], c0 ? c0->width : 0, c0 ? c0->height : 0, c0 ? c0->format : 0,
+            c0 ? (unsigned long long)c0->addr : 0ull, c0 ? c0->backend : NULL, c0 ? c0->label : "", d ? d->width : 0,
+            d ? d->height : 0, d ? d->format : 0, d ? (unsigned long long)d->addr : 0ull, d ? d->backend : NULL);
         break;
     }
     case CMD_BIND_TEXTURES: {
@@ -2031,9 +2042,9 @@ void render_present(NvnTexture *tex) {
     g_frame_no++;
     g_present_ms += now_ms() - tp0;
     slow_frame_log();
-    static long long trace_at = -1;
-    if (trace_at < 0) trace_at = getenv("KOPPILE_VK_TRACE") ? atoll(getenv("KOPPILE_VK_TRACE")) : 0;
-    g_trace = trace_at && (long long)g_frame_no + 1 == trace_at;
+    g_trace = 0;                                               // KOPPILE_VK_TRACE=n[,m...]
+    for (const char *p = getenv("KOPPILE_VK_TRACE"); p && *p; p = strchr(p, ',') ? strchr(p, ',') + 1 : "")
+        if (strtoull(p, NULL, 10) == g_frame_no + 1) g_trace = 1;
     if (g_trace) LOG("[trace] ---- present %llu\n", (unsigned long long)g_frame_no + 1);
     if (g_rt_at < 0) g_rt_at = getenv("KOPPILE_VK_DUMP_RT") ? atoll(getenv("KOPPILE_VK_DUMP_RT")) : 0;
     g_rt_on = g_rt_at && (long long)g_frame_no + 1 == g_rt_at;

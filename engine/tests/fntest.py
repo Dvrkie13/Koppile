@@ -36,6 +36,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, HERE)
 sys.path.insert(1, os.path.join(os.path.dirname(HERE), 'tools'))
+if os.path.isdir(r'D:\pylib'):
+    sys.path.insert(2, r'D:\pylib')
 import numpy as np                       # noqa: E402
 from difftest import fill_page, rnd_d, rnd_f32, FLAGS_CMP, FPSCR_CMP  # noqa: E402
 from link import link                    # noqa: E402

@@ -290,7 +290,8 @@ services on the way logged.
   puddle by the Pikmin is missing. `docs/engine_shots/mission1_m3_present3400.png` (local).
 - The stage page's preview movie shows the game's rainbow "Movie" stand-in: nvhost-nvdec gets no decoder yet (M4:
   OpenH264 as in the old build).
-- Title load takes ~45 s against ~4 s in the old build (not looked into yet).
+- Title load takes ~45 s against ~4 s in the old build (not looked into yet). Update, same day: measured again, the
+  title was up at ~11 s, but ran at 19.5 presents a second; see "Title at 30" below.
 - New aids: `KOPPILE_PEEK=<hex addr>` (logs a guest word when it changes, checked each present), the SVC trace's
   thread tag, `[kernel] thread N yields in a loop from <lr>`.
 
@@ -320,3 +321,15 @@ services on the way logged.
 - `fntest.py` now finds numpy and Unicorn in `D:\pylib` as `difftest.py` does.
 - Aids: `KOPPILE_VK_TRACE=n,m,...` traces several presents; the trace shows all 18 uniform slots, the depth target of
   each render-target set and each draw's `cb1` (compiler constants).
+
+### Title at 30 (2026-12-07)
+
+- The title ran at 19.5 presents a second with 12 ms of Vulkan recording, so the game's own threads were the limit:
+  `KOPPILE_NVN_PROFILE=1` showed ~12 s of NVN calls per 10 s across threads, ~30,000 recorded commands a present at
+  ~0.6 us each. Every command took one global lock (all recording threads), a 64 MB hash table probe, a `calloc` and
+  a `free`.
+- Now (`cmdbuf.c`): a lock-free table, one slot per 8-byte token in 64 KB pages made on first use, and a token written
+  again reuses its old record when it is big enough (the same commands come back each frame). ~0.13 us a command.
+- Result: title **29.9 presents a second** (was 19.5), the picture unchanged; the title is up at ~7-9 s (was ~11 s;
+  the old build ~4 s). Mission stage 1: 30 a second, recording 5.7 ms a present (was 6.4). The timed input script
+  reaches the stage later in present numbers now (the stage runs from ~present 3500).

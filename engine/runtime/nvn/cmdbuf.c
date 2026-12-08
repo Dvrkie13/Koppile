@@ -17,33 +17,23 @@ int nvn_cmdbuf_linked;
 #define JUMP_RESERVE TOKEN
 static NvnCmdBuf *cb_of(uint64_t guest) { return HOST(NvnCmdBuf, guest); }
 
-// guest token address -> host record. Entries are only ever replaced (a token written again at the same address frees
-// the record it held), never removed.
-#define NREC (1u << 22)
-static struct RecSlot { uint32_t at; CmdRec *rec; } *g_recs;
-static SRWLOCK g_recs_lk = SRWLOCK_INIT;
-static void recs_put(uint32_t at, CmdRec *r) {
-    AcquireSRWLockExclusive(&g_recs_lk);
-    if (!g_recs) g_recs = calloc(NREC, sizeof *g_recs);
-    for (uint32_t h = ((at >> 3) * 2654435761u) & (NREC - 1);; h = (h + 1) & (NREC - 1))
-        if (!g_recs[h].at || g_recs[h].at == at) {
-            CmdRec *old = g_recs[h].at == at ? g_recs[h].rec : NULL;
-            g_recs[h].at = at;
-            g_recs[h].rec = r;
-            ReleaseSRWLockExclusive(&g_recs_lk);
-            free(old);
-            return;
-        }
+// guest token address -> host record: a slot per 8-byte token, in 64 KB pages made on first use. No lock: a token is
+// written by the one thread recording into that memory, and read only after its list is submitted (as on the console,
+// command memory isn't rewritten while the GPU may still read it). A token written again reuses the record it held.
+static CmdRec **g_rec_pages[1u << 16];
+static CmdRec **rec_slot(uint32_t at, int make) {
+    CmdRec **pg = g_rec_pages[at >> 16];
+    if (!pg && make) {
+        CmdRec **n = calloc(0x10000 / TOKEN, sizeof *n);
+        pg = InterlockedCompareExchangePointer((void **)&g_rec_pages[at >> 16], n, NULL);
+        if (pg) free(n); else pg = n;
+    }
+    return pg ? &pg[(at & 0xFFFF) / TOKEN] : NULL;
 }
 const CmdRec *nvn_rec_at(uint32_t at) {
-    const CmdRec *r = NULL;
     if (G(uint32_t, at, 0) != TOKEN_MAGIC) return NULL;
-    AcquireSRWLockShared(&g_recs_lk);
-    if (g_recs)
-        for (uint32_t h = ((at >> 3) * 2654435761u) & (NREC - 1); g_recs[h].at; h = (h + 1) & (NREC - 1))
-            if (g_recs[h].at == at) { r = g_recs[h].rec; break; }
-    ReleaseSRWLockShared(&g_recs_lk);
-    return r;
+    CmdRec **s = rec_slot(at, 0);
+    return s ? *s : NULL;
 }
 
 NVN(nvnCommandBufferInitialize, "ii") {
@@ -57,12 +47,19 @@ NVN(nvnCommandBufferSetDebugLabel, "ii") { (void)c; (void)a; }
 
 // a record of `size` bytes (header included) for the token at `at`
 static CmdRec *raw_rec(uint32_t at, uint32_t op, uint32_t size) {
-    CmdRec *r = calloc(1, size);
+    CmdRec **s = rec_slot(at, 1), *r = *s;
+    if (r && r->size >= size) {                                // the same commands come back each frame: reuse
+        uint32_t cap = r->size;
+        memset(r, 0, size);
+        r->size = cap;
+    } else {
+        free(r);
+        r = *s = calloc(1, size);
+        r->size = size;
+    }
     r->op = op;
-    r->size = size;
     G(uint32_t, at, 0) = TOKEN_MAGIC;
     G(uint32_t, at, 4) = op;
-    recs_put(at, r);
     return r;
 }
 

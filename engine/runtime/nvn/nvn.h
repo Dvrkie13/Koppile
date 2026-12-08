@@ -131,7 +131,7 @@ typedef struct {
 // One recorded command (on the host; an 8-byte token in guest memory names it): header, the call's integer and float
 // arguments, copied data.
 typedef struct {
-    uint32_t op, size;          // size includes the header, a multiple of 8
+    uint32_t op, size;          // bytes allocated, header included (at least what the command needs; cmdbuf.c reuses)
     uint64_t x[7];              // arguments 1..7 (after the command buffer)
     float f[4];
     uint8_t extra[];

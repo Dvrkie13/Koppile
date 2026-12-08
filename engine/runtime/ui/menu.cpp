@@ -5,8 +5,10 @@
 // Threads: SDL events arrive on the window thread (ui_event), frames are built and recorded on the renderer's thread
 // (ui_draw); one lock keeps ImGui's state to one thread at a time.
 // Only settings the engine already uses are listed (the rest of the old menu comes as the features do).
-// shortcut: keyboard and mouse only (no gamepad navigation yet: ImGui would open the pads on the renderer's thread),
-// and the game keeps running while the menu is open; upgrade with M5's other tabs.
+// Gamepads: Start+Back opens and closes it (as in the old build); the d-pad or left stick moves (up to the tabs, then left /
+// right to change tab), A changes, B closes.
+// They reach ImGui as its keyboard-navigation keys (ImGui's own pad support would open the pads on the renderer's
+// thread). The game is paused while it is open (render_wait_menu).
 #include <windows.h>
 #include <math.h>
 #include <stdio.h>
@@ -23,6 +25,7 @@ void rt_log(const char *fmt, ...);
 int ini_get(const char *key, char *out, size_t n);
 int ini_set(const char *section, const char *key, const char *value);
 void input_setting(const char *key, const char *value);
+int gfx_pad(int n, uint64_t *buttons, int16_t axes[4]);
 int gfx_fullscreen(void);
 const char *gfx_monitors(void);
 void gfx_display_changed(int fullscreen);
@@ -181,12 +184,16 @@ static void set_open(int on) {
     if (InterlockedExchange(&g_open, on) != on) rt_log("[menu] %s\n", on ? "opened" : "closed");
     if (!on) g_closing = 1;
 }
-// open, or just closed with a key or mouse button still down (the game reads keys itself, so it would see it)
+// open, or just closed with a key, mouse or pad button still down (the game reads them itself, so it would see it)
 extern "C" int ui_open(void) {
     if (g_open) return 1;
     if (!g_closing) return 0;
     for (int vk = 1; vk < 0xFF; vk++)
         if (GetAsyncKeyState(vk) & 0x8000) return 1;
+    uint64_t b;
+    int16_t ax[4];
+    for (int n = 0; n < 8; n++)
+        if (gfx_pad(n, &b, ax) && b) return 1;
     g_closing = 0;
     return 0;
 }
@@ -204,8 +211,52 @@ extern "C" void ui_init(SDL_Window *win) {
     g_ctx = 1;
 }
 
+// a pad button or left-stick direction as ImGui's navigation key (0 = none)
+static ImGuiKey pad_key(const SDL_Event *e, int *down) {
+    static int stick[4];                                       // left, right, up, down held
+    static const ImGuiKey dirs[4] = {ImGuiKey_LeftArrow, ImGuiKey_RightArrow, ImGuiKey_UpArrow, ImGuiKey_DownArrow};
+    if (e->type == SDL_EVENT_GAMEPAD_AXIS_MOTION) {
+        if (e->gaxis.axis > SDL_GAMEPAD_AXIS_LEFTY) return ImGuiKey_None;
+        int d = e->gaxis.axis == SDL_GAMEPAD_AXIS_LEFTX ? 0 : 2, v = e->gaxis.value;
+        for (int i = 0; i < 2; i++) {                          // (a direction is held past half way, let go under a quarter)
+            int on = i ? v > 0 : v < 0, mag = v < 0 ? -v : v;
+            int now = on && (mag > 16000 || (stick[d + i] && mag > 8000));
+            if (now != stick[d + i]) { stick[d + i] = now; *down = now; return dirs[d + i]; }
+        }
+        return ImGuiKey_None;
+    }
+    *down = e->type == SDL_EVENT_GAMEPAD_BUTTON_DOWN;
+    switch (e->gbutton.button) {
+    case SDL_GAMEPAD_BUTTON_DPAD_LEFT: return ImGuiKey_LeftArrow;
+    case SDL_GAMEPAD_BUTTON_DPAD_RIGHT: return ImGuiKey_RightArrow;
+    case SDL_GAMEPAD_BUTTON_DPAD_UP: return ImGuiKey_UpArrow;
+    case SDL_GAMEPAD_BUTTON_DPAD_DOWN: return ImGuiKey_DownArrow;
+    case SDL_GAMEPAD_BUTTON_SOUTH: return ImGuiKey_Space;
+    case SDL_GAMEPAD_BUTTON_EAST: return ImGuiKey_Escape;
+    default: return ImGuiKey_None;
+    }
+}
+
 extern "C" int ui_event(const SDL_Event *e) {
     if (!g_ctx) return 0;
+    if (e->type == SDL_EVENT_GAMEPAD_BUTTON_DOWN || e->type == SDL_EVENT_GAMEPAD_BUTTON_UP ||
+        e->type == SDL_EVENT_GAMEPAD_AXIS_MOTION) {
+        SDL_Gamepad *p = SDL_GetGamepadFromID(e->gbutton.which);
+        static int combo;                                      // (both downs of one press see both held: once)
+        int both = p && SDL_GetGamepadButton(p, SDL_GAMEPAD_BUTTON_START) && SDL_GetGamepadButton(p, SDL_GAMEPAD_BUTTON_BACK);
+        if (both != combo && e->type != SDL_EVENT_GAMEPAD_AXIS_MOTION) {
+            combo = both;
+            if (both) { set_open(!g_open); return 1; }
+        }
+        int down = 0;
+        ImGuiKey k = g_open ? pad_key(e, &down) : ImGuiKey_None;
+        if (k == ImGuiKey_None) return 0;
+        EnterCriticalSection(&g_cs);
+        if (k == ImGuiKey_Escape && down && !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId)) set_open(0);
+        else ImGui::GetIO().AddKeyEvent(k, down);
+        LeaveCriticalSection(&g_cs);
+        return 1;
+    }
     if (e->type == SDL_EVENT_KEY_DOWN && !e->key.repeat &&
         (e->key.key == SDLK_F1 || (e->key.key == SDLK_ESCAPE && g_open))) {
         set_open(!g_open);

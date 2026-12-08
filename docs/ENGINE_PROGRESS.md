@@ -3,10 +3,12 @@
 The plan is `docs/settings/KOPPILE_OWN_ENGINE_PLAN.md`; how the engine is built is `docs/ENGINE_ARCH.md`. Newest
 entries at the bottom of each milestone. Numbers are from the player's 1.1.3 exefs (main build ID d467f5ad…).
 
-**Next run: start with** M5: the F1 menu's other tabs as their features land (Display is done: window mode, size,
-monitor; see "F1 menu, Display tab" at the end), gamepad navigation in the menu, pausing the game while it is open, then the F7
-overlay (`docs/settings/fps-overlay.html`), then the launcher / KoppileSetup integration (point the engine at the old
-build's save folder and Koppile.ini). See "M5: F1 menu" at the end for what is there. Done in M4: audio, movies, keyboard,
+**Next run: start with** M5: the F7 overlay (`docs/settings/fps-overlay.html`: the engine already counts presents,
+recording and GPU time in `slow_frame_log`, vk.c), then the launcher / KoppileSetup integration (point the engine at
+the old build's save folder and Koppile.ini), then the F1 menu's other tabs as their features land. Done in M5: the F1
+menu with Display and Controls tabs, gamepad navigation, the game paused while it is open (see the M5 entries at the
+end). Test-pad presses are seconds since the window opened; menu navigation's starting row varies between runs (check
+the log, not the expected row). Done in M4: audio, movies, keyboard,
 pads, Koppile.ini remapping, mouse aim, saves both ways, vibration. M4's "30-minute session feels the same" needs the owner (sound, pad
 and mouse feel), so it is listed for them, not blocking. Movies play (see
 "Movies played" at the end: the stage page preview in correct colour; a 3D-LUT render-target bug fixed on the way). Audio output is done (see "M4: Audio output" at
@@ -730,3 +732,25 @@ difference, share of pixels within 8 / 24 levels, brightness, colour shift; writ
     `windowed ... 1280x720`, swapchain 1280x720; Window mode -> Borderless: `borderless fullscreen ... 2560x1440`
     (`disp2_3`: the title screen fills the monitor). `diff` of the ini shows only those keys changed.
 - Not done: Alt+Enter's Enter also reaches the game (the game reads keys itself; the old build had the same).
+
+### F1 menu: gamepads, and the game paused while it is open (2026-12-08)
+
+- Start+Back on any pad opens and closes the menu (the old build's combination; once per press, though SDL reports
+  both buttons held on both button-down events). While it is open the d-pad or left stick moves, A changes, B closes
+  a drop-down or else the menu. Pad events reach ImGui as its keyboard-navigation keys, from the window thread (ImGui's
+  own pad support would open the pads on the renderer's thread, and its SDL backend clears its gamepad flag every frame
+  when it owns no pad). The game reads no pad while the menu is open, or until the button that closed it is released
+  (`read_pad` gets an idle pad; `ui_open` now also waits for pad buttons).
+- Pause: the game's presenting thread (`backend_present`, exec.c) keeps showing its last frame under the menu until it
+  closes, about 60 times a second, so the game's frame loop stops (the old build waited in vi the same way). Audio keeps
+  playing what the game had queued.
+- Test pad fix: `vpad_tick` set each scripted press in turn, so a later press of the same button released an earlier
+  one in the same tick; only the last press of each button ever happened. Presses are now ORed per button.
+- **Proof** (test pad, `build/tmp/menutest.ps1`, local shots `pad1_*`, `pad4_*`, `pad5_*`):
+  - Start+Back: `[menu] opened`, `[menu] game paused`; presents drop to 0 draws at 62 a second; two shots 3 s apart
+    while open are pixel-identical (title screen water stands still), two shots after closing differ.
+  - d-pad Down x2 + A + Down + A: `[menu] monitor=1`, `window: windowed on monitor 1` (pad5; the starting row varies
+    between runs: pad4 ended on the Controls tab's sensitivity slider); A on the Display tab's Window size row after
+    two Downs opened its list (pad4_2).
+  - B: `[menu] closed`, `[menu] game resumed (the paused frame shown 767 times)`.
+- Not done: the menu's look (docs/settings/settings.html), key remapping pages, the other tabs.

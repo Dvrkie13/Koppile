@@ -5,6 +5,8 @@
 #include <windows.h>
 #include "nvn.h"
 
+int ui_open(void);   // ui/menu.cpp: the F1 menu is open
+
 static struct { uint64_t ops[CMD_COUNT], lists; } g_frame, g_total;
 static SRWLOCK g_lk = SRWLOCK_INIT;
 static uint64_t g_presents;
@@ -119,6 +121,18 @@ void backend_present(NvnTexture *tex, uint32_t guest_tex, int interval) {
     memset(&g_frame, 0, sizeof g_frame);
     render_present(tex);
     ReleaseSRWLockExclusive(&g_lk);
+    // the F1 menu pauses the game: this thread (the game's, presenting) shows the last frame under it until it closes
+    if (ui_open()) {
+        uint64_t k = 0;
+        LOG("[menu] game paused\n");
+        for (; ui_open(); k++) {
+            AcquireSRWLockExclusive(&g_lk);
+            render_present(tex);
+            ReleaseSRWLockExclusive(&g_lk);
+            Sleep(15);                                    // (about 60 a second is plenty for a menu)
+        }
+        LOG("[menu] game resumed (the paused frame shown %llu times)\n", (unsigned long long)k);
+    }
     (void)guest_tex;
     pace(interval);
 }

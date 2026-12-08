@@ -348,8 +348,11 @@ static void vpad_start(void) {
 }
 static void vpad_tick(double t) {
     if (!g_vpad) return;
+    bool on[SDL_GAMEPAD_BUTTON_COUNT] = {0};   // (per button: a later press of the same button must not release it)
     for (int i = 0; i < g_nvpress; i++)
-        SDL_SetJoystickVirtualButton(g_vpad, g_vpress[i].button, t >= g_vpress[i].t && t < g_vpress[i].t + 0.3);
+        if (g_vpress[i].button >= 0 && g_vpress[i].button < SDL_GAMEPAD_BUTTON_COUNT)
+            on[g_vpress[i].button] |= t >= g_vpress[i].t && t < g_vpress[i].t + 0.3;
+    for (int b = 0; b < SDL_GAMEPAD_BUTTON_COUNT; b++) SDL_SetJoystickVirtualButton(g_vpad, b, on[b]);
 }
 
 static DWORD WINAPI gfx_thread(void *arg) {

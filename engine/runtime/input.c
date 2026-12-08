@@ -26,6 +26,7 @@
 // runtime/gfx/gfx.c (SDL); test hosts and headless runs have no window
 __attribute__((weak)) int gfx_pad(int n, uint64_t *buttons, int16_t axes[4]) { (void)n; (void)buttons; (void)axes; return 0; }
 __attribute__((weak)) int gfx_focused(void) { return 0; }
+__attribute__((weak)) int ui_open(void) { return 0; }
 __attribute__((weak)) void gfx_wheel(int *up, int *down) { *up = *down = 0; }
 __attribute__((weak)) void gfx_mouse(long *dx, long *dy) { *dx = *dy = 0; }
 __attribute__((weak)) void gfx_mouse_grab(int on) { (void)on; }
@@ -181,6 +182,7 @@ static int read_pad(int p, uint64_t *b, int32_t st[4]) {
     uint64_t raw = 0;
     int16_t ax[4];
     if (n < 0 || !gfx_pad(n, &raw, ax)) return 0;
+    if (ui_open()) raw = 0, ax[0] = ax[1] = ax[2] = ax[3] = 0;   // the F1 menu has the pads
     if (g_label)                                // label: Xbox A (south) is Switch A, Xbox X (west) is Switch X
         raw = (raw & ~0xFull) | (raw >> 1 & 5) | (raw << 1 & 10);
     *b = 0;

@@ -3,6 +3,15 @@
 The plan is `docs/settings/KOPPILE_OWN_ENGINE_PLAN.md`; how the engine is built is `docs/ENGINE_ARCH.md`. Newest
 entries at the bottom of each milestone. Numbers are from the player's 1.1.3 exefs (main build ID d467f5ad…).
 
+**Next run: start with** the cursor's missing bright double ring (M3 step 5, "Open"), in the Story area or Mission
+stage 1: find its draw (`KOPPILE_VK_TRACE` at a stage present; the shader-hash overrides in "Puddle explained" help),
+then compare the rest of the Story frame again. After that, M4. How to run things:
+- Build: `python engine/build.py --gamecode` (without `--gamecode` the exe has no game code).
+- Runs: `build/tmp/run.ps1 -Name x -Seconds 160 -Env 'A=1|B=2'` with `KOPPILE_INPUT` set first. Mission stage 1:
+  `50:l+r;56:l+r;62:down;64:left;66:a;70:a;80:a;95:a;105:a` (stage at ~present 3500). Story: see M3 step 5.
+- The input script is wall-clock: check a run reached the stage (draw counts, a dump) before reading results; about
+  1 boot in 9 stays on the black loading screen (rerun).
+
 ## M0: skeleton, build, differential test harness
 
 - `engine/` tree with its own CMake + Ninja build through `engine/build.py` (llvm-mingw clang; the engine needs
@@ -389,3 +398,30 @@ services on the way logged.
 ## Blocked
 
 - (nothing)
+
+## M3 step 5: the Story area (2026-12-08)
+
+- Route: a copy of the old build's save (`build/sandbox/Koppile_data/save/user/*`, 176 files, as they are) in
+  `build/sandbox/engine_story/save/1_000000000000000131656c69706f704b/`, run with
+  `KOPPILE_SANDBOX=build\sandbox\engine_story` and `KOPPILE_INPUT='50:l+r;56:l+r;62:a;70:a;78:a;86:a;95:a;105:a;115:a'`
+  (Story is the main menu's default; the A presses go through the save select, day select, Start, the ship and the
+  KopPad's Land). The originals are untouched.
+- **The old build's save loads**: day 35, the day select's totals, the ship scene, the KopPad map, then the landing at
+  Formidable Oak (presents ~3600 on), 30 presents a second, ~1,600 draws a present, 0 skipped. (One direction of M4's
+  "saves load both ways".)
+- Compared with the old build's 30 FPS shots of the same spot (`build/shots/launcher/clean_story.png`,
+  `display/story_native.png`, `fps60/k30story2.png`): layout, HUD, both Onions, the ship, Pikmin, lighting match.
+- **Fixed: the radar was black inside** (no blue grid, no yellow sweep rings). The radar's explored-area mask is a
+  768x768 RGBA8 texture the game draws into every frame with blend equation MIN (a 64x64 brush), so it can only get
+  darker; the game fills it beforehand in memory. Our render targets started as new zeroed images (`target_view`
+  marked them GPU-written without reading guest memory), so the mask stayed 0. Now a colour target with guest
+  storage is uploaded from guest memory the first time it is drawn into (not depth: raw Z24S8 doesn't fit Vulkan's
+  layout; not virtual pools: no storage). Proof: the radar shows the grid, the rings and the paths like the old
+  build (`docs/engine_shots/story_radar_fix.png`, local). Mission stage 1 after the change: same picture, 30 a second,
+  5.7 ms recording a present.
+- Explained: the Master Onion's rainbow is animated (its pattern differs between our own runs, and between the old
+  build's three shots).
+- **Open: the cursor's bright double ring** (the white-blue ellipse around the throw cursor) is in all three old
+  shots and never in ours, in Story and in Mission stage 1 (ours shows only the soft glow and the blue dot). Next.
+- The first stencil calls of the run come as the area loads (SetStencilValueMask/Mask/Ref, depth bounds); stencil is
+  implemented, but nothing on screen has been checked against them yet.

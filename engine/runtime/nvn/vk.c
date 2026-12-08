@@ -617,9 +617,13 @@ static VkImageView target_view(NvnTexture *t, const NvnTextureView *v, TexBk **o
     TexBk *b = tex_bk(t);
     *out = b;
     if (!b) return VK_NULL_HANDLE;
+    // a target starts with what the game put in its memory, as on the console (the radar's explored-area mask is
+    // drawn into with MIN blending, so starting at 0 kept it black). Colour only: raw Z24S8 doesn't fit Vulkan's
+    // depth layout. Virtual pools have no guest storage.
+    if (!b->uploaded && !b->gpu && b->aspect == VK_IMAGE_ASPECT_COLOR_BIT && t->pool && t->pool->storage) upload(t, b);
     b->gpu = 1;
     b->uploaded = 1;
-    uint32_t lv = v && (v->setmask & 1) ? v->base_level : 0, ly = v && (v->setmask & 2) ? v->min_layer : 0;
+    uint32_t lv = v &&(v->setmask & 1) ? v->base_level : 0, ly = v && (v->setmask & 2) ? v->min_layer : 0;
     return get_view(b, b->is3d ? VK_IMAGE_VIEW_TYPE_3D : VK_IMAGE_VIEW_TYPE_2D, b->fmt, lv, 1, ly, 1, IDENTITY, b->aspect);
 }
 

@@ -7,7 +7,8 @@
 // gamepad. Keys and pad buttons are read only while the window has focus.
 // Controls come from Koppile.ini (KOPPILE_INI, else the current folder), the file and key names the old build writes
 // ([Keys], [Mouse aim], [Gamepad], [Gamepad buttons]), so a player's remapping carries over. Read only: the F1
-// settings (M5) will write it. Not yet: mouse aim (the mouse as gyro or right stick), AimCenter and vibration.
+// settings (M5) will write it. Mouse aim: [Mouse aim] mouse_aim = gyro (the six-axis sensor, see six_fill) or stick
+// (the right stick) or off; the window holds the mouse while focused. Not yet: vibration.
 // Test script: KOPPILE_INPUT="3:A;5.5-6:plus;8:left+A"   seconds since start (a range holds the buttons; a single time
 //   holds them 0.15 s), buttons joined with '+': a b x y l r zl zr plus minus left up right down lsclick rsclick, and
 //   lstick=<x>/<y> (-32767..32767, up is positive).
@@ -25,6 +26,8 @@
 __attribute__((weak)) int gfx_pad(int n, uint64_t *buttons, int16_t axes[4]) { (void)n; (void)buttons; (void)axes; return 0; }
 __attribute__((weak)) int gfx_focused(void) { return 0; }
 __attribute__((weak)) void gfx_wheel(int *up, int *down) { *up = *down = 0; }
+__attribute__((weak)) void gfx_mouse(long *dx, long *dy) { *dx = *dy = 0; }
+__attribute__((weak)) void gfx_mouse_grab(int on) { (void)on; }
 
 // ---- controls (Koppile.ini). Targets: the 16 hid buttons, then the sticks' directions and AimCenter.
 enum { T_MOVE_UP = 16, T_CAM_UP = 20, T_AIM_CENTER = 24, T_N };
@@ -40,6 +43,10 @@ static int g_bind[T_N][MAXK];          // Windows virtual keys
 static int g_padmap[16];               // the pad button (pad_names index) each Switch button listens to, -1 none
 static int g_label, g_scheme_pad, g_p1_kb, g_cam_ix, g_cam_iy;
 static double g_dz = 0.15, g_dz_r = 0.15, g_cam_x = 1, g_cam_y = 1;
+enum { AIM_OFF, AIM_GYRO, AIM_STICK };
+static int g_aim = AIM_GYRO, g_aim_invert_y;
+static double g_aim_sens = 1;
+static volatile LONG g_recenter;       // AimCenter pressed: the sensor goes back to straight ahead
 
 static const struct { const char *n; int vk; } k_names[] = {
     {"MouseLeft", VK_LBUTTON}, {"MouseRight", VK_RBUTTON}, {"MouseMiddle", VK_MBUTTON}, {"Mouse4", VK_XBUTTON1},
@@ -95,6 +102,9 @@ static int set_control(const char *k, char *v) {
     else if (!_stricmp(k, "camera_sensitivity_y")) g_cam_y = clampd(atoi(v), 1, 20) / 10.0;
     else if (!_stricmp(k, "camera_invert_x")) g_cam_ix = atoi(v) != 0;
     else if (!_stricmp(k, "camera_invert_y")) g_cam_iy = atoi(v) != 0;
+    else if (!_stricmp(k, "mouse_aim")) g_aim = !_stricmp(v, "stick") ? AIM_STICK : !_stricmp(v, "off") ? AIM_OFF : AIM_GYRO;
+    else if (!_stricmp(k, "mouse_aim_sensitivity")) g_aim_sens = clampd(atof(v), 0.1, 10);
+    else if (!_stricmp(k, "mouse_aim_invert_y")) g_aim_invert_y = atoi(v) != 0;
     else return 0;
     return 1;
 }
@@ -242,19 +252,32 @@ static void fill(uint8_t *s, uint32_t id) {
         if (wd) wheel_until[1] = t + 0.1;
         int dir[8] = {0};
         if (focused && !g_scheme_pad)
-            for (int k = 0; k < T_AIM_CENTER; k++)
+            for (int k = 0; k < T_N; k++)
                 for (int j = 0; j < MAXK && g_bind[k][j]; j++) {
                     int vk = g_bind[k][j];
                     int down = vk == VK_WHEEL_UP ? t < wheel_until[0] : vk == VK_WHEEL_DOWN ? t < wheel_until[1]
                                                                     : (GetAsyncKeyState(vk) & 0x8000) != 0;
                     if (!down) continue;
                     if (k < 16) b |= 1ull << k;
-                    else dir[k - 16] = 1;
+                    else if (k < T_AIM_CENTER) dir[k - 16] = 1;
+                    else g_recenter = 1;
                     break;
                 }
         if (dir[0] | dir[1] | dir[2] | dir[3]) { st[0] = (dir[3] - dir[2]) * 32767; st[1] = (dir[0] - dir[1]) * 32767; }
         if (dir[4] | dir[5] | dir[6] | dir[7]) { st[2] = (dir[7] - dir[6]) * 32767; st[3] = (dir[4] - dir[5]) * 32767; }
         read_pad(0, &pb, ps);
+        // mouse_aim=stick: the mouse moves the right stick, about full tilt at 250 counts in 1/60 s
+        static double last_t;
+        if (g_aim == AIM_STICK && focused && !g_scheme_pad && t > last_t) {
+            long dx, dy;
+            gfx_mouse(&dx, &dy);
+            double k = 32767 * 0.004 * 0.016 * g_aim_sens / (t - last_t);
+            if (dx || dy) {
+                st[2] = (int32_t)clampd(dx * k, -32767, 32767);
+                st[3] = (int32_t)clampd((g_aim_invert_y ? dy : -dy) * k, -32767, 32767);
+            }
+        }
+        last_t = t;
     }
     if (focused) {
         b |= pb;
@@ -309,28 +332,98 @@ static void hid_states_fullkey(Cpu *c) {
     c->r[0] = (uint32_t)count;
 }
 
-// SixAxisSensorState (0x60 bytes): s64 delta time, s64 sampling number, float3 acceleration, angular velocity, angle,
-// float3x3 direction (+0x34), u32 attributes (+0x58, bit 0 connected). Without this the SDK reads hid's empty shared
-// memory and leaves the caller's struct as it was: the game builds the captain's matrix from that stack garbage (NaN).
-// shortcut: a controller lying still (identity direction, no gravity), until there is real motion input.
-static void six_fill(uint8_t *s) {
+// SixAxisSensorState (0x60 bytes): s64 delta time, s64 sampling number, float3 acceleration (G), angular velocity
+// (revolutions/s), angle (revolutions), float3x3 direction (+0x34, rows: the controller's x, y, z axes), u32
+// attributes (+0x58, bit 0 connected). Without this the SDK reads hid's empty shared memory and leaves the caller's
+// struct as it was: the game builds the captain's matrix from that stack garbage (NaN).
+// mouse_aim=gyro turns player 1's controller with the mouse (docs/research.md "Measured axes"): a positive rate around
+// z moves the game's pointer right, around x down, ~59 px a degree at 1280x720; sensitivity 1 = about a pixel a count.
+// No limit of our own: the game keeps the pointer on screen and picks its own centre.
+static SRWLOCK g_six_lock = SRWLOCK_INIT;
+static float g_dir[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1}, g_ang[3], g_rate[3];
+static double g_six_t;
+
+// turn the direction by the body-frame rotation w*dt (w in revolutions/s), then re-orthonormalise its rows
+static void six_turn(const float w[3], double dt) {
+    double r[3] = {w[0] * dt * 6.283185307, w[1] * dt * 6.283185307, w[2] * dt * 6.283185307};
+    double th = sqrt(r[0] * r[0] + r[1] * r[1] + r[2] * r[2]);
+    if (th <= 0) return;
+    double x = r[0] / th, y = r[1] / th, z = r[2] / th, sn = sin(th), c = cos(th), t1 = 1 - c;
+    double R[9] = {t1 * x * x + c,     t1 * x * y - sn * z, t1 * x * z + sn * y,
+                   t1 * x * y + sn * z, t1 * y * y + c,     t1 * y * z - sn * x,
+                   t1 * x * z - sn * y, t1 * y * z + sn * x, t1 * z * z + c};
+    double n[9];
+    for (int i = 0; i < 3; i++)
+        for (int j = 0; j < 3; j++) n[i * 3 + j] = R[i * 3] * g_dir[j] + R[i * 3 + 1] * g_dir[3 + j] + R[i * 3 + 2] * g_dir[6 + j];
+    for (int i = 0; i < 3; i++) {
+        for (int k = 0; k < i; k++) {
+            double d = n[i * 3] * n[k * 3] + n[i * 3 + 1] * n[k * 3 + 1] + n[i * 3 + 2] * n[k * 3 + 2];
+            for (int j = 0; j < 3; j++) n[i * 3 + j] -= d * n[k * 3 + j];
+        }
+        double l = sqrt(n[i * 3] * n[i * 3] + n[i * 3 + 1] * n[i * 3 + 1] + n[i * 3 + 2] * n[i * 3 + 2]);
+        for (int j = 0; j < 3; j++) g_dir[i * 3 + j] = (float)(l > 0 ? n[i * 3 + j] / l : n[i * 3 + j]);
+    }
+}
+
+static void six_fill(uint8_t *s, int player1) {
     memset(s, 0, 0x60);
-    int64_t dt = 5000000, n = InterlockedIncrement64(&g_sampling);   // 5 ms in ns
-    memcpy(s, &dt, 8);
+    AcquireSRWLockExclusive(&g_six_lock);
+    double t = now_s(), dt = g_six_t > 0 ? t - g_six_t : 1 / 60.0;
+    if (dt > 0.1) dt = 0.1;
+    if (player1 && dt > 0.0005) {               // several calls in one go share the last sample
+        g_six_t = t;
+        long dx = 0, dy = 0;
+        if (g_aim == AIM_GYRO && !g_scheme_pad && gfx_focused()) gfx_mouse(&dx, &dy);
+        static int said;
+        if ((dx || dy) && !said) { said = 1; LOG("[input] mouse aim: first movement %ld,%ld\n", dx, dy); }
+        if (InterlockedExchange(&g_recenter, 0)) {
+            static const float id[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
+            memcpy(g_dir, id, sizeof id);
+            memset(g_ang, 0, sizeof g_ang);
+        }
+        double rev = g_aim_sens / (360.0 * 59.0);   // revolutions a count
+        g_rate[0] = (float)((g_aim_invert_y ? -dy : dy) * rev / dt);
+        g_rate[1] = 0;
+        g_rate[2] = (float)(dx * rev / dt);
+        for (int i = 0; i < 3; i++) g_ang[i] += (float)(g_rate[i] * dt);
+        six_turn(g_rate, dt);
+    }
+    int64_t dtns = (int64_t)(dt * 1e9), n = InterlockedIncrement64(&g_sampling);
+    memcpy(s, &dtns, 8);
     memcpy(s + 8, &n, 8);
-    static const float dir[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
-    memcpy(s + 0x34, dir, sizeof dir);
+    if (player1) {
+        float acc[3] = {-g_dir[2], -g_dir[5], -g_dir[8]};   // gravity: down in the world, seen from the controller
+        memcpy(s + 0x10, acc, 12);
+        memcpy(s + 0x1c, g_rate, 12);
+        memcpy(s + 0x28, g_ang, 12);
+        memcpy(s + 0x34, g_dir, 36);
+    } else {
+        static const float down[3] = {0, 0, -1}, id[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
+        memcpy(s + 0x10, down, 12);
+        memcpy(s + 0x34, id, 36);
+    }
+    ReleaseSRWLockExclusive(&g_six_lock);
     uint32_t attr = 1;
     memcpy(s + 0x58, &attr, 4);
 }
+// SixAxisSensorHandle: u8 type, u8 npad id, ... (npad 0 = player 1, 0x20 handheld counts as player 1 too)
+static int six_player1(uint32_t handle_addr) {
+    uint32_t h;
+    memcpy(&h, rt_mem + handle_addr, 4);
+    static int said;
+    if (!said) { said = 1; LOG("[input] first six-axis handle %#x\n", h); }
+    uint32_t np = h >> 8 & 0xff;
+    return np == 0 || np == 0x20;
+}
 // GetSixAxisSensorState(State *out, const SixAxisSensorHandle &h)
-static void hid_six_state(Cpu *c) { six_fill(rt_mem + c->r[0]); }
-// GetSixAxisSensorStates(State *out, int count, const SixAxisSensorHandle &h) -> count written
+static void hid_six_state(Cpu *c) { six_fill(rt_mem + c->r[0], six_player1(c->r[1])); }
+// GetSixAxisSensorStates(State *out, int count, const SixAxisSensorHandle &h) -> count written (newest first)
 static void hid_six_states(Cpu *c) {
     int count = (int)c->r[1];
     if (count > 16) count = 16;
     if (count < 1) { c->r[0] = 0; return; }
-    for (int i = 0; i < count; i++) six_fill(rt_mem + c->r[0] + i * 0x60);
+    six_fill(rt_mem + c->r[0], six_player1(c->r[2]));
+    for (int i = 1; i < count; i++) memcpy(rt_mem + c->r[0] + i * 0x60, rt_mem + c->r[0], 0x60);
     c->r[0] = (uint32_t)count;
 }
 
@@ -343,6 +436,7 @@ void input_init(void) {
     QueryPerformanceFrequency(&g_freq);
     QueryPerformanceCounter(&g_start);
     load_controls();
+    gfx_mouse_grab(g_aim != AIM_OFF && !g_scheme_pad);
     parse_script(getenv("KOPPILE_INPUT"));
     if (g_nscript) LOG("[input] test script: %d presses\n", g_nscript);
     hook("_ZN2nn3hid15GetNpadStyleSetERKj", hid_style_set);

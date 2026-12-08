@@ -230,6 +230,10 @@ int gfx_pad(int n, uint64_t *buttons, int16_t axes[4]) {
     return p != NULL;
 }
 int gfx_focused(void) { return g_focus; }
+// mouse aim: the window holds the mouse (relative mode: hidden, raw movement) while focused; movement since last call
+static volatile LONG g_grab, g_mouse_dx, g_mouse_dy;
+void gfx_mouse_grab(int on) { g_grab = on; }
+void gfx_mouse(long *dx, long *dy) { *dx = InterlockedExchange(&g_mouse_dx, 0); *dy = InterlockedExchange(&g_mouse_dy, 0); }
 // mouse wheel notches since the last call
 void gfx_wheel(int *up, int *down) { *up = InterlockedExchange(&g_wheel_up, 0); *down = InterlockedExchange(&g_wheel_down, 0); }
 
@@ -279,6 +283,12 @@ static DWORD WINAPI gfx_thread(void *arg) {
     for (;;) {
         SDL_Event e;
         vpad_tick((double)(SDL_GetTicks() - t0) / 1000.0);
+        static int held;
+        if (held != (g_grab && g_focus)) {
+            held = g_grab && g_focus;
+            SDL_SetWindowRelativeMouseMode(g.win, held);
+            g_mouse_dx = g_mouse_dy = 0;
+        }
         if (!SDL_WaitEventTimeout(&e, g_vpad ? 10 : 100)) continue;
         do {
             if (e.type == SDL_EVENT_GAMEPAD_ADDED) pad_added(e.gdevice.which);
@@ -286,6 +296,10 @@ static DWORD WINAPI gfx_thread(void *arg) {
             if (e.type == SDL_EVENT_WINDOW_FOCUS_GAINED || e.type == SDL_EVENT_WINDOW_FOCUS_LOST) {
                 g_focus = e.type == SDL_EVENT_WINDOW_FOCUS_GAINED;
                 LOG("[input] window %s focus\n", g_focus ? "has" : "lost");
+            }
+            if (e.type == SDL_EVENT_MOUSE_MOTION && g_focus) {
+                InterlockedExchangeAdd(&g_mouse_dx, (LONG)e.motion.xrel);
+                InterlockedExchangeAdd(&g_mouse_dy, (LONG)e.motion.yrel);
             }
             if (e.type == SDL_EVENT_MOUSE_WHEEL && e.wheel.y > 0) InterlockedIncrement(&g_wheel_up);
             if (e.type == SDL_EVENT_MOUSE_WHEEL && e.wheel.y < 0) InterlockedIncrement(&g_wheel_down);

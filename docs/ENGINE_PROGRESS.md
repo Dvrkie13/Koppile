@@ -3,9 +3,10 @@
 The plan is `docs/settings/KOPPILE_OWN_ENGINE_PLAN.md`; how the engine is built is `docs/ENGINE_ARCH.md`. Newest
 entries at the bottom of each milestone. Numbers are from the player's 1.1.3 exefs (main build ID d467f5ad…).
 
-**Next run: start with** M4 mouse aim (see "Input" at the end: the mouse as the six-axis sensor), then vibration,
-then M5. Keyboard, pads and the Koppile.ini remapping are in ("Input"); saves load both ways ("Saves both ways"). M4's
-"30-minute session feels the same" needs the owner (sound, pad feel), so it is listed for them, not blocking. Movies play (see
+**Next run: start with** M4 vibration (SendVibrationValue -> SDL rumble, `vibration` / `vibration_strength` from
+Koppile.ini), then M5 (F1 settings, F7 overlay, launcher; see the plan). Done in M4: audio, movies, keyboard, pads,
+Koppile.ini remapping, mouse aim, saves both ways. M4's "30-minute session feels the same" needs the owner (sound, pad
+and mouse feel), so it is listed for them, not blocking. Movies play (see
 "Movies played" at the end: the stage page preview in correct colour; a 3D-LUT render-target bug fixed on the way). Audio output is done (see "M4: Audio output" at
 the end: proven by a WAV dump and the game's Aux counters; how it sounds needs the owner's ears). M3 is closed: see
 "M3 close-out". The two intermittent boot hangs (M3 step 5, last bullets) are still open, if they keep costing reruns. How to
@@ -638,3 +639,23 @@ difference, share of pixels within 8 / 24 levels, brightness, colour shift; writ
 - The engine names the user folder `save/1_<user id>/`, the old build `Koppile_data/save/user/`: the files inside are
   the same and are copied as they are. The launcher / KoppileSetup integration (M5) should point the engine at the
   old build's folder rather than copy (not done: the engine's saves still go to its sandbox).
+
+### Mouse aim (2026-12-08)
+
+- `[Mouse aim]` from Koppile.ini: `mouse_aim` gyro / stick / off, `mouse_aim_sensitivity` (0.1-10),
+  `mouse_aim_invert_y`; `AimCenter` (key R by default) puts the sensor back to straight ahead. While mouse aim is on and
+  the window has focus, SDL's relative mouse mode holds the mouse (hidden, raw counts); Alt+Tab or losing focus lets it go.
+- **gyro**: the six-axis HLE (`six_fill`) now integrates. Per sample, mouse counts become rates around x (down) and z
+  (right) at sensitivity / (360 x 59) revolutions a count (docs/research.md, "Measured axes"), summed into the angle
+  and turning the direction matrix in the controller's own frame (Rodrigues, rows re-orthonormalised); acceleration is
+  gravity seen from the controller. Several calls within 0.5 ms share one sample. Only player 1's handles move (the
+  game's handle is 0x20003: npad byte 0); others read as a controller lying still.
+- **stick**: mouse counts move the right stick (about full tilt at 250 counts in 1/60 s), when the pad's stick is idle.
+- **Proof** (local dumps; `build/tmp/aimtest.ps1` focuses the window and sends relative `mouse_event` moves):
+  - the owner's save has the game's Gyro option off, so the cursor didn't move (as on hardware). With the old
+    Koppile test save's `setting.sav` (Gyro On, Pointer; `build/save_backup/user_test`, copied into a test sandbox
+    only) the game draws its pointer cursor, and three moves 4 s apart (+300 x, +200 y, -600 x -400 y counts) move it
+    right (~216 px at 1280x720; it is a point on the ground, so not 1:1 with counts), then down, then up-left onto
+    the Onion, in step with the moves (presents ~3850, ~3950, ~4050).
+  - `mouse_aim=stick`: the camera turns right and back left with +1200 / -1200 x counts.
+- Not checked: invert, sensitivity values other than 1, AimCenter in play, and how it feels (owner).

@@ -43,6 +43,13 @@ static BOOL CALLBACK rl_init(PINIT_ONCE o, PVOID p, PVOID *ctx) {
     return TRUE;
 }
 
+static DWORD WINAPI rl_thread(void *p) { (void)p; InitOnceExecuteOnce(&g_rl_once, rl_init, NULL, NULL); return 0; }
+// main.c, at start: lay out the RomFS on its own thread (a cold-disk scan takes seconds); the first open waits for it
+void fs_start(void) {
+    HANDLE h = CreateThread(NULL, 0, rl_thread, NULL, 0, NULL);
+    if (h) CloseHandle(h);
+}
+
 static HANDLE rl_handle(int i) {
     HANDLE h = (HANDLE)InterlockedCompareExchangePointer((PVOID *)&g_rl_h[i], NULL, NULL);
     if (h) return h;

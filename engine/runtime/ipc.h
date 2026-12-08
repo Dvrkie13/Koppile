@@ -61,3 +61,4 @@ extern const Interface acc_iface;                              // acc.c
 extern const Interface time_iface;                             // time.c
 extern const Interface audren_iface;                           // audio.c
 extern const char *g_romfs_dir, *g_sandbox_dir;
+void fs_start(void);                     // fs.c: starts the RomFS layout in the background

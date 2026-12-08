@@ -83,6 +83,9 @@ static LONG WINAPI on_fault(EXCEPTION_POINTERS *e) {
 void rt_svc(Cpu *c, uint32_t imm, uint32_t pc) { (void)c; (void)imm; (void)pc; g_status = 1; longjmp(g_jb, 1); }
 void rt_udf(Cpu *c, uint32_t pc, const char *why) { (void)c; (void)pc; (void)why; g_status = 2; longjmp(g_jb, 1); }
 void rt_bkpt(Cpu *c, uint32_t imm, uint32_t pc) { (void)c; (void)imm; (void)pc; g_status = 2; longjmp(g_jb, 1); }
+// hook sites run the original instruction; a patched-over function (game_gfx_lock) is not tested here
+int rt_hook(Cpu *c, uint32_t s) { (void)c; (void)s; return 0; }
+void game_gfx_lock(Cpu *c) { (void)c; g_status = 2; longjmp(g_jb, 1); }
 
 #pragma pack(push, 1)
 typedef struct {

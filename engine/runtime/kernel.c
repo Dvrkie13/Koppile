@@ -33,6 +33,7 @@ struct GThread {
     int wait_kind;                 // 1 mutex, 2 condvar, 3 address
     volatile int woken;
     volatile int cancel;
+    volatile uint32_t svc, svc_pc;   // the SVC the thread is in (0 = none) and where it was called (KOPPILE_THREAD_DUMP)
 };
 
 static CRITICAL_SECTION g_k;
@@ -511,7 +512,14 @@ void rt_svc(Cpu *c, uint32_t imm, uint32_t pc) {
         LOG("[svc] t%x   -> %08x %08x %08x %08x\n", t_self ? t_self->handle : 0, c->r[0], c->r[1], c->r[2], c->r[3]);
 }
 
+static void rt_svc_inner2(Cpu *c, uint32_t imm, uint32_t pc);
 static void rt_svc_inner(Cpu *c, uint32_t imm, uint32_t pc) {
+    GThread *t = t_self;
+    if (t) t->svc_pc = pc, t->svc = imm | 0x100;
+    rt_svc_inner2(c, imm, pc);
+    if (t) t->svc = 0;
+}
+static void rt_svc_inner2(Cpu *c, uint32_t imm, uint32_t pc) {
     uint32_t res = RES_OK, o1 = 0;
     switch (imm) {
     case 0x01: res = svc_set_heap_size(c->r[1], &o1); c->r[1] = o1; break;
@@ -702,7 +710,34 @@ static void rt_svc_inner(Cpu *c, uint32_t imm, uint32_t pc) {
 }
 
 // ---------------------------------------------------------------- start
+// KOPPILE_THREAD_DUMP=<s>[,<s>...]: at those seconds after start, log every guest thread: the SVC it is in, what it
+// waits on, its registers as last stored and its frame-pointer chain (a debugging aid for hangs)
+static DWORD WINAPI thread_dump_main(void *p) {
+    const char *spec = p;
+    DWORD t0 = GetTickCount();
+    for (const char *q = spec; *q;) {
+        DWORD at = (DWORD)(strtod(q, NULL) * 1000);
+        while (GetTickCount() - t0 < at) Sleep(50);
+        LOG("[threads] at %.1f s, %d threads\n", (GetTickCount() - t0) / 1000.0, g_nthreads);
+        for (int i = 0; i < g_nthreads; i++) {
+            GThread *t = g_threads[i];
+            Cpu *c = &t->cpu;
+            LOG("[threads] %x entry %08x arg %08x prio %d core %d%s%s svc %#x at %08x wait %d %08x woken %d (word %08x); "
+                "r0 %08x r1 %08x r2 %08x r3 %08x r4 %08x r5 %08x fp %08x sp %08x lr %08x\n", t->handle, t->entry,
+                t->arg, t->prio, t->core, t->started ? "" : " not started", t->exited ? " exited" : "",
+                t->svc ? t->svc & 0xFF : 0, t->svc_pc, t->wait_kind, t->wait_addr, t->woken, t->wait_addr ? g32(t->wait_addr) : 0, c->r[0], c->r[1], c->r[2],
+                c->r[3], c->r[4], c->r[5], c->r[11], c->r[13], c->r[14]);
+            if (t->started && !t->exited) guest_backtrace(c);
+        }
+        rt_log_flush();
+        while (*q && *q != ',') q++;
+        if (*q) q++;
+    }
+    return 0;
+}
+
 int kernel_start(void) {
+    if (getenv("KOPPILE_THREAD_DUMP")) CloseHandle(CreateThread(NULL, 0, thread_dump_main, getenv("KOPPILE_THREAD_DUMP"), 0, NULL));
     InitializeCriticalSection(&g_k);
     InitializeConditionVariable(&g_kcv);
     // the main thread's stack

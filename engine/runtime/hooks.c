@@ -23,6 +23,43 @@ int rt_hook(Cpu *c, uint32_t site) {
     return 0;
 }
 
+// The game's graphics lock (main+GFX_LOCK, patched to come here). A mode word picks its lock: 1 a spinlock (obj+0x10),
+// else a mutex (obj+0x1c); the mode switch (main+0xa2d094) changes the word while holding the current mode's lock, and
+// the unlock reads the word again to pick what to release. A thread that was waiting on the old mode's lock during a
+// switch gets it with the new mode in the word, so its unlock released the other lock and the mutex stayed held for
+// good (the boot hang on the black loading screen, about 1 boot in 10). On the console the two threads share core 0 at
+// the same priority, so a switch never interleaves with a lock. Here: after taking a lock, check the mode is still
+// the one it belongs to, else release it and go again. r0 is returned unchanged, as the original does.
+static void guest_call(Cpu *c, uint32_t fn, uint32_t r0) {
+    c->r[0] = r0;
+    c->r[14] = g_main_base + GA_GFX_LOCK + 4;   // (for backtraces: the callee returns through the C call)
+    c->pc = fn;
+    rt_dispatch(c);
+}
+void game_gfx_lock(Cpu *c) {
+    uint32_t keep = c->r[0], lr = c->r[14], b = g_main_base, cell, obj;
+    memcpy(&cell, rt_mem + b + GA_GFX_LOCK_LIT, 4);
+    memcpy(&cell, rt_mem + b + GA_GFX_LOCK_PC + cell, 4);    // the global holding the lock object
+    memcpy(&obj, rt_mem + cell, 4);
+    if (rt_mem[obj + 0x44]) {
+        for (;;) {
+            uint32_t mode, now;
+            memcpy(&mode, rt_mem + obj + 0x40, 4);
+            int spin = mode == 1;
+            guest_call(c, b + (spin ? GA_SPIN_LOCK : GA_MUTEX_LOCK), obj + (spin ? 0x10 : 0x1c));
+            memcpy(&now, rt_mem + obj + 0x40, 4);
+            if ((now == 1) == spin) break;
+            static volatile LONG retries;                // (the original would have released the wrong lock)
+            if (InterlockedIncrement(&retries) <= 8)
+                LOG("[hooks] graphics lock: mode %u -> %u while waiting for it; taking the other lock\n", mode, now);
+            guest_call(c, b + (spin ? GA_SPIN_UNLOCK : GA_MUTEX_UNLOCK), obj + (spin ? 0x10 : 0x1c));
+        }
+    }
+    c->r[0] = keep;
+    c->r[14] = lr;
+    c->pc = lr & ~1u;
+}
+
 // nvnBootstrapLoader: where graphics start. Our stand-in NVN (nvn_stub.c) answers, unless KOPPILE_NVN=game asks for
 // the game's own NVN driver (which needs a real GPU behind nvdrv, so it stops early).
 static GuestFn g_nvn_boot;

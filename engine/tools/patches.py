@@ -23,7 +23,11 @@ def _define():
         # the game's frame loop: the runtime notes when the game gets there (M2's goal) and counts frames
         GA.FRAME_LOOP: (0xE59F015C, []),
     }
-    return hooks, {}
+    patches = {
+        # the graphics lock (push {r4, lr}): our version re-checks the lock mode once it holds the lock (hooks.c)
+        GA.GFX_LOCK: (0xE92D4010, 'game_gfx_lock(c); return;'),
+    }
+    return hooks, patches
 
 
 def for_module(name, build_id, base):

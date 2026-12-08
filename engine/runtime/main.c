@@ -59,6 +59,7 @@ int main(int argc, char **argv) {
         rt_log_flush();
         return 1;
     }
+    fs_start();
     kmem_dump();
     hooks_init();
     gfx_start();                       // the window (not with KOPPILE_HEADLESS=1)

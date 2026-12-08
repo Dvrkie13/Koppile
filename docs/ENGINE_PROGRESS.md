@@ -13,13 +13,15 @@ pads, Koppile.ini remapping, mouse aim, saves both ways, vibration. M4's "30-min
 and mouse feel), so it is listed for them, not blocking. Movies play (see
 "Movies played" at the end: the stage page preview in correct colour; a 3D-LUT render-target bug fixed on the way). Audio output is done (see "M4: Audio output" at
 the end: proven by a WAV dump and the game's Aux counters; how it sounds needs the owner's ears). M3 is closed: see
-"M3 close-out". The two intermittent boot hangs (M3 step 5, last bullets) are still open, if they keep costing reruns. How to
+"M3 close-out". The two intermittent boot hangs are fixed (see "Boot hangs fixed" at the end). How to
 run things:
 - Build: `python engine/build.py --gamecode` (without `--gamecode` the exe has no game code).
 - Runs: `build/tmp/run.ps1 -Name x -Seconds 160 -Env 'A=1|B=2'` with `KOPPILE_INPUT` set first. Mission stage 1:
   `50:l+r;56:l+r;62:down;64:left;66:a;70:a;80:a;95:a;105:a` (stage at ~present 3500). Story: see M3 step 5.
-- The input script is wall-clock: check a run reached the stage (draw counts, a dump) before reading results; about
-  1 boot in 9 stays on the black loading screen (rerun; on 2026-12-08, 2 of 16 runs, plus 1 different hang).
+- The input script is wall-clock: check a run reached the stage (draw counts, a dump) before reading results.
+- Many boots: `build/tmp/boots.ps1 -Count 50 -Parallel 5 -Seconds 40 -Tag x -Env 'KOPPILE_HEADLESS=0'` (good = some
+  present drew >= 500 draws, i.e. the title came up). `KOPPILE_THREAD_DUMP=30[,34...]` logs every guest thread (SVC,
+  wait object and its word, registers, frame chain) at those seconds: the aid for any future hang.
 
 ## M0: skeleton, build, differential test harness
 
@@ -182,6 +184,8 @@ services on the way logged.
   the whole-function test instead (`KOPPILE_RECORD_N` samples per function, 16; see `engine/tests/fntest.py`).
 - Note for later: the RomFS layout is built on the game thread the first time the game opens its RomFS (up to 5 s on a
   cold disk). It should move to a background thread at start-up or be cached, so no disk scan blocks a game thread.
+  **Done 2026-12-08**: `fs_start` (main.c, before the game starts) builds it on its own thread; the first open waits
+  only for what is left (warm disk: done in ~450 ms, before the game's main thread starts).
 
 ## M3: NVN graphics
 
@@ -754,3 +758,28 @@ difference, share of pixels within 8 / 24 levels, brightness, colour shift; writ
     two Downs opened its list (pad4_2).
   - B: `[menu] closed`, `[menu] game resumed (the paused frame shown 767 times)`.
 - Not done: the menu's look (docs/settings/settings.html), key remapping pages, the other tabs.
+
+### Boot hangs fixed (2026-12-08)
+
+- Both intermittent hangs (the black loading screen with 7 draws a present after the audio renderer starts, and
+  `thread 8020 yields in a loop from 088fc658` with no present) were one bug: **the game's graphics lock leaked its
+  mutex**. Reproduced only with a window (30 headless boots: 0 hangs; windowed, 5 at a time: 3 of 30).
+- `KOPPILE_THREAD_DUMP` (new, kernel.c) on the hung boots: thread 8020 in ArbitrateLock on `4af06fa4`, word
+  `40008001` (held by the main thread, waiters bit set), while the main thread ran its loading-screen loop holding
+  nothing. The mutex belongs to the lock object `4af06f68` (MutexType at +0x2c).
+- The lock (main+0xa2d108) reads a mode word (+0x40) to pick a spinlock (mode 1, +0x10) or the mutex (+0x1c); the
+  unlock (main+0xa2d158) reads the word again to pick what to release; the switch (main+0xa2d094; 3 calls a boot:
+  0, 1, 0, from one thread) changes the word while holding the current mode's lock. A thread that was *waiting* on
+  that lock during a switch is handed it with the new mode in the word, and its unlock then releases the other lock:
+  the mutex stays held for good. On the console the two threads share core 0 at the same priority, so the switch's
+  lock / set / unlock never interleaves with another lock; here every guest thread is a host thread.
+- Fix: the lock is patched (engine/tools/patches.py PATCHES, first instruction) to `game_gfx_lock` (hooks.c), which
+  takes the lock the mode names, re-reads the mode, and if it changed releases that lock and goes again. Once held, the
+  mode can't change (the switch needs that lock), so the game's own unlock matches. Logged as `[hooks] graphics lock:
+  mode A -> B while waiting for it` (first 8). Game addresses in `game_addresses/patches_v1_1_3.h` (GFX_LOCK...).
+- **Proof:** an A/B with the race window widened (a test-only 300 us hold after taking the lock, since removed):
+  without the re-check 3 of 10 boots hung, all with the same dump; with it 20 of 20 came up and the retry fired 12
+  times. Then the committed build, normal: **50 windowed boots in a row (5 at a time), 0 hangs**, and in 1 of them the retry fired on its own (a boot
+  that would have hung); an earlier build of the fix also went 50 of 50.
+- `engine/tests/fntest_host.c` stubs `rt_hook` and `game_gfx_lock` (the patched function pulled hooks.c, and with it
+  the kernel, into the test host: duplicate `rt_svc`).

@@ -3,6 +3,7 @@
 // that made the window). The device, queue and swapchain are used by the renderer (runtime/nvn/vk.c) on the game's
 // thread that presents: it acquires a swapchain image here, draws the game's frame into it and presents it.
 #include <stdlib.h>
+#include <string.h>
 #include <windows.h>
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_vulkan.h>
@@ -171,18 +172,123 @@ void gfx_queue_present(int index, VkSemaphore wait) {
 
 static volatile LONG g_ready;     // 1 = window and device up, -1 = failed
 
+// Gamepads and focus for runtime/input.c: pads are opened and closed on this thread (SDL's events), read on the game's.
+#define MAXPADS 8
+static SDL_Gamepad *g_pads[MAXPADS];          // in the order they were plugged in
+static SRWLOCK g_pad_lock = SRWLOCK_INIT;
+static volatile LONG g_focus, g_wheel_up, g_wheel_down;
+
+static void pad_added(SDL_JoystickID id) {
+    SDL_Gamepad *p = SDL_OpenGamepad(id);
+    if (!p) return;
+    AcquireSRWLockExclusive(&g_pad_lock);
+    int k = 0;
+    while (k < MAXPADS && g_pads[k]) k++;
+    if (k < MAXPADS) g_pads[k] = p;
+    ReleaseSRWLockExclusive(&g_pad_lock);
+    if (k < MAXPADS) LOG("[input] gamepad %d connected: %s\n", k + 1, SDL_GetGamepadName(p));
+    else SDL_CloseGamepad(p);
+}
+static void pad_removed(SDL_JoystickID id) {
+    AcquireSRWLockExclusive(&g_pad_lock);
+    for (int k = 0; k < MAXPADS; k++)
+        if (g_pads[k] && SDL_GetGamepadID(g_pads[k]) == id) {
+            SDL_CloseGamepad(g_pads[k]);
+            memmove(&g_pads[k], &g_pads[k + 1], (size_t)(MAXPADS - 1 - k) * sizeof g_pads[0]);   // later pads move up
+            g_pads[MAXPADS - 1] = NULL;
+            LOG("[input] gamepad %d disconnected\n", k + 1);
+            break;
+        }
+    ReleaseSRWLockExclusive(&g_pad_lock);
+}
+
+// The n-th connected pad (0 = first): buttons by position in hid's bit order (0 East, 1 South, 2 North, 3 West,
+// 4 LStick, 5 RStick, 6 LB, 7 RB, 8 LT, 9 RT, 10 Start, 11 Back, 12 Left, 13 Up, 14 Right, 15 Down), axes as SDL
+// gives them (lx, ly, rx, ry; y grows down). Returns 0 if there is no such pad.
+int gfx_pad(int n, uint64_t *buttons, int16_t axes[4]) {
+    static const SDL_GamepadButton bt[16] = {
+        SDL_GAMEPAD_BUTTON_EAST, SDL_GAMEPAD_BUTTON_SOUTH, SDL_GAMEPAD_BUTTON_NORTH, SDL_GAMEPAD_BUTTON_WEST,
+        SDL_GAMEPAD_BUTTON_LEFT_STICK, SDL_GAMEPAD_BUTTON_RIGHT_STICK, SDL_GAMEPAD_BUTTON_LEFT_SHOULDER,
+        SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER, SDL_GAMEPAD_BUTTON_INVALID, SDL_GAMEPAD_BUTTON_INVALID,
+        SDL_GAMEPAD_BUTTON_START, SDL_GAMEPAD_BUTTON_BACK, SDL_GAMEPAD_BUTTON_DPAD_LEFT, SDL_GAMEPAD_BUTTON_DPAD_UP,
+        SDL_GAMEPAD_BUTTON_DPAD_RIGHT, SDL_GAMEPAD_BUTTON_DPAD_DOWN};
+    AcquireSRWLockShared(&g_pad_lock);
+    SDL_Gamepad *p = n >= 0 && n < MAXPADS ? g_pads[n] : NULL;
+    if (p) {
+        uint64_t b = 0;
+        for (int i = 0; i < 16; i++)
+            if (bt[i] != SDL_GAMEPAD_BUTTON_INVALID && SDL_GetGamepadButton(p, bt[i])) b |= 1ull << i;
+        if (SDL_GetGamepadAxis(p, SDL_GAMEPAD_AXIS_LEFT_TRIGGER) > 8000) b |= 1ull << 8;
+        if (SDL_GetGamepadAxis(p, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) > 8000) b |= 1ull << 9;
+        *buttons = b;
+        axes[0] = SDL_GetGamepadAxis(p, SDL_GAMEPAD_AXIS_LEFTX);
+        axes[1] = SDL_GetGamepadAxis(p, SDL_GAMEPAD_AXIS_LEFTY);
+        axes[2] = SDL_GetGamepadAxis(p, SDL_GAMEPAD_AXIS_RIGHTX);
+        axes[3] = SDL_GetGamepadAxis(p, SDL_GAMEPAD_AXIS_RIGHTY);
+    }
+    ReleaseSRWLockShared(&g_pad_lock);
+    return p != NULL;
+}
+int gfx_focused(void) { return g_focus; }
+// mouse wheel notches since the last call
+void gfx_wheel(int *up, int *down) { *up = InterlockedExchange(&g_wheel_up, 0); *down = InterlockedExchange(&g_wheel_down, 0); }
+
+// KOPPILE_TEST_PAD=1 plugs in a virtual gamepad; KOPPILE_TEST_PAD_PRESS="<s>:<SDL button>;..." presses its buttons
+// (each held 0.3 s), so the pad path can be checked without a real controller.
+static SDL_Joystick *g_vpad;
+static struct { double t; int button; } g_vpress[32];
+static int g_nvpress;
+static void vpad_start(void) {
+    const char *e = getenv("KOPPILE_TEST_PAD");
+    if (!e || *e != '1') return;
+    SDL_VirtualJoystickDesc d;
+    SDL_INIT_INTERFACE(&d);
+    d.type = SDL_JOYSTICK_TYPE_GAMEPAD;
+    d.naxes = SDL_GAMEPAD_AXIS_COUNT;
+    d.nbuttons = SDL_GAMEPAD_BUTTON_COUNT;
+    d.name = "Koppile test pad";
+    SDL_JoystickID id = SDL_AttachVirtualJoystick(&d);
+    g_vpad = id ? SDL_OpenJoystick(id) : NULL;
+    LOG("[input] test pad: %s\n", g_vpad ? "attached" : SDL_GetError());
+    for (const char *s = getenv("KOPPILE_TEST_PAD_PRESS"); s && *s && g_nvpress < 32;) {
+        char *end;
+        g_vpress[g_nvpress].t = strtod(s, &end);
+        if (end == s || *end != ':') break;
+        g_vpress[g_nvpress++].button = (int)strtol(end + 1, &end, 10);
+        s = *end ? end + 1 : end;
+    }
+}
+static void vpad_tick(double t) {
+    if (!g_vpad) return;
+    for (int i = 0; i < g_nvpress; i++)
+        SDL_SetJoystickVirtualButton(g_vpad, g_vpress[i].button, t >= g_vpress[i].t && t < g_vpress[i].t + 0.3);
+}
+
 static DWORD WINAPI gfx_thread(void *arg) {
     (void)arg;
+    SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");   // input.c checks focus itself
     if (!SDL_Init(SDL_INIT_VIDEO)) { LOG("[gfx] SDL_Init: %s\n", SDL_GetError()); g_ready = -1; return 0; }
+    if (!SDL_InitSubSystem(SDL_INIT_GAMEPAD)) LOG("[input] no gamepads: %s\n", SDL_GetError());
     g.win = SDL_CreateWindow("Koppile (own engine)", 1280, 720, SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE);
     if (!g.win) { LOG("[gfx] SDL_CreateWindow: %s\n", SDL_GetError()); g_ready = -1; return 0; }
     if (!vk_init()) { g_ready = -1; return 0; }
     g.ok = 1;
     g_ready = 1;
+    vpad_start();
+    uint64_t t0 = SDL_GetTicks();
     for (;;) {
         SDL_Event e;
-        if (!SDL_WaitEventTimeout(&e, 100)) continue;
+        vpad_tick((double)(SDL_GetTicks() - t0) / 1000.0);
+        if (!SDL_WaitEventTimeout(&e, g_vpad ? 10 : 100)) continue;
         do {
+            if (e.type == SDL_EVENT_GAMEPAD_ADDED) pad_added(e.gdevice.which);
+            if (e.type == SDL_EVENT_GAMEPAD_REMOVED) pad_removed(e.gdevice.which);
+            if (e.type == SDL_EVENT_WINDOW_FOCUS_GAINED || e.type == SDL_EVENT_WINDOW_FOCUS_LOST) {
+                g_focus = e.type == SDL_EVENT_WINDOW_FOCUS_GAINED;
+                LOG("[input] window %s focus\n", g_focus ? "has" : "lost");
+            }
+            if (e.type == SDL_EVENT_MOUSE_WHEEL && e.wheel.y > 0) InterlockedIncrement(&g_wheel_up);
+            if (e.type == SDL_EVENT_MOUSE_WHEEL && e.wheel.y < 0) InterlockedIncrement(&g_wheel_down);
             if (e.type == SDL_EVENT_QUIT || e.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) {
                 LOG("[gfx] window closed: exiting\n");
                 ExitProcess(0);

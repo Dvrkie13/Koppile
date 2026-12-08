@@ -3,7 +3,8 @@
 The plan is `docs/settings/KOPPILE_OWN_ENGINE_PLAN.md`; how the engine is built is `docs/ENGINE_ARCH.md`. Newest
 entries at the bottom of each milestone. Numbers are from the player's 1.1.3 exefs (main build ID d467f5ad…).
 
-**Next run: start with** M4 hid (keyboard, real pads, our remapping), then saves both ways. Movies play (see
+**Next run: start with** M4 saves both ways (engine -> old build; old -> engine is done), then mouse aim (see "Input"
+at the end). Keyboard, pads and the Koppile.ini remapping are in (see "M4: Input"). Movies play (see
 "Movies played" at the end: the stage page preview in correct colour; a 3D-LUT render-target bug fixed on the way). Audio output is done (see "M4: Audio output" at
 the end: proven by a WAV dump and the game's Aux counters; how it sounds needs the owner's ears). M3 is closed: see
 "M3 close-out". The two intermittent boot hangs (M3 step 5, last bullets) are still open, if they keep costing reruns. How to
@@ -590,3 +591,31 @@ difference, share of pixels within 8 / 24 levels, brightness, colour shift; writ
   not re-diffed.
 - Not checked: movie audio (AAC is the game's own decoder through the audio renderer; not listened to), the other
   145 movies (only `MisPoko_00` was played), the old build's preview frame for a side by side.
+
+### Input (2026-12-08)
+
+- `runtime/input.c`: player 1 is the keyboard and mouse buttons, the first gamepad and the test script; player 2 is the
+  second gamepad (GetNpadStyleSet reports player 2 only while that pad is plugged in). Keys and pads count only while
+  the window has focus; the test script always does.
+- Controls are read from **Koppile.ini**, the file and key names the old build writes, so a player's remapping carries
+  over: `KOPPILE_INI=<file>`, else `Koppile.ini` in the current folder, else the old build's defaults. Read: [Keys]
+  (up to 4 keys a button, Windows virtual keys, wheel notches held 0.1 s), `gamepad_layout` (position / label),
+  `gamepad_deadzone`, `deadzone_right`, `pad_<button>` ([Gamepad buttons]), `control_scheme`, `player1_device`,
+  `camera_sensitivity_x/y`, `camera_invert_x/y`. The engine does not write the file (F1 settings are M5). Rewritten
+  from the old build's documented format, not moved (plan rule for Koppile files in the SwitchRECOMP tree).
+- `runtime/gfx/gfx.c`: SDL3 gamepads opened / closed on the window thread (hot-plug; a later pad moves up when one is
+  unplugged), read by the game thread under a lock as buttons by position; window focus and the mouse wheel from
+  SDL's events. The right stick's directions now also set hid bits 20-23, as the left stick's set 16-19.
+- Test aid: `KOPPILE_TEST_PAD=1` plugs in an SDL virtual gamepad, `KOPPILE_TEST_PAD_PRESS="<s>:<SDL button>;..."`
+  presses it (0.3 s). `build/tmp/keytest.ps1` (local) focuses the window (Alt + SetForegroundWindow) and holds keys
+  with keybd_event.
+- **Proof** (logs; this PC also has a real XInput pad, so the test pad was gamepad 2 = player 2):
+  - with the old build's `build/recomp/Koppile.ini` (50 settings read): keys Q, W, Enter gave player 1 `0x4` (X),
+    `0x20000` (left stick up, from MoveUp) and `0x1` (A); the test pad's East, South, Start gave player 2 `0x1` (A),
+    `0x2` (B), `0x400` (Plus).
+  - with an ini of `gamepad_layout=label` and `pad_Plus=Back`: East `0x2` (B), South `0x1` (A), Start nothing,
+    Back `0xc00` (Plus and Minus both listen to Back).
+  - the test script still drives the game with the window unfocused (`0xc0` at 50 s and 56 s).
+- Not done yet: mouse aim (the old build turns mouse movement into the six-axis sensor's angular velocity, or moves
+  the right stick; needs our SixAxis HLE to integrate it), AimCenter, vibration (SendVibrationValue), and whether a
+  real pad feels right in play (needs the owner).

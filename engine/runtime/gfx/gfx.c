@@ -237,11 +237,32 @@ void gfx_mouse(long *dx, long *dy) { *dx = InterlockedExchange(&g_mouse_dx, 0); 
 // mouse wheel notches since the last call
 void gfx_wheel(int *up, int *down) { *up = InterlockedExchange(&g_wheel_up, 0); *down = InterlockedExchange(&g_wheel_down, 0); }
 
+// Rumble on the n-th connected pad (0 = first): motor strengths 0..65535 for ms milliseconds.
+void gfx_rumble(int n, uint16_t lo, uint16_t hi, uint32_t ms) {
+    AcquireSRWLockShared(&g_pad_lock);
+    static int said[MAXPADS];
+    if (n >= 0 && n < MAXPADS && g_pads[n]) {
+        bool ok = SDL_RumbleGamepad(g_pads[n], lo, hi, ms);
+        if (!said[n] && (lo || hi || !ok)) {
+            said[n] = 1;
+            LOG("[input] rumble to gamepad %d (%s): %u %u: %s\n", n + 1, SDL_GetGamepadName(g_pads[n]), lo, hi, ok ? "ok" : SDL_GetError());
+        }
+    }
+    ReleaseSRWLockShared(&g_pad_lock);
+}
+
 // KOPPILE_TEST_PAD=1 plugs in a virtual gamepad; KOPPILE_TEST_PAD_PRESS="<s>:<SDL button>;..." presses its buttons
 // (each held 0.3 s), so the pad path can be checked without a real controller.
 static SDL_Joystick *g_vpad;
 static struct { double t; int button; } g_vpress[32];
 static int g_nvpress;
+static bool SDLCALL vpad_rumble(void *u, Uint16 lo, Uint16 hi) {    // so a run shows what a real pad would get
+    static Uint32 last;
+    (void)u;
+    if (((Uint32)lo << 16 | hi) != last) LOG("[input] test pad rumble %u %u\n", lo, hi);
+    last = (Uint32)lo << 16 | hi;
+    return true;
+}
 static void vpad_start(void) {
     const char *e = getenv("KOPPILE_TEST_PAD");
     if (!e || *e != '1') return;
@@ -251,6 +272,7 @@ static void vpad_start(void) {
     d.naxes = SDL_GAMEPAD_AXIS_COUNT;
     d.nbuttons = SDL_GAMEPAD_BUTTON_COUNT;
     d.name = "Koppile test pad";
+    d.Rumble = vpad_rumble;
     SDL_JoystickID id = SDL_AttachVirtualJoystick(&d);
     g_vpad = id ? SDL_OpenJoystick(id) : NULL;
     LOG("[input] test pad: %s\n", g_vpad ? "attached" : SDL_GetError());

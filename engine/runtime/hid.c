@@ -6,6 +6,8 @@
 #include <string.h>
 #include "ipc.h"
 
+void input_rumble(uint32_t handle, const float v[4]);   // input.c
+
 #define HID_SHMEM_SIZE 0x40000
 
 static void applet_resource_dispatch(IpcCtx *x) {
@@ -24,7 +26,7 @@ static const Interface applet_resource_iface = {"hid IAppletResource", applet_re
 
 static uint64_t g_hold_type = 1;                             // NpadJoyHoldType: 1 = horizontal (the default)
 
-// IActiveVibrationDeviceList: rumble devices the game turns on (no rumble yet)
+// IActiveVibrationDeviceList: rumble devices the game turns on (all are on)
 static void vibration_list_dispatch(IpcCtx *x) {
     switch (x->cmd) {
     case 0: return;                                          // ActivateVibrationDevice(handle)
@@ -53,8 +55,24 @@ static void hid_dispatch(IpcCtx *x) {
     case 121: ipc_out64(x, g_hold_type); return;             // GetNpadJoyHoldType
     case 129: ipc_out64(x, 0); return;                       // GetNpadHandheldActivationMode
     case 131: ipc_out32(x, 0); return;                       // IsUnintendedHomeButtonInputProtectionEnabled
-    case 200: ipc_out32(x, 0); ipc_out32(x, 0); return;      // GetVibrationDeviceInfo
-    case 201: case 206: case 207: return;                    // SendVibrationValue(s), SendVibrationGcErmCommand
+    case 200: ipc_out32(x, 1); ipc_out32(x, (ipc_in32(x, 0) >> 16 & 0xFF) ? 2 : 1); return;  // GetVibrationDeviceInfo:
+                                                             // LinearResonantActuator, left / right by the handle's side
+    case 201: {                                              // SendVibrationValue(handle, 4 floats)
+        float v[4];
+        for (int i = 0; i < 4; i++) { uint32_t w = ipc_in32(x, 4 + 4 * i); memcpy(&v[i], &w, 4); }
+        input_rumble(ipc_in32(x, 0), v);
+        return;
+    }
+    case 206: {                                              // SendVibrationValues(handles in x0, values in x1)
+        if (x->nx < 2) return;
+        for (uint32_t i = 0; i < x->x[0].size / 4 && i < x->x[1].size / 16; i++) {
+            float v[4];
+            memcpy(v, rt_mem + x->x[1].addr + 16 * i, 16);
+            input_rumble(*(uint32_t *)(rt_mem + x->x[0].addr + 4 * i), v);
+        }
+        return;
+    }
+    case 207: return;                                        // SendVibrationGcErmCommand (GameCube pads: none)
     case 202: ipc_out64(x, 0); ipc_out64(x, 0); return;      // GetActualVibrationValue: 4 floats, at rest
     case 203: ipc_out_object(x, &vibration_list_iface, NULL); return;   // CreateActiveVibrationDeviceList
     case 204: return;                                        // PermitVibration

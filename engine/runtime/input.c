@@ -8,7 +8,8 @@
 // Controls come from Koppile.ini (KOPPILE_INI, else the current folder), the file and key names the old build writes
 // ([Keys], [Mouse aim], [Gamepad], [Gamepad buttons]), so a player's remapping carries over. Read only: the F1
 // settings (M5) will write it. Mouse aim: [Mouse aim] mouse_aim = gyro (the six-axis sensor, see six_fill) or stick
-// (the right stick) or off; the window holds the mouse while focused. Not yet: vibration.
+// (the right stick) or off; the window holds the mouse while focused. Vibration: input_rumble, [Gamepad] vibration /
+// vibration_strength.
 // Test script: KOPPILE_INPUT="3:A;5.5-6:plus;8:left+A"   seconds since start (a range holds the buttons; a single time
 //   holds them 0.15 s), buttons joined with '+': a b x y l r zl zr plus minus left up right down lsclick rsclick, and
 //   lstick=<x>/<y> (-32767..32767, up is positive).
@@ -28,6 +29,7 @@ __attribute__((weak)) int gfx_focused(void) { return 0; }
 __attribute__((weak)) void gfx_wheel(int *up, int *down) { *up = *down = 0; }
 __attribute__((weak)) void gfx_mouse(long *dx, long *dy) { *dx = *dy = 0; }
 __attribute__((weak)) void gfx_mouse_grab(int on) { (void)on; }
+__attribute__((weak)) void gfx_rumble(int n, uint16_t lo, uint16_t hi, uint32_t ms) { (void)n; (void)lo; (void)hi; (void)ms; }
 
 // ---- controls (Koppile.ini). Targets: the 16 hid buttons, then the sticks' directions and AimCenter.
 enum { T_MOVE_UP = 16, T_CAM_UP = 20, T_AIM_CENTER = 24, T_N };
@@ -46,6 +48,7 @@ static double g_dz = 0.15, g_dz_r = 0.15, g_cam_x = 1, g_cam_y = 1;
 enum { AIM_OFF, AIM_GYRO, AIM_STICK };
 static int g_aim = AIM_GYRO, g_aim_invert_y;
 static double g_aim_sens = 1;
+static int g_rumble = 1, g_rumble_pct = 70;          // the old build's defaults
 static volatile LONG g_recenter;       // AimCenter pressed: the sensor goes back to straight ahead
 
 static const struct { const char *n; int vk; } k_names[] = {
@@ -104,6 +107,8 @@ static int set_control(const char *k, char *v) {
     else if (!_stricmp(k, "camera_invert_y")) g_cam_iy = atoi(v) != 0;
     else if (!_stricmp(k, "mouse_aim")) g_aim = !_stricmp(v, "stick") ? AIM_STICK : !_stricmp(v, "off") ? AIM_OFF : AIM_GYRO;
     else if (!_stricmp(k, "mouse_aim_sensitivity")) g_aim_sens = clampd(atof(v), 0.1, 10);
+    else if (!_stricmp(k, "vibration")) g_rumble = atoi(v) != 0;
+    else if (!_stricmp(k, "vibration_strength")) g_rumble_pct = (int)clampd(atoi(v), 0, 100);
     else if (!_stricmp(k, "mouse_aim_invert_y")) g_aim_invert_y = atoi(v) != 0;
     else return 0;
     return 1;
@@ -166,9 +171,12 @@ static int32_t stick(int16_t v, int flip, double dz) {
     return (int32_t)((d > 0 ? 1 : -1) * (a - dz) / (1 - dz) * 32767);
 }
 
+// player p's pad number for gfx_pad (-1: none)
+static int pad_of(int p) { return g_p1_kb ? (p == 1 ? 0 : -1) : p; }   // player1_device=keyboard: the first pad is player 2
+
 // player p's pad (0 or 1): buttons in hid order after the layout and [Gamepad buttons], sticks with y up
 static int read_pad(int p, uint64_t *b, int32_t st[4]) {
-    int n = g_p1_kb ? (p == 1 ? 0 : -1) : p;   // player1_device=keyboard: the first pad is player 2
+    int n = pad_of(p);
     uint64_t raw = 0;
     int16_t ax[4];
     if (n < 0 || !gfx_pad(n, &raw, ax)) return 0;
@@ -425,6 +433,33 @@ static void hid_six_states(Cpu *c) {
     six_fill(rt_mem + c->r[0], six_player1(c->r[2]));
     for (int i = 1; i < count; i++) memcpy(rt_mem + c->r[0] + i * 0x60, rt_mem + c->r[0], 0x60);
     c->r[0] = (uint32_t)count;
+}
+
+// SendVibrationValue (hid.c): handle bytes are style, npad (0 No1, 1 No2, 0x20 handheld) and side; v is low
+// amplitude, low frequency, high amplitude, high frequency. A pad has one strong (low) and one weak (high) motor, so
+// the two sides join (the larger wins). Sent when the value changes, else every 100 ms to keep it going (200 ms each).
+void input_rumble(uint32_t h, const float v[4]) {
+    static SRWLOCK lock = SRWLOCK_INIT;
+    static float st[2][2][2], sent[2][2] = {{-1, -1}, {-1, -1}};
+    static double t_sent[2];
+    int np = h >> 8 & 0xFF, side = h >> 16 & 1, p = np == 1;
+    if (np != 0 && np != 1 && np != 0x20) return;
+    AcquireSRWLockExclusive(&lock);
+    st[p][side][0] = (float)clampd(v[0], 0, 1);
+    st[p][side][1] = (float)clampd(v[2], 0, 1);
+    float lo = fmaxf(st[p][0][0], st[p][1][0]), hi = fmaxf(st[p][0][1], st[p][1][1]);
+    double t = now_s();
+    int send = lo != sent[p][0] || hi != sent[p][1] || ((lo > 0 || hi > 0) && t - t_sent[p] >= 0.1);
+    if (send) {
+        static int said;
+        if (!said && (lo > 0 || hi > 0)) { said = 1; LOG("[input] the game vibrates (player %d, %.2f %.2f)\n", p + 1, lo, hi); }
+        sent[p][0] = lo;
+        sent[p][1] = hi;
+        t_sent[p] = t;
+    }
+    ReleaseSRWLockExclusive(&lock);
+    double s = g_rumble ? g_rumble_pct / 100.0 : 0;
+    if (send) gfx_rumble(pad_of(p), (uint16_t)(lo * s * 65535), (uint16_t)(hi * s * 65535), 200);
 }
 
 static void hook(const char *name, GuestFn fn) {

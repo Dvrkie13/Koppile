@@ -3,9 +3,8 @@
 The plan is `docs/settings/KOPPILE_OWN_ENGINE_PLAN.md`; how the engine is built is `docs/ENGINE_ARCH.md`. Newest
 entries at the bottom of each milestone. Numbers are from the player's 1.1.3 exefs (main build ID d467f5ad…).
 
-**Next run: start with** M4 vibration (SendVibrationValue -> SDL rumble, `vibration` / `vibration_strength` from
-Koppile.ini), then M5 (F1 settings, F7 overlay, launcher; see the plan). Done in M4: audio, movies, keyboard, pads,
-Koppile.ini remapping, mouse aim, saves both ways. M4's "30-minute session feels the same" needs the owner (sound, pad
+**Next run: start with** M5 (F1 settings, F7 overlay, launcher; see the plan). Done in M4: audio, movies, keyboard,
+pads, Koppile.ini remapping, mouse aim, saves both ways, vibration. M4's "30-minute session feels the same" needs the owner (sound, pad
 and mouse feel), so it is listed for them, not blocking. Movies play (see
 "Movies played" at the end: the stage page preview in correct colour; a 3D-LUT render-target bug fixed on the way). Audio output is done (see "M4: Audio output" at
 the end: proven by a WAV dump and the game's Aux counters; how it sounds needs the owner's ears). M3 is closed: see
@@ -659,3 +658,22 @@ difference, share of pixels within 8 / 24 levels, brightness, colour shift; writ
     the Onion, in step with the moves (presents ~3850, ~3950, ~4050).
   - `mouse_aim=stick`: the camera turns right and back left with +1200 / -1200 x counts.
 - Not checked: invert, sensitivity values other than 1, AimCenter in play, and how it feels (owner).
+
+### Vibration (2026-12-08)
+
+- `hid.c`: SendVibrationValue (201) and SendVibrationValues (206, handles and values in two X buffers) go to
+  `input_rumble` (`input.c`); GetVibrationDeviceInfo now answers a linear resonant actuator, left or right by the
+  handle's side (it answered type 0 before).
+- `input_rumble`: the handle's npad byte picks the player (0 or handheld 0x20 = player 1, 1 = player 2); the two sides
+  join (the larger amplitude wins: a pad has one strong and one weak motor); low amplitude -> the strong motor, high
+  -> the weak one, times `vibration_strength` / 100 (`vibration=0` turns it off; the old build's defaults 1 and 70).
+  Sent when it changes, else every 100 ms with 200 ms duration, so a stopped game stops the pad. `gfx_rumble` calls
+  `SDL_RumbleGamepad` on that player's pad (`player1_device=keyboard` moves the first pad to player 2, as for buttons).
+- Test pad: `KOPPILE_TEST_PAD` now logs the rumble it receives (`[input] test pad rumble lo hi`); the first rumble to
+  each pad is logged with SDL's answer.
+- **Proof** (Mission stage 1 route plus throws and whistles, `build/tmp/rumble1.log`): right after the title's L+R at
+  50 s the game vibrates player 1 at 0.13 / 0.08; the real XInput pad got 5936 / 3598 (= x 0.7 x 65535), SDL said ok.
+  The test pad (player 2, plugged in) then received 369 changing values (e.g. 1754 9340, 3343 4972, back to 0 0).
+  With an ini of `vibration=0` (`rumble2.log`) the same trigger sends nothing to either pad.
+- Not checked: how it feels on a real pad (the owner), handheld/joy-con style handles (the game uses FullKey).
+

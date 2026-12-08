@@ -3,11 +3,7 @@
 The plan is `docs/settings/KOPPILE_OWN_ENGINE_PLAN.md`; how the engine is built is `docs/ENGINE_ARCH.md`. Newest
 entries at the bottom of each milestone. Numbers are from the player's 1.1.3 exefs (main build ID d467f5ad…).
 
-**Next run: start with** M5: the F7 overlay (`docs/settings/fps-overlay.html`: the engine already counts presents,
-recording and GPU time in `slow_frame_log`, vk.c), then the launcher / KoppileSetup integration (point the engine at
-the old build's save folder and Koppile.ini), then the F1 menu's other tabs as their features land. Done in M5: the F1
-menu with Display and Controls tabs, gamepad navigation, the game paused while it is open (see the M5 entries at the
-end). Test-pad presses are seconds since the window opened; menu navigation's starting row varies between runs (check
+**Next run: start with** M5: the launcher / KoppileSetup integration (point the engine at the old build's save folder and Koppile.ini), then the F1 menu's other tabs as their features land. Done in M5: the F7 overlay, the F1 menu in the settings.html look with Display and Controls tabs, gamepad navigation, the game paused while it is open (see the M5 entries at the end). Test-pad presses are seconds since the window opened; menu navigation's starting row varies between runs (check
 the log, not the expected row). Done in M4: audio, movies, keyboard,
 pads, Koppile.ini remapping, mouse aim, saves both ways, vibration. M4's "30-minute session feels the same" needs the owner (sound, pad
 and mouse feel), so it is listed for them, not blocking. Movies play (see
@@ -800,3 +796,24 @@ difference, share of pixels within 8 / 24 levels, brightness, colour shift; writ
   right (`30 FPS`); F7 -> detailed, 284 x 367 px as designed, numbers matching the log line (`30 FPS (target 30),
   lows 25 / 24 ... game 20.8, graphics 9.0, GPU 2.0 ms; CPU 38%, GPU 13%, VRAM 0.57 GB`); F1 draws over it; F7 -> off
   and `show_fps=0` in the ini.
+
+### F1 menu: the settings.html look (2026-12-08)
+
+- `menu.cpp` draws the design in `docs/settings/settings.html` at its 1280x720 pixels times the largest 16:9 box in
+  the window: the dimmed game, the handheld (cream body, accent trim, bezel, LED, grille, notch), the screen (gradient,
+  26 px grid, scanlines), the "Settings" banner, tabs (Display, Controls), the panel of 48 px rows (segmented choices,
+  switches, sliders with their value, drop-downs as the design's boxes with a styled list), and the footer (accent
+  swatches, key hints F1 / Q E / Esc). Fredoka / Nunito as in the design.
+- Accent: `[Settings menu] accent=#rrggbb` (the old build's key); the swatches set it. `ini.c` now ends a value at
+  `#` or `;` only after a space (it cut `#3ad8ff` to nothing).
+- Keys and pads: each row is one stop (`ImGuiButtonFlags_EnableNav`; ImGui 1.91.9 leaves invisible buttons out of
+  navigation): Up / Down row by row, Left / Right change a choice, slider or switch (the focused row owns the arrows),
+  Space / A flips a switch, steps a choice or opens a list. Q / E or the shoulder buttons change tab. Opening the menu
+  or changing tab focuses the first row, so a key script always starts at the same row now.
+- **Proof** (`build/tmp/menutest.ps1`, scratch ini, local shots `mlook*`, `mkeys5_*`, `mring_1`): F1, Down x3, Right x2,
+  Down, Space, Down, Space, E, Left, Down x4, Space, Down, Right x2 gives in order `show_fps=1`, `show_fps=2`,
+  `overlay_corner=2`, `control_scheme=controller`, `mouse_aim_invert_y=1`, `camera_sensitivity_x=11`, `=12`, and the
+  ini holds exactly those; the overlay moved to bottom left under the menu. `accent=#ffb347` recolours the whole menu.
+- Not done: the CRT open / close animation, tab icons, the custom accent colour picker, the tabs whose features don't
+  exist yet (Graphics, Gameplay, Cheats, Silly, Extras), key remapping pages. Pad shoulders / A / d-pad were not run
+  with a real pad this time (same paths as the keys).

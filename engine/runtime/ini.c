@@ -51,7 +51,9 @@ int ini_get(const char *key, char *out, size_t n) {
     if (l) {
         char *v = strchr(l, '=') + 1;
         while (*v == ' ' || *v == '\t') v++;
-        size_t len = strcspn(v, "\r\n#;");
+        size_t len = strcspn(v, "\r\n");                       // a comment starts at # or ; after a space (accent=#rrggbb)
+        for (size_t i = 1; i < len; i++)
+            if ((v[i] == '#' || v[i] == ';') && (v[i - 1] == ' ' || v[i - 1] == '\t')) { len = i; break; }
         while (len && isspace((unsigned char)v[len - 1])) len--;
         if (len >= n) len = n - 1;
         memcpy(out, v, len);

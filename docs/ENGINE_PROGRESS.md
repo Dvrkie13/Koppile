@@ -3,8 +3,8 @@
 The plan is `docs/settings/KOPPILE_OWN_ENGINE_PLAN.md`; how the engine is built is `docs/ENGINE_ARCH.md`. Newest
 entries at the bottom of each milestone. Numbers are from the player's 1.1.3 exefs (main build ID d467f5ad…).
 
-**Next run: start with** M5: the F1 menu's other tabs as their features land (Display: window mode / resolution
-first, they need no game work), gamepad navigation in the menu, pausing the game while it is open, then the F7
+**Next run: start with** M5: the F1 menu's other tabs as their features land (Display is done: window mode, size,
+monitor; see "F1 menu, Display tab" at the end), gamepad navigation in the menu, pausing the game while it is open, then the F7
 overlay (`docs/settings/fps-overlay.html`), then the launcher / KoppileSetup integration (point the engine at the old
 build's save folder and Koppile.ini). See "M5: F1 menu" at the end for what is there. Done in M4: audio, movies, keyboard,
 pads, Koppile.ini remapping, mouse aim, saves both ways, vibration. M4's "30-minute session feels the same" needs the owner (sound, pad
@@ -712,3 +712,21 @@ difference, share of pixels within 8 / 24 levels, brightness, colour shift; writ
   settings.html), a Mission stage 1 diff after the change (the menu is not drawn while closed; the swapchain gained
   only image views).
 
+### F1 menu, Display tab (2026-12-08)
+
+- `gfx.c` places the window from Koppile.ini at start and whenever the menu changes a display key: `fullscreen`
+  (borderless at the desktop mode), `window_width` / `window_height` (the inside of the window, centred in the
+  monitor's work area), `window_native` (window as large as the monitor) and `monitor` (0 = primary, then the others,
+  numbered as the old build does). F11 or Alt+Enter switches fullscreen for the run without saving it (as the ini's
+  comment says). With no Koppile.ini nothing changes: a 1280x720 window, as before (test runs keep their window).
+- Menu: a Display tab (first) with Window mode, Window size (Native / 1280x720 ... 3840x2160; a size not in the list
+  shows as it is) and Monitor (the connected monitors). Window calls stay on the window thread: the menu pushes an SDL
+  event and the window thread re-reads the ini. A drop-down row type (`SEL`) was added for them.
+- **Proof** (`build/tmp/menutest.ps1` with a copy of the old build's ini set to windowed 1600x900; local shots
+  `disp1_*`, `disp2_*`; this PC has a 2560x1440 primary and a 1920x1080 second monitor):
+  - start: `window: windowed on monitor 0, 1600x900 pixels`, swapchain 1600x900.
+  - F11: `borderless fullscreen on monitor 0, 2560x1440`, swapchain 2560x1440; F11 again: back to 1600x900.
+  - menu Monitor -> Monitor 2: `windowed on monitor 1, 1600x900` (the window moved); Window size -> 1280x720:
+    `windowed ... 1280x720`, swapchain 1280x720; Window mode -> Borderless: `borderless fullscreen ... 2560x1440`
+    (`disp2_3`: the title screen fills the monitor). `diff` of the ini shows only those keys changed.
+- Not done: Alt+Enter's Enter also reaches the game (the game reads keys itself; the old build had the same).

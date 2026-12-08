@@ -23,6 +23,9 @@ void rt_log(const char *fmt, ...);
 int ini_get(const char *key, char *out, size_t n);
 int ini_set(const char *section, const char *key, const char *value);
 void input_setting(const char *key, const char *value);
+int gfx_fullscreen(void);
+const char *gfx_monitors(void);
+void gfx_display_changed(int fullscreen);
 }
 
 static CRITICAL_SECTION g_cs;
@@ -30,14 +33,22 @@ static volatile LONG g_open;
 static int g_ctx, g_vk_ok, g_vk_failed;
 
 // ---- rows: a toggle (0/1), a choice between values, or a slider of whole steps stored as step / scale
-enum { TOG, SEG, SLD };
+enum { TOG, SEG, SLD, SEL };   // SEL: a drop-down list
 struct Row {
     int type;
     const char *label, *section, *key, *def;
-    const char *opts, *vals;   // SEG: labels and stored values, '|' separated
+    const char *opts, *vals;   // SEG/SEL: labels and stored values, '|' separated (SEL with no vals: 0, 1, 2...)
     int lo, hi;                // SLD: steps
     double scale;              // SLD: stored = step / scale ("%.2f" unless scale is 1)
     const char *unit;          // SLD: after the number, in ImGui format text ("%%" shows %)
+};
+static const char DISPLAY[] = "Display";
+static const Row DISPLAY_ROWS[] = {
+    {SEG, "Window mode", DISPLAY, "fullscreen", "0", "Windowed|Borderless", "0|1"},
+    {SEL, "Window size", DISPLAY, "window_size", "1280x720",
+     "Native (match monitor)|1280 x 720|1600 x 900|1920 x 1080|2560 x 1440|3840 x 2160",
+     "native|1280x720|1600x900|1920x1080|2560x1440|3840x2160"},
+    {SEL, "Monitor", DISPLAY, "monitor", "0", NULL, NULL},   // (options from gfx_monitors)
 };
 static const Row CONTROL_ROWS[] = {
     {SEG, "Control scheme", "Gamepad", "control_scheme", "keyboard", "Controller|Keyboard + mouse", "controller|keyboard"},
@@ -55,12 +66,32 @@ static const Row CONTROL_ROWS[] = {
     {SLD, "Vibration strength", "Gamepad", "vibration_strength", "70", 0, 0, 0, 100, 1, "%%"},
 };
 
+// Display rows: "fullscreen" shows the window's real mode (F11 changes it without saving), "window_size" stands for
+// window_native + window_width + window_height ("native" or "WxH")
 static void get(const Row &r, char *v, size_t n) {
+    if (!strcmp(r.key, "fullscreen")) { snprintf(v, n, "%d", gfx_fullscreen()); return; }
+    if (!strcmp(r.key, "window_size")) {
+        char w[16] = "1280", h[16] = "720", nat[16] = "0";
+        ini_get("window_width", w, sizeof w), ini_get("window_height", h, sizeof h), ini_get("window_native", nat, sizeof nat);
+        if (atoi(nat)) snprintf(v, n, "native");
+        else snprintf(v, n, "%dx%d", atoi(w), atoi(h));
+        return;
+    }
     if (!ini_get(r.key, v, n)) snprintf(v, n, "%s", r.def);
 }
 static void put(const Row &r, const char *v) {
-    ini_set(r.section, r.key, v);
-    input_setting(r.key, v);
+    int w, h;
+    if (!strcmp(r.key, "window_size")) {
+        int sized = sscanf(v, "%dx%d", &w, &h) == 2;
+        ini_set("Picture", "window_native", sized ? "0" : "1");
+        char b[16];
+        if (sized) {
+            snprintf(b, sizeof b, "%d", w), ini_set(r.section, "window_width", b);
+            snprintf(b, sizeof b, "%d", h), ini_set(r.section, "window_height", b);
+        }
+    } else ini_set(r.section, r.key, v);
+    if (r.section == DISPLAY) gfx_display_changed(-1);
+    else input_setting(r.key, v);
     rt_log("[menu] %s=%s\n", r.key, v);
 }
 
@@ -91,6 +122,22 @@ static void row(const Row &r) {
             if (i) ImGui::SameLine();
             if (ImGui::RadioButton(lab, !_stricmp(v, o))) put(r, o);
         }
+    } else if (r.type == SEL) {
+        const char *opts = r.opts ? r.opts : gfx_monitors();
+        char shown[64];
+        snprintf(shown, sizeof shown, "%s", v);              // (a value not in the list shows as it is)
+        for (int i = 0; field(opts, i, lab, sizeof lab), lab[0]; i++) {
+            if (r.vals) field(r.vals, i, o, sizeof o); else snprintf(o, sizeof o, "%d", i);
+            if (!_stricmp(v, o)) snprintf(shown, sizeof shown, "%s", lab);
+        }
+        ImGui::SetNextItemWidth(ImGui::GetFontSize() * 14);
+        if (ImGui::BeginCombo("##v", shown)) {
+            for (int i = 0; field(opts, i, lab, sizeof lab), lab[0]; i++) {
+                if (r.vals) field(r.vals, i, o, sizeof o); else snprintf(o, sizeof o, "%d", i);
+                if (ImGui::Selectable(lab, !_stricmp(v, o))) put(r, o);
+            }
+            ImGui::EndCombo();
+        }
     } else {
         int step = (int)lround(atof(v) * r.scale);
         ImGui::SetNextItemWidth(ImGui::GetFontSize() * 14);
@@ -112,6 +159,11 @@ static void draw_menu(void) {
     bool open = true;
     ImGui::Begin("Koppile settings (F1)", &open, ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize);
     if (ImGui::BeginTabBar("tabs")) {
+        if (ImGui::BeginTabItem("Display")) {
+            for (const Row &r : DISPLAY_ROWS) row(r);
+            ImGui::TextDisabled("F11 or Alt+Enter switches the window mode for this run.");
+            ImGui::EndTabItem();
+        }
         if (ImGui::BeginTabItem("Controls")) {
             for (const Row &r : CONTROL_ROWS) row(r);
             ImGui::TextDisabled("Keys and buttons: [Keys] and [Gamepad buttons] in Koppile.ini.");

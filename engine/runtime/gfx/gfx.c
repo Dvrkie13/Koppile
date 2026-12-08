@@ -2,6 +2,7 @@
 // The engine's window and Vulkan device. The window lives on its own thread (SDL wants its events read on the thread
 // that made the window). The device, queue and swapchain are used by the renderer (runtime/nvn/vk.c) on the game's
 // thread that presents: it acquires a swapchain image here, draws the game's frame into it and presents it.
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <windows.h>
@@ -262,6 +263,56 @@ void gfx_rumble(int n, uint16_t lo, uint16_t hi, uint32_t ms) {
     ReleaseSRWLockShared(&g_pad_lock);
 }
 
+// ---- window mode, size and monitor: Koppile.ini's fullscreen, window_width / window_height, window_native and
+// monitor (the old build's keys and meanings). F11 or Alt+Enter switches fullscreen for this run without saving it.
+int ini_get(const char *key, char *out, size_t n);
+static int ini_int(const char *k, int def) { char v[32]; return ini_get(k, v, sizeof v) ? atoi(v) : def; }
+static Uint32 g_ev_display;              // SDL event: the display keys changed
+static volatile LONG g_fs;
+static char g_monopts[256];              // "Monitor 1 (primary)|Monitor 2" for the menu
+int gfx_fullscreen(void) { return g_fs; }
+const char *gfx_monitors(void) { return g_monopts; }
+void gfx_display_changed(int fullscreen) {  // any thread; fullscreen: the new mode, -1 = from Koppile.ini
+    SDL_Event e = {.type = g_ev_display};
+    e.user.code = fullscreen;
+    SDL_PushEvent(&e);
+}
+// window thread: the window on its monitor (0 = primary, then the others; as the old build numbers them)
+static void place_window(int fullscreen) {
+    int n = 0;
+    SDL_DisplayID *ids = SDL_GetDisplays(&n), prim = SDL_GetPrimaryDisplay();
+    if (!ids || !n) { SDL_free(ids); return; }
+    for (int i = 1; i < n; i++)
+        if (ids[i] == prim) { ids[i] = ids[0]; ids[0] = prim; }
+    int len = 0;
+    for (int i = 0; i < n && len < (int)sizeof g_monopts - 32; i++)
+        len += snprintf(g_monopts + len, sizeof g_monopts - len, "%sMonitor %d%s", i ? "|" : "", i + 1, i ? "" : " (primary)");
+    int m = ini_int("monitor", 0);
+    SDL_DisplayID d = ids[m >= 0 && m < n ? m : 0];
+    SDL_free(ids);
+    SDL_Rect r, wk;
+    if (!SDL_GetDisplayBounds(d, &r) || !SDL_GetDisplayUsableBounds(d, &wk)) return;
+    g_fs = fullscreen >= 0 ? fullscreen : ini_int("fullscreen", 0) != 0;
+    if (g_fs) {
+        SDL_SetWindowPosition(g.win, r.x, r.y);             // (fullscreen fills the display the window is on)
+        SDL_SetWindowFullscreenMode(g.win, NULL);            // borderless, at the desktop's mode
+        SDL_SetWindowFullscreen(g.win, true);
+    } else {
+        SDL_SetWindowFullscreen(g.win, false);
+        SDL_SyncWindow(g.win);
+        int w = ini_int("window_width", 1280), h = ini_int("window_height", 720);
+        if (ini_int("window_native", 0)) w = r.w, h = r.h;
+        w = w < 640 ? 640 : w, h = h < 360 ? 360 : h;
+        SDL_SetWindowSize(g.win, w, h);
+        int x = wk.x + (wk.w - w) / 2, y = wk.y + (wk.h - h) / 2;
+        SDL_SetWindowPosition(g.win, x < wk.x ? wk.x : x, y < wk.y ? wk.y : y);
+    }
+    SDL_SyncWindow(g.win);
+    int pw, ph;
+    SDL_GetWindowSizeInPixels(g.win, &pw, &ph);
+    LOG("[gfx] window: %s on monitor %d, %dx%d pixels\n", g_fs ? "borderless fullscreen" : "windowed", m, pw, ph);
+}
+
 // KOPPILE_TEST_PAD=1 plugs in a virtual gamepad; KOPPILE_TEST_PAD_PRESS="<s>:<SDL button>;..." presses its buttons
 // (each held 0.3 s), so the pad path can be checked without a real controller.
 static SDL_Joystick *g_vpad;
@@ -310,6 +361,8 @@ static DWORD WINAPI gfx_thread(void *arg) {
     if (!g.win) { LOG("[gfx] SDL_CreateWindow: %s\n", SDL_GetError()); g_ready = -1; return 0; }
     if (!vk_init()) { g_ready = -1; return 0; }
     g.ok = 1;
+    g_ev_display = SDL_RegisterEvents(1);
+    place_window(-1);
     ui_init(g.win);
     g_ready = 1;
     vpad_start();
@@ -326,6 +379,10 @@ static DWORD WINAPI gfx_thread(void *arg) {
         if (!SDL_WaitEventTimeout(&e, g_vpad ? 10 : 100)) continue;
         do {
             if (ui_event(&e)) continue;                               // F1, and what the open menu uses
+            if (e.type == g_ev_display) place_window(e.user.code);
+            if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat &&
+                (e.key.key == SDLK_F11 || (e.key.key == SDLK_RETURN && (e.key.mod & SDL_KMOD_ALT))))
+                place_window(!g_fs);
             if (e.type == SDL_EVENT_GAMEPAD_ADDED) pad_added(e.gdevice.which);
             if (e.type == SDL_EVENT_GAMEPAD_REMOVED) pad_removed(e.gdevice.which);
             if (e.type == SDL_EVENT_WINDOW_FOCUS_GAINED || e.type == SDL_EVENT_WINDOW_FOCUS_LOST) {

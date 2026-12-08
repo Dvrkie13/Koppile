@@ -3,8 +3,9 @@
 The plan is `docs/settings/KOPPILE_OWN_ENGINE_PLAN.md`; how the engine is built is `docs/ENGINE_ARCH.md`. Newest
 entries at the bottom of each milestone. Numbers are from the player's 1.1.3 exefs (main build ID d467f5ad…).
 
-**Next run: start with** M4 saves both ways (engine -> old build; old -> engine is done), then mouse aim (see "Input"
-at the end). Keyboard, pads and the Koppile.ini remapping are in (see "M4: Input"). Movies play (see
+**Next run: start with** M4 mouse aim (see "Input" at the end: the mouse as the six-axis sensor), then vibration,
+then M5. Keyboard, pads and the Koppile.ini remapping are in ("Input"); saves load both ways ("Saves both ways"). M4's
+"30-minute session feels the same" needs the owner (sound, pad feel), so it is listed for them, not blocking. Movies play (see
 "Movies played" at the end: the stage page preview in correct colour; a 3D-LUT render-target bug fixed on the way). Audio output is done (see "M4: Audio output" at
 the end: proven by a WAV dump and the game's Aux counters; how it sounds needs the owner's ears). M3 is closed: see
 "M3 close-out". The two intermittent boot hangs (M3 step 5, last bullets) are still open, if they keep costing reruns. How to
@@ -619,3 +620,21 @@ difference, share of pixels within 8 / 24 levels, brightness, colour shift; writ
 - Not done yet: mouse aim (the old build turns mouse movement into the six-axis sensor's angular velocity, or moves
   the right stick; needs our SixAxis HLE to integrate it), AimCenter, vibration (SendVibrationValue), and whether a
   real pad feels right in play (needs the owner).
+
+### Saves both ways (2026-12-08)
+
+- Old build -> engine was shown in M3 step 5 (the owner's day-35 Story save loads and lands).
+- **Engine -> old build:** a fresh copy of that save (`build/sandbox/engine_endday`), Story route, landing, then
+  *pause > End Day > Yes* (`140:plus;150:down;156:a;162:a`, then A every 7 s through the sunset and the day's
+  summary). The engine's fs wrote `0single36.sav`, `0gen35.sav`, `0radar4.sav`, `config.sav`, `password.sav`,
+  `photo.sav`, `playreport.sav` (the set the old build writes at End Day, docs/progress.md Milestone 8).
+- Those 178 files went into a separate copy of the old build (`build/oldsave/`: exe, code dll, ini, shader cache;
+  `Koppile_data/exefs` and `romfs` are junctions to `build/recomp/Koppile_data`: remove them with `cmd /c rmdir`
+  before deleting the folder). The owner's own save folder was not touched. Old build run with
+  `--script=50000:c0,56000:c0,62000:1,68000:1,76000:1,84000:1` and `SWR_SHOT_AT`: the save select shows slot 1 as
+  **Day 36, 2026/12/08 06:49** (the engine's End Day time; slots 2 and 3 unchanged), the day select opens at Day 36,
+  "Exploration Day 36" plays and the ship's KopPad shows Day 36 at Formidable Oak (local shots
+  `build/oldsave/captures/`).
+- The engine names the user folder `save/1_<user id>/`, the old build `Koppile_data/save/user/`: the files inside are
+  the same and are copied as they are. The launcher / KoppileSetup integration (M5) should point the engine at the
+  old build's folder rather than copy (not done: the engine's saves still go to its sandbox).

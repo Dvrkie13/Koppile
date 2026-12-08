@@ -49,8 +49,9 @@ def main():
     os.makedirs(a.out, exist_ok=True)
     cfg = ['cmake', '-S', HERE, '-B', a.out, '-G', 'Ninja', f'-DCMAKE_MAKE_PROGRAM={find_ninja()}',
            f'-DCMAKE_C_COMPILER={a.cc}', '-DCMAKE_BUILD_TYPE=Release',
+           f'-DCMAKE_CXX_COMPILER={a.cc[:-len("clang.exe")]}clang++.exe' if a.cc.endswith('clang.exe') else '',
            f'-DKOPPILE_GAMECODE={"ON" if a.gamecode else "OFF"}']
-    subprocess.check_call(cfg, env=env)
+    subprocess.check_call([c for c in cfg if c], env=env)
     build = ['cmake', '--build', a.out]
     if a.jobs:
         build += ['-j', str(a.jobs)]

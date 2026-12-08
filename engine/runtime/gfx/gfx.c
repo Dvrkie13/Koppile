@@ -10,6 +10,7 @@
 #include "../kernel.h"
 #include "vkapi.h"
 #include "gfx.h"
+#include "../ui/menu.h"
 
 #define VKG(n) PFN_##n n;
 #define VKI(n) PFN_##n n;
@@ -26,6 +27,7 @@ static struct {
     VkExtent2D sc_ext;
     uint32_t sc_n;
     VkImage sc_img[SC_MAX];
+    VkImageView sc_view[SC_MAX];   // for the menu (it draws with dynamic rendering)
     volatile LONG resized;
     int ok;
 } g;
@@ -68,11 +70,18 @@ static void make_swapchain(void) {
         .clipped = VK_TRUE, .oldSwapchain = old,
     };
     VKC(vkCreateSwapchainKHR(g.vk.dev, &ci, NULL, &g.sc));
+    for (uint32_t i = 0; i < g.sc_n; i++) vkDestroyImageView(g.vk.dev, g.sc_view[i], NULL);
     if (old) vkDestroySwapchainKHR(g.vk.dev, old, NULL);
     g.sc_fmt = f.format;
     g.sc_ext = caps.currentExtent;
     g.sc_n = SC_MAX;
     VKC(vkGetSwapchainImagesKHR(g.vk.dev, g.sc, &g.sc_n, g.sc_img));
+    for (uint32_t i = 0; i < g.sc_n; i++) {
+        VkImageViewCreateInfo vi = {.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO, .image = g.sc_img[i],
+                                    .viewType = VK_IMAGE_VIEW_TYPE_2D, .format = f.format,
+                                    .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}};
+        VKC(vkCreateImageView(g.vk.dev, &vi, NULL, &g.sc_view[i]));
+    }
     LOG("[gfx] swapchain %ux%u, %u images, format %d\n", g.sc_ext.width, g.sc_ext.height, g.sc_n, (int)g.sc_fmt);
 }
 
@@ -152,6 +161,8 @@ int gfx_acquire(VkSemaphore sem, GfxTarget *out) {
     if (r == VK_SUBOPTIMAL_KHR) g.resized = 1;
     else if (r != VK_SUCCESS) FATAL("[gfx] vkAcquireNextImageKHR: %d\n", (int)r);
     out->image = g.sc_img[idx];
+    out->view = g.sc_view[idx];
+    out->count = g.sc_n;
     out->format = g.sc_fmt;
     out->width = g.sc_ext.width;
     out->height = g.sc_ext.height;
@@ -229,7 +240,7 @@ int gfx_pad(int n, uint64_t *buttons, int16_t axes[4]) {
     ReleaseSRWLockShared(&g_pad_lock);
     return p != NULL;
 }
-int gfx_focused(void) { return g_focus; }
+int gfx_focused(void) { return g_focus && !ui_open(); }   // the game gets no keys or mouse while the menu is open
 // mouse aim: the window holds the mouse (relative mode: hidden, raw movement) while focused; movement since last call
 static volatile LONG g_grab, g_mouse_dx, g_mouse_dy;
 void gfx_mouse_grab(int on) { g_grab = on; }
@@ -299,6 +310,7 @@ static DWORD WINAPI gfx_thread(void *arg) {
     if (!g.win) { LOG("[gfx] SDL_CreateWindow: %s\n", SDL_GetError()); g_ready = -1; return 0; }
     if (!vk_init()) { g_ready = -1; return 0; }
     g.ok = 1;
+    ui_init(g.win);
     g_ready = 1;
     vpad_start();
     uint64_t t0 = SDL_GetTicks();
@@ -306,13 +318,14 @@ static DWORD WINAPI gfx_thread(void *arg) {
         SDL_Event e;
         vpad_tick((double)(SDL_GetTicks() - t0) / 1000.0);
         static int held;
-        if (held != (g_grab && g_focus)) {
-            held = g_grab && g_focus;
+        if (held != (g_grab && g_focus && !ui_open())) {
+            held = g_grab && g_focus && !ui_open();
             SDL_SetWindowRelativeMouseMode(g.win, held);
             g_mouse_dx = g_mouse_dy = 0;
         }
         if (!SDL_WaitEventTimeout(&e, g_vpad ? 10 : 100)) continue;
         do {
+            if (ui_event(&e)) continue;                               // F1, and what the open menu uses
             if (e.type == SDL_EVENT_GAMEPAD_ADDED) pad_added(e.gdevice.which);
             if (e.type == SDL_EVENT_GAMEPAD_REMOVED) pad_removed(e.gdevice.which);
             if (e.type == SDL_EVENT_WINDOW_FOCUS_GAINED || e.type == SDL_EVENT_WINDOW_FOCUS_LOST) {

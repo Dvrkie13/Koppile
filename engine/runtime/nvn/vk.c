@@ -22,6 +22,7 @@
 #include "maxwell/shader.h"
 #include "vkshader.h"
 #include "../gfx/vkapi.h"
+#include "../ui/menu.h"
 
 #define FRAMES 2
 #define RING_SIZE (192ull << 20)
@@ -2024,7 +2025,7 @@ void render_present(NvnTexture *tex) {
                               {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {{ox, oy, 0}, {ox + ow, oy + oh, 1}}};
             vkCmdBlitImage(cb, b->img, VK_IMAGE_LAYOUT_GENERAL, tg.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &bl, VK_FILTER_LINEAR);
         }
-        image_barrier(tg.image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
+        image_barrier(tg.image, VK_IMAGE_ASPECT_COLOR_BIT, ui_draw(cb, &tg), VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);   // F1 menu
     }
     // KOPPILE_VK_DUMP=n[,m...]: the window texture of presents n, m as build/tmp/frame_<n>.ppm (local only: game output)
     static Ring dump;

@@ -149,16 +149,17 @@ static const char g_default_controls[] =
     "ZL=Shift\nZR=Space\nPlus=Escape\nMinus=Tab\nUp=Up, 1\nDown=Down, 2\nLeft=Left, 3\nRight=Right, 4\nLStick=Ctrl\n"
     "RStick=MouseMiddle\nCamUp=I\nCamDown=K\nCamLeft=J\nCamRight=L\nAimCenter=R\n";
 
+const char *ini_path(void);                    // ini.c
+int ini_load(void);
+const char *ini_text(void);
+
 static void load_controls(void) {
     for (int t = 0; t < 16; t++) g_padmap[t] = t;
     parse_controls(g_default_controls);
-    const char *path = getenv("KOPPILE_INI") ? getenv("KOPPILE_INI") : "Koppile.ini";
-    FILE *f = fopen(path, "rb");
-    if (!f) { LOG("[input] controls: the defaults (no %s)\n", path); return; }
+    const char *path = ini_path();
+    if (!ini_load()) { LOG("[input] controls: the defaults (no %s)\n", path); return; }
     static char text[256 * 1024];
-    size_t n = fread(text, 1, sizeof text - 1, f);
-    fclose(f);
-    text[n] = 0;
+    snprintf(text, sizeof text, "%s", ini_text());
     LOG("[input] controls from %s: %d settings; MoveUp=%#x A=%#x,%#x pad_A=%s, layout %s, deadzone %.2f\n", path,
         parse_controls(text), g_bind[T_MOVE_UP][0], g_bind[0][0], g_bind[0][1],
         g_padmap[0] < 0 ? "none" : pad_names[g_padmap[0]], g_label ? "label" : "position", g_dz);
@@ -460,6 +461,14 @@ void input_rumble(uint32_t h, const float v[4]) {
     ReleaseSRWLockExclusive(&lock);
     double s = g_rumble ? g_rumble_pct / 100.0 : 0;
     if (send) gfx_rumble(pad_of(p), (uint16_t)(lo * s * 65535), (uint16_t)(hi * s * 65535), 200);
+}
+
+// a setting changed in the F1 menu: applied now
+void input_setting(const char *key, const char *value) {
+    char v[256];
+    snprintf(v, sizeof v, "%s", value);
+    set_control(key, v);
+    gfx_mouse_grab(g_aim != AIM_OFF && !g_scheme_pad);
 }
 
 static void hook(const char *name, GuestFn fn) {

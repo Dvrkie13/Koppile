@@ -3,7 +3,10 @@
 The plan is `docs/settings/KOPPILE_OWN_ENGINE_PLAN.md`; how the engine is built is `docs/ENGINE_ARCH.md`. Newest
 entries at the bottom of each milestone. Numbers are from the player's 1.1.3 exefs (main build ID d467f5ad…).
 
-**Next run: start with** M5 (F1 settings, F7 overlay, launcher; see the plan). Done in M4: audio, movies, keyboard,
+**Next run: start with** M5: the F1 menu's other tabs as their features land (Display: window mode / resolution
+first, they need no game work), gamepad navigation in the menu, pausing the game while it is open, then the F7
+overlay (`docs/settings/fps-overlay.html`), then the launcher / KoppileSetup integration (point the engine at the old
+build's save folder and Koppile.ini). See "M5: F1 menu" at the end for what is there. Done in M4: audio, movies, keyboard,
 pads, Koppile.ini remapping, mouse aim, saves both ways, vibration. M4's "30-minute session feels the same" needs the owner (sound, pad
 and mouse feel), so it is listed for them, not blocking. Movies play (see
 "Movies played" at the end: the stage page preview in correct colour; a 3D-LUT render-target bug fixed on the way). Audio output is done (see "M4: Audio output" at
@@ -676,4 +679,36 @@ difference, share of pixels within 8 / 24 levels, brightness, colour shift; writ
   The test pad (player 2, plugged in) then received 369 changing values (e.g. 1754 9340, 3343 4972, back to 0 0).
   With an ini of `vibration=0` (`rumble2.log`) the same trigger sends nothing to either pad.
 - Not checked: how it feels on a real pad (the owner), handheld/joy-con style handles (the game uses FullKey).
+
+## M5: Koppile features on the new engine
+
+### F1 menu, Controls tab (2026-12-08)
+
+- Dear ImGui 1.91.9 (MIT, from LAS Recomp's copy; `engine/third_party/imgui`, credited in THIRD_PARTY.md) with its
+  SDL3 and Vulkan backends. The engine now builds C++ for it (`clang++` from the same llvm-mingw; libc++ linked
+  statically, so the exe needs no new DLL: checked with llvm-objdump).
+- `runtime/ui/menu.cpp`: F1 opens and closes it (Escape and the window's X close it too). SDL events arrive on the
+  window thread (`ui_event`); the frame is built and recorded on the renderer's thread (`ui_draw`, called from
+  `render_present` after the game's image is blitted: dynamic rendering into the swapchain image, which now has a view
+  per image). One lock keeps ImGui on one thread at a time. While it is open (and until the key or click that closed
+  it is released) the game gets no keys, mouse or mouse aim (`gfx_focused`, the relative-mouse grab).
+- Controls tab: control scheme, player 1 device, mouse aim mode / sensitivity / invert, camera sensitivity and invert
+  X / Y, both dead zones, vibration and its strength: the options the engine already uses. A change is applied at once
+  (`input_setting` -> the same parser that reads the file) and written to Koppile.ini (`runtime/ini.c`: the key's line
+  is replaced where it is, or added to its section; written through a temp file). The old build's other tabs are left
+  out until their features exist in the engine (only options that really work are listed, as in the old menu).
+- **Proof** (local window screenshots and logs, `build/tmp/menutest.ps1`: focuses the window, sends keys with scan
+  codes, captures the client area):
+  - the menu draws over the running game with the values from the old build's Koppile.ini (`menu1_3.png`); keyboard
+    navigation walks the rows (`menu4`).
+  - F1, Down x12, Up, Space (Vibration off), Down, Space, Left x5, Space (`menu5`): the log shows `vibration=0` and
+    `vibration_strength=69..65`; `diff` against the original ini shows exactly those two lines changed.
+  - applied live (`menu6`): vibration turned off in the menu at 56 s; the game's vibration after L+R at 80 s
+    (`the game vibrates (player 1, 0.13 0.08)`) reached neither pad (in `rumble1` the same trigger did).
+  - the Escape that closes the menu no longer reaches the game as Plus (it did in `menu4`: `buttons 0x400` right
+    after `closed`).
+- Not done: gamepad navigation of the menu, pausing the game while it is open (the old build waits in vi), the
+  Display / Graphics / Gameplay / Cheats / Silly tabs, key remapping pages, the old menu's look (docs/settings/
+  settings.html), a Mission stage 1 diff after the change (the menu is not drawn while closed; the swapchain gained
+  only image views).
 

@@ -23,6 +23,6 @@ const GfxVk *gfx_vk(void);  // NULL when there is no window (headless) or no dev
 
 // Presenting (from the renderer's thread). gfx_acquire: the next swapchain image (-1: none now, e.g. minimised);
 // `sem` is signalled when it may be written. gfx_queue_present: shows it once `wait` is signalled.
-typedef struct { VkImage image; VkFormat format; uint32_t width, height; } GfxTarget;
+typedef struct { VkImage image; VkImageView view; VkFormat format; uint32_t width, height, count; } GfxTarget;
 int gfx_acquire(VkSemaphore sem, GfxTarget *out);
 void gfx_queue_present(int index, VkSemaphore wait);

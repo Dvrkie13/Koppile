@@ -88,3 +88,12 @@ SOFTWARE.
 
 - Source: ReTri by Peiikai (MIT), used with Peiikai's permission.
 - Nothing copied yet. This entry is here so later copies are added under it.
+
+### Dear ImGui
+
+- Source: Dear ImGui 1.91.9 by Omar Cornut (MIT), copied from LAS Recomp's `third_party/imgui` (which carries LAS's
+  own small patches to `backends/imgui_impl_vulkan.cpp`, all off by default; Koppile added one declaration there so it
+  builds against the engine's loaded Vulkan pointers).
+- Copied: `engine/third_party/imgui/` (the core, `imgui_impl_sdl3` and `imgui_impl_vulkan`), with its `LICENSE.txt`.
+  Used by the F1 menu (`engine/runtime/ui/menu.cpp`).
+- Copyright (c) 2014-2025 Omar Cornut. License text: `engine/third_party/imgui/LICENSE.txt`.

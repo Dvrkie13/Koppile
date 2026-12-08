@@ -3,10 +3,10 @@
 The plan is `docs/settings/KOPPILE_OWN_ENGINE_PLAN.md`; how the engine is built is `docs/ENGINE_ARCH.md`. Newest
 entries at the bottom of each milestone. Numbers are from the player's 1.1.3 exefs (main build ID d467f5ad…).
 
-**Next run: start with** the M3 close-out: a pixel diff of our title / Mission stage 1 / Story frames against the old
-build's 30 FPS shots (the plan's "pixel diff, differences explained"; so far the comparisons were by eye), then M4
-(audio output first). The cursor ring and the Onion's landing-spot disc are fixed (M3 step 5, "Screen-linear
-inputs"). Then look at the two intermittent boot hangs (M3 step 5, last bullets) if they keep costing reruns. How to
+**Next run: start with** M4 (audio output first: the audio renderer is wired but silent). M3 is closed: see "M3
+close-out" at the end of M3 (Mission and Story match the old build at 30 FPS by pixel diff at the same timer; the
+title's lighting varies per boot even in the old build). Then look at the two intermittent boot hangs (M3 step 5,
+last bullets) if they keep costing reruns. How to
 run things:
 - Build: `python engine/build.py --gamecode` (without `--gamecode` the exe has no game code).
 - Runs: `build/tmp/run.ps1 -Name x -Seconds 160 -Env 'A=1|B=2'` with `KOPPILE_INPUT` set first. Mission stage 1:
@@ -465,3 +465,38 @@ measurements below are right but are about a different draw; kept for the record
 - Boot hangs seen tonight (16 runs: 14 Mission, 1 Story, 1 title): 2 stayed on the black loading screen after the audio
   renderer started (7 draws a present; the good boots go on to open `prepo:u`), 1 made no present at all with
   `[kernel] thread 8020 yields in a loop from 088fc658`. Not looked into.
+
+### M3 close-out: pixel diffs against the old build at 30 FPS (2026-12-08)
+
+Tool: `engine/tests/pixdiff.py OURS OLD [--out]` (both scaled to 1280x720; whole frame and 8x4 tiles: mean absolute
+difference, share of pixels within 8 / 24 levels, brightness, colour shift; writes ours | old | diff). Frames from
+`KOPPILE_VK_DUMP`; old shots in `build/shots/` (2560x1440 window captures) and new ones taken with the old build's
+`SWR_SHOT_AT` (ini set to 30 FPS, no frame generation, windowed for the run, then restored byte for byte).
+
+- **Mission stage 1: matches.** The first diff (our present 4500 against `t30c.png`) said ours was 13% brighter, but
+  the old build's own shots disagree with each other by as much (93.7 to 122.9 mean). Cause: the stage's exposure
+  adapts over the first ~70 s (ours: 88.0 at 06:59 rising smoothly to a plateau of ~122 by 05:15, one dump every 60
+  presents; the timer moves exactly 2 s every 60 presents). Diffed at the same timer value:
+
+  | old shot | timer | ours | mad | within 24 | brightness ours / old |
+  |---|---|---|---|---|---|
+  | launcher/clean_mission | 06:47 | p3660 06:47 | 4.6 | 96.8% | 94.2 / 93.7 |
+  | display/t30c | 06:42 | p3780 06:43 | 6.9 | 92.5% | 96.2 / 96.9 |
+  | proof/s144_10 | 06:38 | p3960 06:37 | 5.5 | 95.2% | 99.4 / 98.6 |
+  | proof/mission1_120 | 05:44 | p5580 05:43 | 6.6 | 95.0% | 120.2 / 122.9 |
+
+  The HUD matches as drawn (gauge mad 4.5). What is left in the diff images is things that move: Pikmin, the
+  Onion's rotor, the landing-spot disc's animation, swaying plants, and edge noise from scaling the old 2560x1440
+  captures down. The 120/144 FPS shots are ~2% brighter on the plateau (not looked into: HFR is M6).
+- **Story area: matches.** Present 5000 against `clean_story`, `story_native`, `k30story2`: mad 8.3-8.5, 66% within
+  8, 90-91% within 24, brightness +1.5 to +3.0 of 255; the brightness transfer per level band is within 3.
+- **Title: layout, logo and camera match; brightness can't be judged against the old build.** The title's camera path
+  is the same frame for frame (an old-build title run at 30 matched our dumps one to one, 4 s = 120 presents).
+  But the old build's title lighting changes between boots: two boots minutes apart gave a green daylight scene
+  (mean ~101) and a warm evening one (~85, the look of `coop/after_title_splash.png`), and its older menu shot
+  `coop/b1.png` is green at ~134 (masked background, corrected for the menu's ~3% dimming, measured in ours). Ours
+  was green in every run so far, ~122, inside the old build's own spread; ours shows the light shafts and haze the
+  ~101 boot lacks and `b1` has. To settle the title's exact brightness needs a hardware capture or a log of the
+  game's lighting choice in both builds (left for later; not a rendering bug shown by anything here).
+- **M3 done** by the plan's check (title renders; Mission stage 1 and the Story area compared at 30 FPS, pixel diff,
+  differences explained). Diff images: `build/shots/diff/` (local).

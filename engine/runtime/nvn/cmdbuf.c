@@ -20,19 +20,33 @@ static NvnCmdBuf *cb_of(uint64_t guest) { return HOST(NvnCmdBuf, guest); }
 // guest token address -> host record: a slot per 8-byte token, in 64 KB pages made on first use. No lock: a token is
 // written by the one thread recording into that memory, and read only after its list is submitted (as on the console,
 // command memory isn't rewritten while the GPU may still read it). A token written again reuses the record it held.
-static CmdRec **g_rec_pages[1u << 16];
-static CmdRec **rec_slot(uint32_t at, int make) {
-    CmdRec **pg = g_rec_pages[at >> 16];
+// Each page also has a slab of fixed-size record slots, one per token, so a list's records lie in order in host
+// memory, as its tokens do in the game's (one calloc per record scattered them: about a cache miss per command,
+// `rec` 11% of the game's thread at legacy 120). Records larger than a slot are heap records, as before.
+#define SLOT 128u
+typedef struct { CmdRec *at[0x10000 / TOKEN]; _Alignas(64) uint8_t slab[0x10000 / TOKEN][SLOT]; } RecPage;
+static RecPage *g_rec_pages[1u << 16];
+static CmdRec **rec_slot(uint32_t at, int make, uint8_t **slab) {
+    RecPage *pg = g_rec_pages[at >> 16];
     if (!pg && make) {
-        CmdRec **n = calloc(0x10000 / TOKEN, sizeof *n);
+        RecPage *n = VirtualAlloc(NULL, sizeof *n, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);   // (zeroed; touched lazily)
+        if (!n) FATAL("[nvn] out of host memory for command records\n");
         pg = InterlockedCompareExchangePointer((void **)&g_rec_pages[at >> 16], n, NULL);
-        if (pg) free(n); else pg = n;
+        if (pg) VirtualFree(n, 0, MEM_RELEASE);
+        else {
+            static volatile LONG made;
+            LONG m = InterlockedIncrement(&made);
+            if (!(m & (m - 1))) LOG("[nvn] %ld pages of command records (%.0f MB of host memory)\n", m, m * (sizeof *n / 1048576.0));
+            pg = n;
+        }
     }
-    return pg ? &pg[(at & 0xFFFF) / TOKEN] : NULL;
+    if (!pg) return NULL;
+    if (slab) *slab = pg->slab[(at & 0xFFFF) / TOKEN];
+    return &pg->at[(at & 0xFFFF) / TOKEN];
 }
 const CmdRec *nvn_rec_at(uint32_t at) {
     if (G(uint32_t, at, 0) != TOKEN_MAGIC) return NULL;
-    CmdRec **s = rec_slot(at, 0);
+    CmdRec **s = rec_slot(at, 0, NULL);
     return s ? *s : NULL;
 }
 
@@ -47,7 +61,9 @@ NVN(nvnCommandBufferSetDebugLabel, "ii") { (void)c; (void)a; }
 
 // a record of `size` bytes (header included) for the token at `at`
 static CmdRec *raw_rec(uint32_t at, uint32_t op, uint32_t size) {
-    CmdRec **s = rec_slot(at, 1), *r = *s;
+    uint8_t *slab;
+    CmdRec **s = rec_slot(at, 1, &slab), *r = *s;
+    if (!r && size <= SLOT) r = *s = (CmdRec *)slab, r->size = SLOT;   // (first use of this token: its slot)
     if (r && r->size >= size) {                                // the same commands come back each frame: reuse
         uint32_t cap = r->size;
         memset(r, 0, size);

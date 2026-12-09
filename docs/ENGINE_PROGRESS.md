@@ -3,11 +3,14 @@
 The plan is `docs/settings/KOPPILE_OWN_ENGINE_PLAN.md`; how the engine is built is `docs/ENGINE_ARCH.md`. Newest
 entries at the bottom of each milestone. Numbers are from the player's 1.1.3 exefs (main build ID d467f5ad…).
 
-**Next run: start with** the ghosting check with the camera really turning (the input script has no right stick: add
-`rstick=` to `runtime/input.c`'s script, or use the landing cutscene; pick presents outside 3600-3660 on the Mission
-route, where pink frames cluster), then item c's other half, the game thread's `rec` (records packed per command
-buffer), and M5 item d (F1 menu leftovers). The pink frames (under "Blocked") got a second 2-hour pass on 2026-12-09
-and are narrowed to the window copy, cause still open: come back to them with the three experiments listed there. Done on 2026-12-09: Mission stage 1 interpolated, and 144 / 180 Hz paced evenly (see "Mission stage 1,
+**Next run: start with** M5 item d (the F1 menu's CRT open/close animation, tab icons, the accent colour picker, the
+Graphics / Gameplay / Cheats / Silly / Extras tabs for what the engine supports), then M7 prep (item e). Then come back
+to the pink frames (under "Blocked"; they also show at presents 11003-11014 of a long Mission run, so not only
+3600-3660) with the three experiments listed there. Done on 2026-12-09 (third run): the ghosting check with the camera
+turning (`rstick=` in the input script), which found and fixed two things that turned interpolation off while turning;
+and the game thread's `rec` (records packed per page): see the last two entries. M6's checklist now has 95%+ matched,
+clock 1.000, even pacing and no ghosting all measured (Story area and Mission stage 1, simulated 60/120/144; real
+120/144 Hz screens still need the owner). Done on 2026-12-09: Mission stage 1 interpolated, and 144 / 180 Hz paced evenly (see "Mission stage 1,
 and displays that aren't a whole multiple of 30"). Render-thread budget and
 interpolation pacing are done: see "Render-thread budget, and interpolation at 120" at the end (2026-12-09).
 Done in M5: the engine plays from the old build's game folder (`--game`, its ini and save) and the launcher can start it (`KOPPILE_ENGINE`). Done in M5: the F7 overlay, the F1 menu in the settings.html look with Display and Controls tabs, gamepad navigation, the game paused while it is open (see the M5 entries at the end). Test-pad presses are seconds since the window opened; menu navigation's starting row varies between runs (check
@@ -1095,3 +1098,58 @@ difference, share of pixels within 8 / 24 levels, brightness, colour shift; writ
   `KOPPILE_VK_LOG_LAST=1` (each present's last fragment shader), `KOPPILE_VK_NO_DEDUPE=1` (every uniform copy fresh).
   Scripts (local): `build/tmp/ghost/tint.py <dir>` (mean colour per dumped image, flags pink), `sheet2.py`, `half.py`.
 
+### Ghosting check with the camera turning, and two fixes it found (2026-12-09)
+
+- The input script takes `rstick=<x>/<y>` now (`runtime/input.c`, as `lstick=`). Route: the Mission route plus
+  `115-400:lstick=0/32767;118-400:rstick=32767/0` (the captain walks while the camera turns all the time).
+- **Found: turning the camera turned interpolation off.** 410 "camera jump" cuts in 30 s (almost every frame from the
+  moment the right stick went on), and the pacing's backoff took the in-betweens down to 0 (30 images a second). The
+  camera's translation moved steadily (elem 3: -456.6, -420.6, -381.3, -339.2), but a jump is "moved further than
+  2.5x the frame before", and draws whose partner was new last frame (objects coming into view while the camera
+  turns: 40-140 a frame) have no "frame before": their copy of the camera block counted as a jump, and one is enough
+  for a cut. **Fix (interp.c):** a shared block's (slots 0-1: camera, pass, light) jump counts only with history
+  (`snap` 2 = jumped without history, then cleared); without history the copy follows its light class or blends like
+  the others. A real cut still jumps in every draw that has history. Turning: 410 cuts in 30 s -> 12-16 in 2 min.
+- **Found: a try of more in-betweens was judged on its own ramp.** The budget steps its count up only after 2 s, so
+  the first 10 s `[pace]` window after "trying 3" was partly at 1 in-between; those 16.7 ms gaps read as 2.08x of the
+  8.4 ms median (max gap 19 ms, 0 late) and the try was backed off. **Fix (exec.c):** a try's first window is not
+  judged. (First tried: not judging any window where the budget's count changed. At 144 Hz that is every window, so
+  the backoff never ran: replaced.)
+- **Proven, Mission stage 1, camera turning, one game at a time:**
+
+  | display | images a second | gap median | p99 | max | clock | matched | cuts while turning |
+  |---|---|---|---|---|---|---|---|
+  | 120 (simulated) | 120 (3 in-betweens) | 8.33 ms | 1.22-1.24x | 11.6-13.1 ms | 30.0 game frames/s | 99.5-99.8% | 16 camera, 10 load/hitch in 2 min |
+  | 144 (simulated) | 86-91 (grid 144 / 72) | 13.6 ms | 1.09-1.13x | 19.7-29.4 ms | **0.993-1.000** | 99.5-99.8% | 15 camera, 1 hitch in 2 min |
+
+  Ghosting: 16 images in a row at 120 Hz dumped while turning (local `build/tmp/ghost/turn/`, sheet `turn_sheet.png`):
+  each differs from the next by a similar amount (sampled mean abs difference 10.7-10.9 for 9000-9003, then 18-25 as
+  the turn sped up; no repeated image, no single jump), and the 8-image sheet (centre crops) shows no doubled edges on
+  the leaves, stems, Pikmin or cursor ring. Script: `build/tmp/ghost/seqdiff.py <dir>` (local).
+- Those 120 Hz runs had the first version of the try-judge fix. Rechecked with the final version (and the record
+  slabs below), 120 Hz, 260 s turning: 3 in-betweens from the start of the stage to the end, **1,195-1,202 images per
+  10 s, p99 1.21-1.29x**, clock **0.997-1.000**, 99.5-99.8% matched, 0 late. That run never needed a try, so the
+  final rule ("a try's first window is not judged") hasn't been seen judging a real try yet: the 2.08x case it fixes
+  is the earlier run's. The pink frames (Blocked) showed up again in this run at presents 11003-11014, so they are not limited
+  to 3600-3660: 6 of 16 dumped there.
+- The remaining camera-jump cuts while turning (about 1 every 8 s) weren't looked at one by one: real camera
+  recentres (the game snaps the camera behind the captain) are expected.
+
+### The game thread's `rec`: command records packed per page (2026-12-09)
+
+- Each NVN command's host record was its own `calloc`, found through the token's slot: consecutive commands sat far
+  apart in host memory (about one cache miss each). Now (`nvn/cmdbuf.c`) each 64 KB page of the game's command memory
+  has a slab of 128-byte record slots, one per 8-byte token, so a list's records lie in order like its tokens. A record
+  over 128 bytes (header 80) is a heap record as before; reuse in place is unchanged (the same tokens come back each
+  frame), so the render thread's reading is unchanged too. 32 pages, **34 MB** of host memory (logged at powers of two:
+  `[nvn] n pages of command records`), no growth over a 260 s run.
+- **Measured**, legacy 120 (`KOPPILE_INI=build\tmp\fps120.ini`, interpolation off), Story route, one game at a time,
+  `KOPPILE_SAMPLE` on (it pauses every thread each millisecond, so presents a second are lower than without it):
+  game thread `rec` / `raw_rec` **11.3% -> 6.8-6.9%**, ntdll (the heap calls among it) 23.1% -> 15.6-15.8%; presents a
+  second in the Story area 82-87 (no slabs) -> 85-88 (slabs). The game thread's profile is whole-run (title
+  included). One baseline run stopped before the Story area (6,800 presents, at the loading); not looked into, a watch
+  item with the interp-off stall above. Pictures: the Mission runs above draw with the slabs (99.5%+ matched, the
+  sheet looks right).
+- Not done: the render thread's 12.8 ms at legacy 120 from the old measurement was cut to 6.4 ms earlier (see "Render-
+  thread budget"); the game thread is the limit at legacy 120 now (`rt_dispatch` 6.4%, `nvn_proc` 4.7%, the game's
+  own functions next).

@@ -53,7 +53,9 @@ static CmdRec *raw_rec(uint32_t at, uint32_t op, uint32_t size) {
         memset(r, 0, size);
         r->size = cap;
     } else {
-        free(r);
+        // the old record isn't freed: the render thread (exec.c) may still be drawing the list it belongs to.
+        // shortcut: it is kept for good (a token's record only grows, so this stops once each has its largest size);
+        // free them a frame later if the log ever shows memory climbing.
         r = *s = calloc(1, size);
         r->size = size;
     }

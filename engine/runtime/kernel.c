@@ -8,6 +8,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <windows.h>
+#include <psapi.h>
 #include "kernel.h"
 
 struct KObj {
@@ -736,7 +737,74 @@ static DWORD WINAPI thread_dump_main(void *p) {
     return 0;
 }
 
+// KOPPILE_SAMPLE=<file>: a sampling profiler. Every millisecond each running guest thread's host thread is stopped for
+// its instruction pointer; every 10 s the counts go to <file> as "<thread handle> <entry> <module> <offset> <count>"
+// lines (engine/tools/samples.py names the functions with llvm-nm). A debugging aid for the frame budget.
+#define SAMP_N (1u << 20)
+typedef struct { uint64_t key; uint32_t n; } Samp;              // key: thread index << 48 | module << 40 | offset
+typedef struct { uintptr_t base, size; char name[64]; } SampMod;
+static Samp *g_samp;
+static SampMod g_smod[64];
+static int g_nsmod;
+static int samp_mod(uintptr_t ip) {
+    for (int i = 0; i < g_nsmod; i++)
+        if (ip - g_smod[i].base < g_smod[i].size) return i;
+    HMODULE h;
+    MODULEINFO mi;
+    if (g_nsmod < 63 && GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                                           (LPCWSTR)ip, &h) && K32GetModuleInformation(GetCurrentProcess(), h, &mi, sizeof mi)) {
+        SampMod *m = &g_smod[g_nsmod];
+        m->base = (uintptr_t)mi.lpBaseOfDll, m->size = mi.SizeOfImage;
+        char p[MAX_PATH];
+        GetModuleFileNameA(h, p, sizeof p);
+        snprintf(m->name, sizeof m->name, "%s", strrchr(p, '\\') ? strrchr(p, '\\') + 1 : p);
+        return g_nsmod++;
+    }
+    return 63;                                                  // no module (generated or driver code)
+}
+static void samp_dump(const char *path) {
+    FILE *f = fopen(path, "w");
+    if (!f) return;
+    for (uint32_t i = 0; i < SAMP_N; i++) {
+        if (!g_samp[i].n) continue;
+        uint64_t k = g_samp[i].key;
+        int ti = (int)(k >> 48), mi = (int)((k >> 40) & 0xFF);
+        fprintf(f, "%x %08x %s %llx %u\n", g_threads[ti]->handle, g_threads[ti]->entry, mi < g_nsmod ? g_smod[mi].name : "?",
+                (unsigned long long)(k & 0xFFFFFFFFFFull) - 1, g_samp[i].n);
+    }
+    fclose(f);
+}
+static DWORD WINAPI sampler_main(void *p) {
+    const char *path = p;
+    g_samp = calloc(SAMP_N, sizeof *g_samp);
+    HANDLE tick = CreateWaitableTimerExW(NULL, NULL, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
+    DWORD t0 = GetTickCount();
+    for (;;) {
+        LARGE_INTEGER due = {.QuadPart = -10000};                // 1 ms
+        if (tick && SetWaitableTimer(tick, &due, 0, NULL, NULL, FALSE)) WaitForSingleObject(tick, INFINITE); else Sleep(1);
+        for (int i = 0; i < g_nthreads; i++) {
+            GThread *t = g_threads[i];
+            if (!t->started || t->exited || !t->host) continue;
+            CONTEXT cx = {.ContextFlags = CONTEXT_CONTROL};
+            if (SuspendThread(t->host) == (DWORD)-1) continue;
+            BOOL ok = GetThreadContext(t->host, &cx);
+            ResumeThread(t->host);
+            if (!ok) continue;
+            int m = samp_mod(cx.Rip);
+            uint64_t off = m < g_nsmod ? cx.Rip - g_smod[m].base : cx.Rip;
+            uint64_t key = (uint64_t)i << 48 | (uint64_t)m << 40 | ((off + 1) & 0xFFFFFFFFFFull);
+            for (uint32_t h = (uint32_t)((key * 0x9E3779B97F4A7C15ull) >> 44);; h = (h + 1) & (SAMP_N - 1)) {
+                if (g_samp[h].key == key) { g_samp[h].n++; break; }
+                if (!g_samp[h].n) { g_samp[h].key = key, g_samp[h].n = 1; break; }
+            }
+        }
+        if (GetTickCount() - t0 >= 10000) t0 = GetTickCount(), samp_dump(path);
+    }
+    return 0;
+}
+
 int kernel_start(void) {
+    if (getenv("KOPPILE_SAMPLE")) CloseHandle(CreateThread(NULL, 0, sampler_main, getenv("KOPPILE_SAMPLE"), 0, NULL));
     if (getenv("KOPPILE_THREAD_DUMP")) CloseHandle(CreateThread(NULL, 0, thread_dump_main, getenv("KOPPILE_THREAD_DUMP"), 0, NULL));
     InitializeCriticalSection(&g_k);
     InitializeConditionVariable(&g_kcv);

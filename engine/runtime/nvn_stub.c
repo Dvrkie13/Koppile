@@ -81,7 +81,7 @@ static ProcSlot *slot_of(uint32_t pc) {                // binary search: slots a
 static void nvn_proc(Cpu *c) {
     ProcSlot *s = slot_of(c->pc);
     const char *name = s ? s->name : "?";
-    if (s && InterlockedIncrement(&s->calls) == 1)
+    if (s && !s->calls && InterlockedIncrement(&s->calls) == 1)   // (read first: a locked add each call is costly)
         LOG("[nvn] first call: %s (r0 %08x r1 %08x r2 %08x r3 %08x, from %08x)%s\n", name, c->r[0], c->r[1], c->r[2],
             c->r[3], c->r[14], s->impl || !strcmp(name, "nvnDeviceGetProcAddress") ? "" : ": not implemented yet");
     if (s && s->impl) {

@@ -865,3 +865,25 @@ difference, share of pixels within 8 / 24 levels, brightness, colour shift; writ
   docs/progress.md did for the old build. The words are the old build's, but frames.c and the imm path are new code.
   Measure once the engine holds 60.
 - `[nvn] N presents a second` is logged every 10 s now (for runs nobody watches).
+
+### Frame budget: drawing on its own thread (2026-12-08)
+
+- **Sampling profiler:** `KOPPILE_SAMPLE=<file>` (kernel.c) samples every guest thread's host instruction pointer each
+  millisecond; `python engine/tools/samples.py <file>` names the functions (llvm-nm on the exe; game code is
+  `f_<guest address>`). At 60 on the title, the game's main thread: `walk` + `draw` + the AMD driver about 28%
+  (recording the frame's Vulkan commands), `raw_rec` 8% (recording each NVN command), `nvn_proc` 7% (the call thunk),
+  then the game's own functions, none over 4%.
+- `nvn_proc` did a locked increment on a shared counter at every NVN call (only to log each procedure's first call):
+  now read first. 35 -> 36.6 presents a second.
+- **Render thread** (`nvn/exec.c`): submitted lists and presents go into a queue that one thread draws in order, as the
+  console's GPU does (the game builds frame N+1 while N is drawn). A fence (`nvnQueueFenceSync`, and the sync of
+  `nvnWindowAcquireTexture`) is the queue position when placed; `nvnSyncWait` (with its timeout) and `nvnQueueFinish`
+  really wait for it now. A present lets one frame be in flight; pacing stays on the game's thread. The F1 menu waits
+  for the queue before showing the paused frame. `raw_rec` no longer frees a record it outgrew (the render thread may
+  still read it; kept, see the shortcut note). `KOPPILE_RENDER_THREAD=0`: the old way, for comparing.
+- **Measured** (windowed, presents a second from the log): title at legacy 60: 36 -> **59**. Story area (sandbox copy
+  of the day-35 save): legacy 60 holds **57-60** (dips to ~50 while loading), normal 30 holds 30, legacy 120 about
+  **70**. Frames dumped by the renderer (title, Story area after landing, local only) look right.
+  **30 of 30 windowed boots good** (`boots.ps1 -Tag rthr -Env KOPPILE_HEADLESS=0`).
+- Not checked: the F1 menu with the render thread (needs key presses into the window while the owner uses the PC);
+  120's remaining limit (next: sample again at 120 in the Story area).

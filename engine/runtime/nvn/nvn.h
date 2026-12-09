@@ -115,8 +115,7 @@ typedef struct NvnWindow {
 } NvnWindow;
 
 typedef struct NvnSync {
-    volatile int signaled;
-    volatile uint64_t seq;
+    volatile uint64_t seq;      // signalled once the render queue has done this many items (exec.c)
 } NvnSync;
 
 typedef struct {
@@ -162,6 +161,8 @@ const CmdRec *nvn_rec_at(uint32_t at);
 // the backend: exec.c (counters, stats, pacing) hands each submitted list and present to the renderer (vk.c)
 void backend_execute(uint64_t handle);
 void backend_present(NvnTexture *tex, uint32_t guest_tex, int interval);   // interval: in 60 Hz frames (pacing)
+uint64_t backend_seq(void);                    // the render queue position now (a fence placed now)
+int backend_wait(uint64_t seq, uint64_t timeout_ns);   // until that position is drawn: 0 already, 1 waited, 2 timed out
 void render_execute(uint32_t handle);
 void render_present(NvnTexture *tex);
 void render_texture_written(NvnTexture *tex);   // the CPU wrote its texels (WriteTexels): upload again

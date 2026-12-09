@@ -46,12 +46,98 @@ static void walk(uint32_t at, int depth) {
     }
 }
 
-void backend_execute(uint64_t handle) {
+static void run_execute(uint64_t handle) {
     AcquireSRWLockExclusive(&g_lk);
     g_frame.lists++;
     walk((uint32_t)handle, 0);
     render_execute((uint32_t)handle);
     ReleaseSRWLockExclusive(&g_lk);
+}
+static void run_present(NvnTexture *tex);
+
+// ---------------------------------------------------------------- the render thread
+// Submitted lists and presents are drawn on a thread of their own, in order, as the console's GPU does: the game builds
+// frame N+1 while frame N is drawn. A fence (nvnQueueFenceSync) is the queue position when it was placed, signalled
+// once the render thread has done everything before it (backend_seq / backend_wait); a present lets one frame be in
+// flight. KOPPILE_RENDER_THREAD=0: everything on the submitting thread, as before.
+typedef struct { NvnTexture *tex; uint64_t handle; int present; } Item;
+#define QN 8192u
+static Item g_q[QN];
+static uint64_t g_pushed, g_done;
+static SRWLOCK g_qlk = SRWLOCK_INIT;
+static CONDITION_VARIABLE g_qwork = CONDITION_VARIABLE_INIT, g_qdone = CONDITION_VARIABLE_INIT;
+static volatile int g_threaded = -1;
+
+static DWORD WINAPI render_main(void *p) {
+    (void)p;
+    for (;;) {
+        AcquireSRWLockExclusive(&g_qlk);
+        while (g_done == g_pushed) SleepConditionVariableSRW(&g_qwork, &g_qlk, INFINITE, 0);
+        Item it = g_q[g_done % QN];
+        ReleaseSRWLockExclusive(&g_qlk);
+        if (it.present) run_present(it.tex); else run_execute(it.handle);
+        AcquireSRWLockExclusive(&g_qlk);
+        g_done++;                                              // (the slot is free only now: push waits for it)
+        WakeAllConditionVariable(&g_qdone);
+        ReleaseSRWLockExclusive(&g_qlk);
+    }
+    return 0;
+}
+static int threaded(void) {
+    if (g_threaded < 0) {
+        static INIT_ONCE once = INIT_ONCE_STATIC_INIT;
+        BOOL pending;
+        InitOnceBeginInitialize(&once, 0, &pending, NULL);
+        if (pending) {
+            const char *e = getenv("KOPPILE_RENDER_THREAD");
+            int on = !(e && *e == '0');
+            if (on) CloseHandle(CreateThread(NULL, 0, render_main, NULL, 0, NULL));
+            LOG("[nvn] drawing on %s\n", on ? "its own thread" : "the submitting thread (KOPPILE_RENDER_THREAD=0)");
+            g_threaded = on;
+            InitOnceComplete(&once, 0, NULL);
+        }
+    }
+    return g_threaded;
+}
+static uint64_t push(Item it) {
+    AcquireSRWLockExclusive(&g_qlk);
+    while (g_pushed - g_done >= QN) SleepConditionVariableSRW(&g_qdone, &g_qlk, INFINITE, 0);
+    g_q[g_pushed % QN] = it;
+    uint64_t n = ++g_pushed;
+    WakeConditionVariable(&g_qwork);
+    ReleaseSRWLockExclusive(&g_qlk);
+    return n;
+}
+// the queue position now: a fence placed now is signalled when the render thread has done this many items
+uint64_t backend_seq(void) {
+    if (!threaded()) return 0;
+    AcquireSRWLockShared(&g_qlk);
+    uint64_t n = g_pushed;
+    ReleaseSRWLockShared(&g_qlk);
+    return n;
+}
+// waits until the render thread has done `seq` items, at most timeout_ns (~0: no limit). 0 already done, 1 done after
+// waiting, 2 timed out (the NVN sync wait results)
+int backend_wait(uint64_t seq, uint64_t timeout_ns) {
+    AcquireSRWLockExclusive(&g_qlk);
+    int r = g_done >= seq ? 0 : 1;
+    ULONGLONG end = timeout_ns == ~0ull ? 0 : GetTickCount64() + timeout_ns / 1000000;
+    while (g_done < seq) {
+        DWORD ms = INFINITE;
+        if (end) {
+            ULONGLONG t = GetTickCount64();
+            if (t >= end) { r = 2; break; }
+            ms = (DWORD)(end - t);
+        }
+        SleepConditionVariableSRW(&g_qdone, &g_qlk, ms, 0);
+    }
+    ReleaseSRWLockExclusive(&g_qlk);
+    return r;
+}
+
+void backend_execute(uint64_t handle) {
+    if (threaded()) push((Item){.handle = handle});
+    else run_execute(handle);
 }
 
 // The console's present waits for the display: `interval` 60 Hz frames after the last one (2: the game's 30 FPS).
@@ -82,9 +168,7 @@ static void pace(int interval) {
 }
 
 volatile int g_present_interval = 2;   // the game's last present interval (the F7 overlay's target: 60 / it)
-void backend_present(NvnTexture *tex, uint32_t guest_tex, int interval) {
-    if (g_swap) interval = g_swap;
-    g_present_interval = interval < 1 ? 1 : interval;
+static void run_present(NvnTexture *tex) {
     AcquireSRWLockExclusive(&g_lk);
     uint64_t n = ++g_presents;
     {   // KOPPILE_PEEK=<hex address>: log the guest word there whenever a present finds it changed (a debugging aid)
@@ -137,10 +221,22 @@ void backend_present(NvnTexture *tex, uint32_t guest_tex, int interval) {
     memset(&g_frame, 0, sizeof g_frame);
     render_present(tex);
     ReleaseSRWLockExclusive(&g_lk);
+}
+
+void backend_present(NvnTexture *tex, uint32_t guest_tex, int interval) {
+    if (g_swap) interval = g_swap;
+    g_present_interval = interval < 1 ? 1 : interval;
+    if (threaded()) {                                          // one frame in flight: wait for the one before this
+        static uint64_t prev;
+        uint64_t n = push((Item){.tex = tex, .present = 1});
+        backend_wait(prev, ~0ull);
+        prev = n;
+    } else run_present(tex);
     // the F1 menu pauses the game: this thread (the game's, presenting) shows the last frame under it until it closes
     if (ui_open()) {
         uint64_t k = 0;
         LOG("[menu] game paused\n");
+        if (threaded()) backend_wait(backend_seq(), ~0ull);       // (this frame drawn first, then shown under the menu)
         for (; ui_open(); k++) {
             AcquireSRWLockExclusive(&g_lk);
             render_present(tex);

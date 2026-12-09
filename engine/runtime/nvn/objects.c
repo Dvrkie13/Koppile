@@ -100,20 +100,23 @@ NVN(nvnQueueSubmitCommands, "iii") {
     for (int i = 0; i < n; i++) backend_execute(h[i]);
 }
 NVN(nvnQueueFlush, "i") { (void)c; (void)a; }
-NVN(nvnQueueFinish, "i") { (void)c; (void)a; }
+NVN(nvnQueueFinish, "i") { (void)c; (void)a; backend_wait(backend_seq(), ~0ull); }
 
 static NvnSync *sync_of(uint64_t guest) {
     NvnSync *s = HOST(NvnSync, guest);
     if (!s) { s = calloc(1, sizeof *s); SET_HOST(guest, s); }
     return s;
 }
-// Work runs at submit time (nothing reaches a GPU yet), so a fence is signalled as soon as it is placed.
-NVN(nvnQueueFenceSync, "iiii") { (void)c; sync_of(A(1))->signaled = 1; }
-NVN(nvnQueueWaitSync, "ii") { (void)a; RET(1); }
+// A fence is the render queue's position when placed (exec.c): signalled once everything submitted before it is drawn.
+NVN(nvnQueueFenceSync, "iiii") { (void)c; sync_of(A(1))->seq = backend_seq(); }
+NVN(nvnQueueWaitSync, "ii") { (void)a; RET(1); }               // (the queue runs in order anyway)
 NVN(nvnSyncInitialize, "ii") { SET_HOST(A(0), calloc(1, sizeof(NvnSync))); RET(1); }
 NVN(nvnSyncFinalize, "i") { (void)c; free(HOST(NvnSync, A(0))); SET_HOST(A(0), 0); }
 NVN(nvnSyncSetDebugLabel, "ii") { (void)c; (void)a; }
-NVN(nvnSyncWait, "iL") { (void)a; RET(0); }                // NVN_SYNC_WAIT_RESULT_ALREADY_SIGNALED
+NVN(nvnSyncWait, "iL") {                                     // (sync, timeout ns) -> already / satisfied / timed out
+    NvnSync *s = HOST(NvnSync, A(0));
+    RET(s ? backend_wait(s->seq, A(1)) : 0);
+}
 
 // ================================================================== memory pools
 // Builder: device@0 flags@8 storage@0x10 size@0x18
@@ -504,7 +507,7 @@ NVN(nvnWindowSetCrop, "iiiii") { int *cr = WIN->crop; cr[0] = (int)A(1); cr[1] =
 NVN(nvnWindowGetCrop, "ii") { memcpy(AP(1), WIN->crop, 16); }
 NVN(nvnWindowAcquireTexture, "iii") {                         // (window, sync, int *index)
     NvnWindow *w = WIN;
-    if (A(1)) sync_of(A(1))->signaled = 1;
+    if (A(1)) sync_of(A(1))->seq = backend_seq();             // (the texture is free once what came before is drawn)
     *(int32_t *)AP(2) = w->next;
     w->next = (w->next + 1) % (w->active ? w->active : 1);
     RET(0);                                                    // NVN_WINDOW_ACQUIRE_TEXTURE_RESULT_SUCCESS

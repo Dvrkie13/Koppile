@@ -3,10 +3,12 @@
 The plan is `docs/settings/KOPPILE_OWN_ENGINE_PLAN.md`; how the engine is built is `docs/ENGINE_ARCH.md`. Newest
 entries at the bottom of each milestone. Numbers are from the player's 1.1.3 exefs (main build ID d467f5ad…).
 
-**Next run: start with** M5 item d (the F1 menu's CRT open/close animation, tab icons, the accent colour picker, the
-Graphics / Gameplay / Cheats / Silly / Extras tabs for what the engine supports), then M7 prep (item e). Then come back
-to the pink frames (under "Blocked"; they also show at presents 11003-11014 of a long Mission run, so not only
-3600-3660) with the three experiments listed there. Done on 2026-12-09 (third run): the ghosting check with the camera
+**Next run: start with** M7 prep (item e: package the engine in KoppileSetup, generating and building the game code on
+the player's PC, behind a launcher choice). Then come back to the pink frames (under "Blocked"; they also show at
+presents 11003-11014 of a long Mission run, so not only 3600-3660) with the three experiments listed there. Done on
+2026-12-09 (fourth run): M5 item d, the F1 menu's CRT open / close animation, tab icons, the accent colour picker,
+Motion smoothing / legacy frame rate rows and the Extras tab (see "F1 menu: CRT animation, icons, accent picker,
+Extras" at the end of M5). Done on 2026-12-09 (third run): the ghosting check with the camera
 turning (`rstick=` in the input script), which found and fixed two things that turned interpolation off while turning;
 and the game thread's `rec` (records packed per page): see the last two entries. M6's checklist now has 95%+ matched,
 clock 1.000, even pacing and no ghosting all measured (Story area and Mission stage 1, simulated 60/120/144; real
@@ -956,6 +958,38 @@ difference, share of pixels within 8 / 24 levels, brightness, colour shift; writ
   Before/after shots in `build/shots/launcher_v2/` (local).
 - **Not re-checked tonight:** a full pick-files -> build -> play run (hours on this PC), controller navigation with a
   real pad, and the icon on the taskbar / shortcuts (needs an install).
+
+### F1 menu: CRT animation, icons, accent picker, Extras (2026-12-09)
+
+- **CRT open / close** as settings.html's keyframes (crtOpen 0.55 s, crtShut 0.4 s, the line and its glowing centre,
+  the device's 0.35 s slide / scale and 0.25 s fade, the dim's 0.3 s fade), each segment eased with the design's CSS
+  cubic-bezier curves. Done on the built ImGui frame: the dim and the device go to the background draw list, the CRT
+  line to the foreground list, and after `ImGui::Render` the window lists (the screen's content) are squashed toward
+  the screen's middle and brightened (CSS `brightness()` on vertex colours), then everything moves and fades with the
+  device (vertices and clip rects). Closing keeps drawing for 0.73 s while the game already runs again; open lists
+  and the picker close with it.
+- **Tab icons**: the design's seven SVG icons as ImGui paths (lines, cubic Béziers, arcs), plus the three Extras card
+  icons.
+- **Accent picker**: the colour box after the six swatches opens ImGui's colour picker above it (hue bar, RGB fields
+  for keys / pad); the menu recolours live, and `[Settings menu] accent=#rrggbb` is written once when the picker closes
+  (not on every drag: the ini is on a spinning disk).
+- **Display tab**: Motion smoothing (Off / On / Legacy = `frame_mode` off / interp / legacy60) and Legacy frame rate
+  (`fps_mode` 60 / 120; another value in the ini shows as it is), where settings.html puts frame rate and smoothing.
+  Both are read once at start (interp.c, patch.c), so the tab's note says they apply when the game is started again.
+- **Extras tab**: the three "Coming soon" cards (Multiplayer, 3D Gallery, VR Mode), no input, as in the design.
+- **Left out on purpose:** the Graphics, Gameplay, Cheats and Silly tabs. The engine has none of their features yet
+  (render scale, AA, filtering, text speed, HUD toggles, Pikmin limit, cheats, sizes): a tab of switches that do
+  nothing would be faking it (the settings prompt's rule). They come with the features. Key remapping pages also not
+  done (the ini's [Keys] / [Gamepad buttons] are named in the Controls note).
+- **Proof** (`build/tmp/menutest.ps1`, now with `click=x,y` steps; scratch inis; local shots `crt_*`, `pick_*`,
+  `pick3_*`; 2560x1440 borderless):
+  - shot 0.2 s after F1: content mid-open (stretched, brightened, the line across the middle); 1.5 s: settled. 0.15 s
+    after Escape: the bare screen with the line; 0.4 s: content a sliver, device starting to move.
+  - Q -> Extras shows the cards; E, Down x3, Right: `[menu] frame_mode=interp` and only that line changed in the ini.
+  - click the colour box, click in the picker: the menu recolours; Escape: `[menu] accent=#29b9dd`, the only ini change.
+  - a crash found on the way and fixed: `ImGui::ClosePopupToLevel(0)` with no popup open reads past its stack
+    (closing during the open animation hit it; now called only when a popup is open). Then five open / close cycles,
+    three of them closed 0.05-0.3 s into the open animation, one with the picker open (saved `#58909e`): no crash.
 
 ## M6: High frame rate the LAS way
 

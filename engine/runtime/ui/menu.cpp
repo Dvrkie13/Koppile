@@ -61,6 +61,9 @@ static const Row DISPLAY_ROWS[] = {
      "Native (match monitor)|1280 x 720|1600 x 900|1920 x 1080|2560 x 1440|3840 x 2160",
      "native|1280x720|1600x900|1920x1080|2560x1440|3840x2160"},
     {SEL, "Monitor", DISPLAY, "monitor", "0", NULL, NULL},   // (options from gfx_monitors)
+    // read once at start (interp.c, patch.c): the tab's note says so
+    {SEG, "Motion smoothing", "Motion smoothing", "frame_mode", "off", "Off|On|Legacy", "off|interp|legacy60"},
+    {SEL, "Legacy frame rate", "Performance", "fps_mode", "60", "60|120", "60|120"},
     {SEG, "Performance overlay", "Performance overlay", "show_fps", "0", "Off|Compact|Detailed", "0|1|2"},
     {SEL, "Overlay corner", "Performance overlay", "overlay_corner", "1", "Top left|Top right|Bottom left|Bottom right", NULL},
     {SLD, "Overlay size", "Performance overlay", "overlay_size", "100", 0, 0, 75, 150, 1, "%%"},
@@ -125,7 +128,9 @@ static unsigned g_ac = 0x3ad8ff;                               // accent ([Setti
 static float g_k;
 static ImVec2 g_o;                                             // the 1280x720 box's top left
 static ImDrawList *g_dl;
-static int g_tab;                                              // 0 Display, 1 Controls
+static int g_tab;                                              // index into TABS
+static volatile uint64_t g_anim_at;                            // SDL_GetTicksNS() at the last open / close (the CRT animation)
+static int g_picking;                                          // the accent picker is open (g_ac not from the ini)
 static volatile LONG g_tab_step;                               // Q / E and the shoulder buttons (window thread)
 static float SX(float x) { return g_o.x + x * g_k; }
 static float SY(float y) { return g_o.y + y * g_k; }
@@ -344,10 +349,100 @@ static void row(const Row &r, float x0, float x1, float y) {
     ImGui::PopID();
 }
 
-static void tabs(const char *const *names, int n) {
+// settings.html's SVG icons as ImGui paths: o = the top left, px = the drawn size of the viewBox (24, or 96 for the
+// Extras cards), w = the stroke width in viewBox units
+enum { IC_DISPLAY, IC_GRAPHICS, IC_GAMEPLAY, IC_CONTROLS, IC_CHEATS, IC_SILLY, IC_EXTRAS, IC_MULTI, IC_GALLERY, IC_VR };
+static void icon(int id, ImVec2 o, float px, ImU32 col, float w) {
+    float u = px / (id >= IC_MULTI ? 96 : 24);
+    ImDrawList *d = g_dl;
+    auto P = [&](float x, float y) { return ImVec2(o.x + x * u, o.y + y * u); };
+    auto L = [&](float x, float y) { d->PathLineTo(P(x, y)); };
+    auto B = [&](float ax, float ay, float bx, float by, float x, float y) { d->PathBezierCubicCurveTo(P(ax, ay), P(bx, by), P(x, y)); };
+    auto A = [&](float cx, float cy, float r, float a0, float a1) { d->PathArcTo(P(cx, cy), r * u, a0 * IM_PI / 180, a1 * IM_PI / 180); };
+    auto open = [&]() { d->PathStroke(col, 0, w * u); };
+    auto shut = [&]() { d->PathStroke(col, ImDrawFlags_Closed, w * u); };
+    auto line = [&](float x0, float y0, float x1, float y1) { L(x0, y0), L(x1, y1), open(); };
+    auto box = [&](float x, float y, float s) { d->AddRect(P(x, y), P(x + s, y + s), col, 2 * u, 0, w * u); };
+    auto ring = [&](float x, float y, float r) { d->AddCircle(P(x, y), r * u, col, 0, w * u); };
+    auto dot = [&](float x, float y) { d->AddCircleFilled(P(x, y), (0.6f + w / 2) * u, col); };
+    switch (id) {
+    case IC_DISPLAY: d->AddRect(P(3, 4), P(21, 16), col, 2 * u, 0, w * u), line(8, 20, 16, 20), line(12, 16, 12, 20); break;
+    case IC_GRAPHICS: {
+        static const float s[] = {12, 3, 14.5f, 8, 20, 8.8f, 16, 12.7f, 16.9f, 18.2f, 12, 15.6f, 7.1f, 18.2f, 8, 12.7f, 4, 8.8f, 9.5f, 8};
+        for (int i = 0; i < 20; i += 2) L(s[i], s[i + 1]);
+        shut();
+        break;
+    }
+    case IC_GAMEPLAY:
+        line(12, 21, 12, 8);
+        L(12, 13), B(9, 13, 6, 11, 5, 8), B(8, 8, 11, 10, 12, 13), shut();
+        L(12, 9), B(15, 9, 18, 7, 19, 4), B(16, 4, 13, 6, 12, 9), shut();
+        break;
+    case IC_CONTROLS:
+        L(6, 8), A(18, 12, 4, -90, 0), L(22, 13), A(19, 13, 3, 0, 143.13f), L(15, 13), L(9, 13), L(7.4f, 14.8f);
+        A(5, 13, 3, 36.87f, 180), L(2, 12), A(6, 12, 4, 180, 270), shut();
+        line(7, 10.5f, 7, 13.5f), line(5.5f, 12, 8.5f, 12), dot(16, 11), dot(18, 13);
+        break;
+    case IC_CHEATS:
+        L(12, 3), L(19, 6), L(19, 11), B(19, 16, 16, 19, 12, 21), B(8, 19, 5, 16, 5, 11), L(5, 6), shut();
+        L(9, 12), L(11, 14), L(15, 10), open();
+        break;
+    case IC_SILLY: ring(12, 12, 9), L(8, 14), B(9.2f, 15.6f, 10.5f, 16.4f, 12, 16.4f), B(13.5f, 16.4f, 14.8f, 15.6f, 16, 14), open(), dot(9, 10), dot(15, 10); break;
+    case IC_EXTRAS: box(3, 3, 8), box(13, 3, 8), box(3, 13, 8), line(17, 13, 17, 21), line(13, 17, 21, 17); break;
+    case IC_MULTI:
+        ring(34, 34, 12), ring(64, 38, 10);
+        L(12, 76), B(14, 62, 23, 54, 34, 54), B(45, 54, 54, 62, 56, 76), open();
+        L(50, 76), B(51, 65, 57, 58, 64, 58), B(71, 58, 77, 65, 78, 76), open();
+        break;
+    case IC_GALLERY:
+        L(48, 14), L(78, 30), L(78, 66), L(48, 82), L(18, 66), L(18, 30), shut();
+        L(18, 30), L(48, 46), L(78, 30), open(), line(48, 46, 48, 82);
+        L(30, 86), B(36, 90, 42, 91, 48, 91), B(54, 91, 60, 90, 66, 86), open();   // (0.6 opacity in the design)
+        break;
+    case IC_VR:
+        L(14, 34), A(82, 40, 6, -90, 0), A(82, 58, 6, 0, 90), L(62, 64), L(54, 54), L(42, 54), L(34, 64);
+        A(14, 58, 6, 90, 180), A(14, 40, 6, 180, 270), shut();
+        ring(30, 49, 7), ring(66, 49, 7);
+        break;
+    }
+}
+
+// the Extras tab: three "Coming soon" cards (nothing behind them yet, so they take no input)
+static void extras(ImVec2 p0, ImVec2 p1) {
+    static const struct { const char *name; int ic; } cards[] = {{"Multiplayer", IC_MULTI}, {"3D Gallery", IC_GALLERY}, {"VR Mode", IC_VR}};
+    float k = g_k, gap = 22 * k, x = p0.x + 34 * k, y0 = p0.y + 30 * k, y1 = p1.y - 30 * k;
+    float w = (p1.x - p0.x - 68 * k - 2 * gap) / 3, cy = (y0 + y1) / 2;
+    for (auto &c : cards) {
+        g_dl->AddRectFilled(ImVec2(x, y0), ImVec2(x + w, y1), C(0x0a1c38, 0.7f), 24 * k);
+        g_dl->AddRect(ImVec2(x, y0), ImVec2(x + w, y1), C(g_ac, 0.3f), 24 * k, 0, 2.5f * k);
+        float cx = x + w / 2, top = cy - 88 * k;
+        icon(c.ic, ImVec2(cx - 48 * k, top), 96 * k, C(mix(g_ac, 0x5a6a80, 0.55f), 0.7f), 2.2f);
+        text(ui_font_head(), 22, ImVec2(cx - tw(ui_font_head(), 22, c.name) / 2, top + 110 * k), C(0x9fb6c8), c.name);
+        const char *pill = "COMING SOON";
+        float pw = tw(body(), 13, pill) + 24 * k, py = top + 151 * k;
+        g_dl->AddRectFilled(ImVec2(cx - pw / 2, py), ImVec2(cx + pw / 2, py + 25 * k), C(mix(g_ac, 0x88aaaa, 0.7f)), 12.5f * k);
+        text(body(), 13, ImVec2(cx - pw / 2 + 12 * k, py + 4 * k), C(0x06162c), pill);
+        x += w + gap;
+    }
+}
+
+struct Tab { const char *name; int ic; const Row *rows; int n; const char *note; };
+#define ROWS(a) a, (int)(sizeof a / sizeof *a)
+// Graphics, Gameplay, Cheats and Silly (settings.html) are left out until the engine has those features
+static const Tab TABS[] = {
+    {"Display", IC_DISPLAY, ROWS(DISPLAY_ROWS),
+     "F11 or Alt+Enter switches the window mode for this run. F7 cycles the overlay.\n"
+     "Motion smoothing and the legacy frame rate apply when the game is started again."},
+    {"Controls", IC_CONTROLS, ROWS(CONTROL_ROWS), "Keys and buttons: [Keys] and [Gamepad buttons] in Koppile.ini."},
+    {"Extras", IC_EXTRAS, NULL, 0, NULL},
+};
+static const int NT = (int)(sizeof TABS / sizeof *TABS);
+
+static void tabs(void) {
     ImFont *h = ui_font_head();
     float k = g_k, ws[8], total = 0;
-    for (int i = 0; i < n; i++) ws[i] = tw(h, 17, names[i]) + 32 * k, total += ws[i] + (i ? 8 * k : 0);
+    const int n = NT;
+    for (int i = 0; i < n; i++) ws[i] = tw(h, 17, TABS[i].name) + 60 * k, total += ws[i] + (i ? 8 * k : 0);
     float x = SX(640) - total / 2;
     for (int i = 0; i < n; i++) {
         bool on = i == g_tab, hov;
@@ -360,13 +455,21 @@ static void tabs(const char *const *names, int n) {
         g_dl->PushClipRect(ImVec2(x - 2 * k, y0 - 2 * k), ImVec2(x + ws[i] + 2 * k, y1 - k), true);   // (no bottom edge: it opens into the panel)
         g_dl->AddRect(ImVec2(x, y0), ImVec2(x + ws[i], y1 + 14 * k), on ? C(g_ac) : C(g_ac, hov ? 0.6f : 0.3f), 14 * k, ImDrawFlags_RoundCornersTop, 2 * k);
         g_dl->PopClipRect();
-        text(h, 17, ImVec2(x + 16 * k, y0 + 10 * k), C(on || hov ? 0xffffff : 0xcfe8f8), names[i]);
+        ImU32 tc = C(on || hov ? 0xffffff : 0xcfe8f8);
+        icon(TABS[i].ic, ImVec2(x + 16 * k, (y0 + y1) / 2 - 10 * k), 20 * k, tc, 2);
+        text(h, 17, ImVec2(x + 44 * k, y0 + 10 * k), tc, TABS[i].name);
         x += ws[i] + 8 * k;
     }
 }
 
 // the footer: accent swatches left, key hints right
 static const unsigned ACCENTS[] = {0x3ad8ff, 0x4cf08a, 0xffb347, 0xff5c8a, 0xb98cff, 0xffe14a};
+static void save_accent(unsigned c) {
+    char b[16];
+    snprintf(b, sizeof b, "#%06x", c);
+    ini_set("Settings menu", "accent", b);
+    rt_log("[menu] accent=%s\n", b);
+}
 static void footer(void) {
     float k = g_k, y = SY(576);
     text(body(), 14, ImVec2(SX(190), y - 10 * k), C(0xbcd6ea), "Accent");
@@ -374,18 +477,36 @@ static void footer(void) {
     for (unsigned c : ACCENTS) {
         ImVec2 m(x + 14 * k, y);
         ImGui::PushID((int)c);
-        if (hit("acc", ImVec2(x, y - 14 * k), ImVec2(x + 28 * k, y + 14 * k))) {
-            char b[16];
-            snprintf(b, sizeof b, "#%06x", c);
-            ini_set("Settings menu", "accent", b);
-            rt_log("[menu] accent=%s\n", b);
-        }
+        if (hit("acc", ImVec2(x, y - 14 * k), ImVec2(x + 28 * k, y + 14 * k))) save_accent(c);
         ImGui::PopID();
         if (c == g_ac) g_dl->AddCircle(m, 17 * k, C(g_ac), 0, 2 * k), g_dl->AddCircle(m, 21 * k, C(g_ac, 0.3f), 0, 3 * k);
         g_dl->AddCircleFilled(m, 14 * k, C(c));
         g_dl->AddCircle(m, 13 * k, C(0xffffff, c == g_ac ? 1 : 0.5f), 0, 2 * k);
         x += 36 * k;
     }
+    // any colour: the design's colour box; its picker is a popup above it, saved when the popup closes (not every drag)
+    ImVec2 a(x + 2 * k, y - 15 * k), b(x + 42 * k, y + 15 * k);
+    if (hit("custom", a, b)) ImGui::OpenPopup("picker");
+    g_dl->AddRectFilled(a, b, C(g_ac), 8 * k);
+    g_dl->AddRect(a, b, C(0xffffff, 0.5f), 8 * k, 0, 2 * k);
+    ImGui::SetNextWindowPos(ImVec2(a.x, a.y - 8 * k), 0, ImVec2(0, 1));
+    ImGui::PushStyleVar(ImGuiStyleVar_PopupRounding, 12 * k), ImGui::PushStyleVar(ImGuiStyleVar_PopupBorderSize, 2 * k);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(10 * k, 10 * k));
+    ImGui::PushStyleColor(ImGuiCol_PopupBg, C(0x0c1c38, 0.97f)), ImGui::PushStyleColor(ImGuiCol_Border, C(g_ac));   // (as the lists)
+    if (ImGui::BeginPopup("picker")) {
+        float c[3] = {((g_ac >> 16) & 255) / 255.f, ((g_ac >> 8) & 255) / 255.f, (g_ac & 255) / 255.f};
+        ImGui::SetNextItemWidth(220 * k);
+        if (ImGui::ColorPicker3("##accent", c, ImGuiColorEditFlags_NoSidePreview | ImGuiColorEditFlags_PickerHueBar |
+                                ImGuiColorEditFlags_DisplayRGB | ImGuiColorEditFlags_Uint8))
+            g_ac = (unsigned)lroundf(c[0] * 255) << 16 | (unsigned)lroundf(c[1] * 255) << 8 | (unsigned)lroundf(c[2] * 255);
+        g_picking = 1;
+        ImGui::EndPopup();
+    } else if (g_picking) {
+        g_picking = 0;
+        save_accent(g_ac);
+    }
+    ImGui::PopStyleColor(2);
+    ImGui::PopStyleVar(3);
     // key hints, right to left
     struct { const char *keys[2]; const char *what; } hints[] = {{{"Esc", 0}, "Back"}, {{"Q", "E"}, "Change tab"}, {{"F1", 0}, "Close"}};
     float xr = SX(1090);
@@ -406,16 +527,126 @@ static void footer(void) {
     }
 }
 
-static void draw_menu(void) {
+// ---- the CRT open / close (settings.html's crtOpen / crtShut keyframes and the device's transition)
+static float bezier(float x1, float y1, float x2, float y2, float x) {   // CSS cubic-bezier() at x
+    float lo = 0, hi = 1, t = x;
+    for (int i = 0; i < 24; i++) {
+        t = (lo + hi) / 2;
+        float bx = 3 * (1 - t) * (1 - t) * t * x1 + 3 * (1 - t) * t * t * x2 + t * t * t;
+        (bx < x ? lo : hi) = t;
+    }
+    return 3 * (1 - t) * (1 - t) * t * y1 + 3 * (1 - t) * t * t * y2 + t * t * t;
+}
+enum { E_OPEN, E_OUT, E_IN, E_DEV, E_DEF };
+static float eased(int e, float x) {
+    x = x < 0 ? 0 : x > 1 ? 1 : x;
+    static const float E[][4] = {{.2f, .8f, .3f, 1}, {0, 0, .58f, 1}, {.42f, 0, 1, 1}, {.2f, .8f, .3f, 1.15f}, {.25f, .1f, .25f, 1}};
+    return bezier(E[e][0], E[e][1], E[e][2], E[e][3], x);
+}
+// a keyframed value at p (0..1): n stops, each segment eased (as CSS animations do)
+static float keys(float p, int n, const float *at, const float *v, int e) {
+    if (p <= at[0]) return v[0];
+    for (int i = 1; i < n; i++)
+        if (p <= at[i]) return v[i - 1] + (v[i] - v[i - 1]) * eased(e, (p - at[i - 1]) / (at[i] - at[i - 1]));
+    return v[n - 1];
+}
+static const float OPEN_S = 0.55f, SHUT_S = 0.4f, SHUT_DEV_AT = 0.38f, SHUT_ALL_S = SHUT_DEV_AT + 0.35f;
+struct Anim { float dev, devop, dim, sx, sy, bright, line, line_sx, dot; };
+static Anim anim(bool open, float t) {
+    Anim a;
+    if (open) {
+        float p = t / OPEN_S;
+        static const float k4[] = {0, .35f, .75f, 1}, sy[] = {.004f, .004f, 1.04f, 1}, br[] = {4, 4, 1.6f, 1};
+        static const float k5[] = {0, .18f, .45f, .7f, 1}, ln[] = {0, 1, 1, 0, 0}, k2[] = {0, .18f}, lsx[] = {.05f, 1};
+        static const float kd[] = {0, .12f, .5f, .8f, 1}, dt[] = {0, 1, .9f, 0, 0};
+        a.sx = 1, a.sy = keys(p, 4, k4, sy, E_OPEN), a.bright = keys(p, 4, k4, br, E_OPEN);
+        a.line = keys(p, 5, k5, ln, E_OUT), a.line_sx = keys(p, 2, k2, lsx, E_OUT), a.dot = keys(p, 5, kd, dt, E_OUT);
+        a.dev = eased(E_DEV, t / .35f), a.devop = eased(E_DEF, t / .25f), a.dim = eased(E_DEF, t / .3f);
+    } else {
+        float p = t / SHUT_S, q = t - SHUT_DEV_AT;
+        static const float k3[] = {0, .55f, 1}, sx[] = {1, 1, 0}, sy[] = {1, .004f, .004f}, br[] = {1, 3, 3};
+        static const float kl[] = {0, .5f, 1}, ln[] = {0, 1, 0}, lsx[] = {1, 1, 0};
+        a.sx = keys(p, 3, k3, sx, E_IN), a.sy = keys(p, 3, k3, sy, E_IN), a.bright = keys(p, 3, k3, br, E_IN);
+        a.line = keys(p, 3, kl, ln, E_IN), a.line_sx = keys(p, 3, kl, lsx, E_IN), a.dot = 0;
+        a.dev = 1 - eased(E_DEV, q / .35f), a.devop = 1 - eased(E_DEF, q / .25f), a.dim = 1 - eased(E_DEF, q / .3f);
+    }
+    return a;
+}
+static ImU32 col_scale(ImU32 c, float bright, float alpha) {   // CSS brightness() and opacity on a vertex colour
+    ImU32 o = 0;
+    for (int sh = 0; sh < 24; sh += 8) {
+        float v = ((c >> sh) & 255) * bright;
+        o |= (ImU32)(v > 255 ? 255 : v) << sh;
+    }
+    return o | (ImU32)(((c >> 24) & 255) * (alpha < 0 ? 0 : alpha > 1 ? 1 : alpha)) << 24;
+}
+// After ImGui::Render: the background list from (v0, c0) is the device (moved and faded); the window lists are the
+// screen's content (squashed toward the screen's middle, brightened, then moved with the device); the foreground list
+// is the CRT line (moved with the device). The dim before v0 only fades.
+static struct { bool on; Anim a; int vdim, v0, c0; } g_fx;
+static void apply_anim(void) {
+    if (!g_fx.on) return;
+    const Anim &a = g_fx.a;
+    ImVec2 dc = S(640, 360), sc = S(640, 357);
+    float s = .94f + .06f * a.dev, ty = 40 * (1 - a.dev) * g_k;
+    auto dev = [&](ImVec2 p) { return ImVec2(dc.x + (p.x - dc.x) * s, dc.y + (p.y - dc.y) * s + ty); };
+    ImDrawList *bg = ImGui::GetBackgroundDrawList(), *fg = ImGui::GetForegroundDrawList();
+    for (ImDrawList *l : ImGui::GetDrawData()->CmdLists) {
+        int v = l == bg ? g_fx.vdim : 0, c = l == bg ? g_fx.c0 : 0;
+        for (; v < l->VtxBuffer.Size; v++) {
+            ImDrawVert &x = l->VtxBuffer[v];
+            if (l == bg && v < g_fx.v0) { x.col = col_scale(x.col, 1, a.dim); continue; }
+            if (l != bg && l != fg)
+                x.pos = ImVec2(sc.x + (x.pos.x - sc.x) * a.sx, sc.y + (x.pos.y - sc.y) * a.sy), x.col = col_scale(x.col, a.bright, 1);
+            x.pos = dev(x.pos), x.col = col_scale(x.col, 1, a.devop);
+        }
+        for (; c < l->CmdBuffer.Size; c++) {
+            ImVec4 &r = l->CmdBuffer[c].ClipRect;
+            ImVec2 p0 = dev(ImVec2(r.x, r.y)), p1 = dev(ImVec2(r.z, r.w));
+            r = ImVec4(p0.x, p0.y, p1.x, p1.y);
+        }
+    }
+}
+// the bright line across the screen's middle and its glowing centre (foreground list)
+static void crt_line(const Anim &a) {
+    ImDrawList *d = ImGui::GetForegroundDrawList();
+    float k = g_k, hw = 496 * a.line_sx, y = 357;
+    unsigned ac2 = mix(g_ac, 0xffffff, 0.55f);
+    d->PushClipRect(S(144, 98), S(1136, 616), true);
+    if (a.line > 0.003f) {
+        for (int i = 4; i >= 1; i--)                           // (box-shadow 14 px and 40 px)
+            d->AddRectFilled(S(640 - hw - i * 6, y - 2 - i * 6), S(640 + hw + i * 6, y + 2 + i * 6), C(g_ac, a.line * 0.12f), 6 * i * k);
+        d->AddRectFilled(S(640 - hw, y - 2), S(640 + hw, y + 2), C(ac2, a.line));
+    }
+    if (a.dot > 0.003f) {                                      // (radial gradient: white, accent at 40%, clear at 72%)
+        d->AddEllipseFilled(S(640, y), ImVec2(50 * k, 9.4f * k), C(ac2, a.dot * 0.35f));
+        d->AddEllipseFilled(S(640, y), ImVec2(28 * k, 5.2f * k), C(ac2, a.dot * 0.8f));
+        d->AddEllipseFilled(S(640, y), ImVec2(12 * k, 2.4f * k), C(0xffffff, a.dot));
+    }
+    d->PopClipRect();
+}
+
+static void draw_menu(bool open, float t) {
     ImGuiIO &io = ImGui::GetIO();
     ImVec2 ds = io.DisplaySize;
     g_k = ds.x / 1280 < ds.y / 720 ? ds.x / 1280 : ds.y / 720;
     g_o = ImVec2((ds.x - 1280 * g_k) / 2, (ds.y - 720 * g_k) / 2);
+    if (!open && GImGui->OpenPopupStack.Size) ImGui::ClosePopupToLevel(0, false);   // (it reads the stack: never when empty)            // (closing: a list or the picker goes; the picker saves)
     char acc[16];
-    if (ini_get("accent", acc, sizeof acc) && acc[0] == '#') g_ac = (unsigned)strtoul(acc + 1, NULL, 16) & 0xFFFFFF;
-    static const char *const NAMES[] = {"Display", "Controls"};
-    const int NT = 2;
+    if (!g_picking && ini_get("accent", acc, sizeof acc) && acc[0] == '#') g_ac = (unsigned)strtoul(acc + 1, NULL, 16) & 0xFFFFFF;
     g_tab = (g_tab + (int)InterlockedExchange(&g_tab_step, 0) + NT * 8) % NT;
+    g_fx.a = anim(open, t);
+    g_fx.on = open ? t < OPEN_S : true;
+    // the dimmed game and the device on the background list (over the F7 overlay), so they don't squash with the content
+    ImDrawList *bg = ImGui::GetBackgroundDrawList();
+    g_fx.vdim = bg->VtxBuffer.Size;
+    bg->AddRectFilled(ImVec2(0, 0), ds, C(0x040a14, 0.55f));
+    g_fx.v0 = bg->VtxBuffer.Size;
+    bg->AddDrawCmd();                                          // (the device's own commands: their clip rects move)
+    g_fx.c0 = bg->CmdBuffer.Size - 1;
+    g_dl = bg;
+    device();
+    if (g_fx.on) crt_line(g_fx.a);
     ImGui::SetNextWindowPos(ImVec2(0, 0));
     ImGui::SetNextWindowSize(ds);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
@@ -423,10 +654,8 @@ static void draw_menu(void) {
     ImGui::Begin("##settings", NULL, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoMove |
                  ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollWithMouse);
     g_dl = ImGui::GetWindowDrawList();
-    g_dl->AddRectFilled(ImVec2(0, 0), ds, C(0x040a14, 0.55f));     // the paused game, dimmed
-    device();
     banner();
-    tabs(NAMES, NT);
+    tabs();
     // the panel and its rows (scrolling inside it)
     float k = g_k;
     ImVec2 p0 = S(190, 215), p1 = S(1090, 552);
@@ -445,18 +674,18 @@ static void draw_menu(void) {
     g_dl = ImGui::GetWindowDrawList();
     ImVec2 c0 = ImGui::GetCursorScreenPos();
     float x0 = c0.x, x1 = c0.x + ImGui::GetContentRegionAvail().x, y = c0.y;
-    const Row *rows = g_tab ? CONTROL_ROWS : DISPLAY_ROWS;
-    int n = g_tab ? (int)(sizeof CONTROL_ROWS / sizeof *CONTROL_ROWS) : (int)(sizeof DISPLAY_ROWS / sizeof *DISPLAY_ROWS);
-    static int last_frame, last_tab = -1;                     // just opened, or another tab: focus its first row
-    int fr = ImGui::GetFrameCount();
-    if (fr != last_frame + 1 || g_tab != last_tab) ImGui::SetKeyboardFocusHere();
-    last_frame = fr, last_tab = g_tab;
-    for (int i = 0; i < n; i++, y += 54 * k) row(rows[i], x0, x1, y);
-    const char *note = g_tab ? "Keys and buttons: [Keys] and [Gamepad buttons] in Koppile.ini."
-                             : "F11 or Alt+Enter switches the window mode for this run. F7 cycles the overlay.";
-    text(body(), 13, ImVec2(x0 + 14 * k, y + 6 * k), C(0x9fb6c8), note);
-    ImGui::SetCursorScreenPos(ImVec2(x0, y + 30 * k));
-    ImGui::Dummy(ImVec2(1, 1));                                // (the scroll height)
+    const Tab &tb = TABS[g_tab];
+    static uint64_t opened_at;                                 // just opened, or another tab: focus its first row
+    static int last_tab = -1;
+    if (tb.n && open && (g_anim_at != opened_at || g_tab != last_tab)) ImGui::SetKeyboardFocusHere();
+    if (open) opened_at = g_anim_at, last_tab = g_tab;
+    for (int i = 0; i < tb.n; i++, y += 54 * k) row(tb.rows[i], x0, x1, y);
+    if (tb.note) {
+        text(body(), 13, ImVec2(x0 + 14 * k, y + 6 * k), C(0x9fb6c8), tb.note);
+        ImGui::SetCursorScreenPos(ImVec2(x0, y + 50 * k));
+        ImGui::Dummy(ImVec2(1, 1));                            // (the scroll height)
+    }
+    if (!tb.rows) extras(p0, p1);
     ImGui::EndChild();
     ImGui::PopStyleColor(6);
     ImGui::PopStyleVar(2);
@@ -468,7 +697,7 @@ static void draw_menu(void) {
 // ---- threads and Vulkan
 static volatile LONG g_closing;     // closed, but the key or click that closed it is still held
 static void set_open(int on) {
-    if (InterlockedExchange(&g_open, on) != on) rt_log("[menu] %s\n", on ? "opened" : "closed");
+    if (InterlockedExchange(&g_open, on) != on) g_anim_at = SDL_GetTicksNS(), rt_log("[menu] %s\n", on ? "opened" : "closed");
     if (!on) g_closing = 1;
 }
 // open, or just closed with a key, mouse or pad button still down (the game reads them itself, so it would see it)
@@ -620,7 +849,10 @@ static void barrier(VkCommandBuffer cb, VkImage img, VkImageLayout from, VkImage
 }
 
 extern "C" VkImageLayout ui_draw(VkCommandBuffer cb, const GfxTarget *t) {
-    if ((!g_open && !overlay_mode()) || g_vk_failed || !t->view) return VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+    bool open = g_open;
+    float at = g_anim_at ? (SDL_GetTicksNS() - g_anim_at) / 1e9f : 1e9f;
+    bool menu = open || at < SHUT_ALL_S;                       // (closed, but still playing its close)
+    if ((!menu && !overlay_mode()) || g_vk_failed || !t->view) return VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
     EnterCriticalSection(&g_cs);
     if (!g_vk_ok && !(g_vk_ok = vk_setup(t))) {
         g_vk_failed = 1;
@@ -634,8 +866,10 @@ extern "C" VkImageLayout ui_draw(VkCommandBuffer cb, const GfxTarget *t) {
     ImGui_ImplSDL3_NewFrame();
     ImGui::NewFrame();
     overlay_draw();
-    if (g_open) draw_menu();
+    g_fx.on = false;
+    if (menu) draw_menu(open, at);
     ImGui::Render();
+    apply_anim();
     barrier(cb, t->image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
     VkRenderingAttachmentInfo ca = {VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
     ca.imageView = t->view;

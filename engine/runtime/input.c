@@ -12,7 +12,7 @@
 // vibration_strength.
 // Test script: KOPPILE_INPUT="3:A;5.5-6:plus;8:left+A"   seconds since start (a range holds the buttons; a single time
 //   holds them 0.15 s), buttons joined with '+': a b x y l r zl zr plus minus left up right down lsclick rsclick, and
-//   lstick=<x>/<y> (-32767..32767, up is positive).
+//   lstick=<x>/<y> and rstick=<x>/<y> (-32767..32767, up is positive).
 // NpadFullKeyState (0x28 bytes): s64 sampling number, u64 buttons, left stick x/y, right stick x/y (s32), u32
 // attributes (bit 0 connected).
 #include <ctype.h>
@@ -195,7 +195,7 @@ static int read_pad(int p, uint64_t *b, int32_t st[4]) {
     return 1;
 }
 
-typedef struct { double t0, t1; uint64_t buttons; int32_t lx, ly; } Press;
+typedef struct { double t0, t1; uint64_t buttons; int32_t st[4]; } Press;   // st: left x/y, right x/y
 static Press g_script[256];
 static int g_nscript;
 static LARGE_INTEGER g_freq, g_start;
@@ -225,10 +225,11 @@ static void parse_script(const char *s) {
             int n = 0;
             while (*s && *s != '+' && *s != ';' && *s != ',' && n < 31) word[n++] = (char)tolower((unsigned char)*s++);
             word[n] = 0;
-            if (!strncmp(word, "lstick=", 7)) {
-                p.lx = atoi(word + 7);
+            if ((word[0] == 'l' || word[0] == 'r') && !strncmp(word + 1, "stick=", 6)) {
+                int32_t *xy = p.st + (word[0] == 'r') * 2;
+                xy[0] = atoi(word + 7);
                 const char *c = strchr(word + 7, '/');
-                if (c) p.ly = atoi(c + 1);
+                if (c) xy[1] = atoi(c + 1);
             }
             for (int k = 0; k < 16; k++)
                 if (!strcmp(word, names[k])) p.buttons |= 1ull << k;
@@ -252,8 +253,7 @@ static void fill(uint8_t *s, uint32_t id) {
         for (int i = 0; i < g_nscript; i++)
             if (t >= g_script[i].t0 && t < g_script[i].t1) {
                 b |= g_script[i].buttons;
-                st[0] += g_script[i].lx;
-                st[1] += g_script[i].ly;
+                for (int k = 0; k < 4; k++) st[k] += g_script[i].st[k];
             }
         // a wheel notch holds its keys 0.1 s, so the game sees it
         static double wheel_until[2];

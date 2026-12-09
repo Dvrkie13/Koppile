@@ -249,13 +249,18 @@ void pace_note_present(void) {
     // 20 s clean (the next count that changes anything: 180 Hz takes 1, 2 or 5), and after each failed try the wait
     // doubles, up to 480 s.
     static int clean, wait_s = 20, tried;
-    if (g_last_made > 0 && med > 0 && p99 / med > 1.6 && mx < 50) {   // (a gap over 50 ms: a load or a hitch, not them)
+    // A try's first window isn't judged: the budget steps up only after 2 s, so part of it is at the old count, and
+    // that step read as uneven (Mission stage 1: 3 tried, 2.08x from the ramp's 16.7 ms gaps, max gap 19 ms, backed
+    // off). (Skipping every window where the budget's count changed skipped them all at 144 Hz.)
+    static int fresh;
+    if (fresh) fresh = 0, LOG("[pace] a try's first window: not judged\n");
+    else if (g_last_made > 0 && med > 0 && p99 / med > 1.6 && mx < 50) {   // (a gap over 50 ms: a load or a hitch, not them)
         if (tried) wait_s = wait_s * 2 > 480 ? 480 : wait_s * 2;
         g_mid_cap = g_last_made - 1, clean = tried = 0;
         LOG("[pace] uneven with %d in-betweens: %d at most now, one more tried in %d s\n", g_last_made, g_mid_cap, wait_s);
     } else if (g_mid_cap < MAX_MIDS && (clean += 10) >= wait_s) {
         do g_mid_cap++; while (g_mid_cap < MAX_MIDS && g_ratio && g_ratio % (g_mid_cap + 1));
-        clean = 0, tried = 1;
+        clean = 0, tried = 1, fresh = 1;
         LOG("[pace] trying %d in-betweens at most\n", g_mid_cap);
     } else tried = 0;
 }

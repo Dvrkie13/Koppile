@@ -869,7 +869,7 @@ bool interp_frame_end(bool log_next) {
             }
             bool jump = far && (pc->maxd < 0 || maxd > 2.5f * pc->maxd + cut);
             q = jq;
-            cc->snap = jump;
+            cc->snap = jump ? (pc->maxd < 0 ? 2 : 1) : 0;   // 2: no history (the partner was new last frame)
             if (jump) {
                 static int nlog;  // KOPPILE_INTERP_LOG_JUMPS=<frame>: log jumping buffers from that frame on
                 static long from = -1;
@@ -911,7 +911,7 @@ bool interp_frame_end(bool log_next) {
                 int k = 0;
                 for (; k < nl; k++) if (lcls[k].slot == cc->slot && lcls[k].size == cc->size) break;
                 if (k == nl) { if (nl == 32) continue; lcls[nl].slot = cc->slot, lcls[nl].size = cc->size, lcls[nl].snap = false; nl++; }
-                lcls[k].snap |= cc->snap;
+                lcls[k].snap |= cc->snap == 1;
             }
         }
         for (uint32_t j = 0; j < cur->ndraws; j++) {  // the receivers: the same block in the fragment stage
@@ -920,7 +920,7 @@ bool interp_frame_end(bool log_next) {
             for (uint32_t i = 0; i < d->ncb; i++) {
                 CbRec *cc = &cur->cbs[d->first_cb + i];
                 if (cc->slot > 1 || cc->prev_off < 0 || cc->stage != 1) continue;
-                for (int k = 0; k < nl; k++) if (lcls[k].slot == cc->slot && lcls[k].size == cc->size) { lcls[k].snap |= cc->snap; break; }
+                for (int k = 0; k < nl; k++) if (lcls[k].slot == cc->slot && lcls[k].size == cc->size) { lcls[k].snap |= cc->snap == 1; break; }
             }
         }
         for (uint32_t j = 0; j < cur->ndraws; j++) {
@@ -931,6 +931,11 @@ bool interp_frame_end(bool log_next) {
                 int k = 0;
                 bool light = d->depth_only || cc->stage == 1;
                 if (light) { for (; k < nl; k++) if (lcls[k].slot == cc->slot && lcls[k].size == cc->size) break; light = k < nl; }
+                // A shared block's jump counts only with history: as the camera turns, objects come into view every
+                // frame, and their copy of the camera (no move last frame to compare with) looked like a cut each
+                // frame (Mission stage 1, right stick held: 410 cuts in 30 s, no in-betweens). A real cut jumps in
+                // the draws that have history too. Without history the copy follows its class / the others.
+                if (cc->snap == 2) cc->snap = 0;
                 if (light) { if (lcls[k].snap && !cc->snap) cc->snap = 1, s_class_snaps++; }
                 else if (cc->snap) camera_jump = true;
             }
@@ -979,7 +984,7 @@ bool interp_frame_end(bool log_next) {
                     }
                     if (f < 0 || f == (int32_t)(d->first_cb + q)) continue;
                     CbRec *c0 = &cur->cbs[f];
-                    bool same = (c0->prev_off < 0) == (cc->prev_off < 0) && c0->snap == cc->snap && (c0->prev2_off < 0) == (cc->prev2_off < 0) &&
+                    bool same = (c0->prev_off < 0) == (cc->prev_off < 0) && !c0->snap == !cc->snap && (c0->prev2_off < 0) == (cc->prev2_off < 0) &&
                                 (c0->prev_off < 0 || !memcmp(prev->bytes + c0->prev_off, prev->bytes + cc->prev_off, cc->used)) &&
                                 (c0->prev2_off < 0 || !memcmp(prev2->bytes + c0->prev2_off, prev2->bytes + cc->prev2_off, cc->used));
                     // (the same reader of the same bytes in all three frames: blended once, interp_prepare)

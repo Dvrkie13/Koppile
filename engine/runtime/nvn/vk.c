@@ -724,9 +724,19 @@ static SampEnt *g_samp;
 static int g_nsamp, g_capsamp;
 static VkSampler g_default_sampler;
 
+#define SAMP_H 4096                                            // hash -> index + 1 (linear probing; samplers are few)
+static int g_samp_h[SAMP_H];
+static uint32_t samp_hash(const NvnSamplerDesc *d) {
+    const uint32_t *w = (const uint32_t *)d;
+    uint32_t h = 2166136261u;
+    for (size_t i = 0; i < offsetof(NvnSamplerDesc, backend) / 4; i++) h = (h ^ w[i]) * 16777619u;
+    return h;
+}
 static VkSampler make_sampler(const NvnSamplerDesc *d) {
-    for (int i = 0; i < g_nsamp; i++)
-        if (!memcmp(&g_samp[i].d, d, offsetof(NvnSamplerDesc, backend))) return g_samp[i].s;
+    uint32_t h = samp_hash(d) & (SAMP_H - 1);
+    for (; g_samp_h[h]; h = (h + 1) & (SAMP_H - 1))
+        if (!memcmp(&g_samp[g_samp_h[h] - 1].d, d, offsetof(NvnSamplerDesc, backend))) return g_samp[g_samp_h[h] - 1].s;
+    if (g_nsamp >= SAMP_H / 2) FATAL("[vk] over %d samplers\n", SAMP_H / 2);
     VkSamplerCreateInfo si = {.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
     si.magFilter = d->mag_filter == 1 ? VK_FILTER_LINEAR : VK_FILTER_NEAREST;
     uint32_t mf = d->min_filter;
@@ -761,6 +771,7 @@ static VkSampler make_sampler(const NvnSamplerDesc *d) {
     if (g_nsamp == g_capsamp) { g_capsamp = g_capsamp ? g_capsamp * 2 : 64; g_samp = realloc(g_samp, g_capsamp * sizeof *g_samp); }
     g_samp[g_nsamp].d = *d;
     g_samp[g_nsamp++].s = s;
+    g_samp_h[h] = g_nsamp;
     return s;
 }
 
@@ -897,6 +908,7 @@ static struct { uint64_t addr, size, pad, off; uint64_t gen; } g_dd[DD_N];
 static uint64_t g_dd_gen = 1;
 static void dedupe_reset(void) { g_dd_gen++; }
 
+static uint64_t g_copy_bytes, g_vtx_bytes, g_idx_bytes;   // copied into the ring (KOPPILE_VK_PROFILE's line)
 static VkDeviceSize guest_copy(uint64_t addr, uint64_t size, uint64_t pad_to) {
     if (pad_to < size) pad_to = size;
     uint32_t h = (uint32_t)((addr * 0x9E3779B97F4A7C15ull) >> 51) & (DD_N - 1);
@@ -910,6 +922,7 @@ static VkDeviceSize guest_copy(uint64_t addr, uint64_t size, uint64_t pad_to) {
     if (addr && addr + size <= 0x100000000ull) memcpy(p, rt_mem + addr, size);
     else size = 0;
     if (pad_to > size) memset((uint8_t *)p + size, 0, pad_to - size);
+    g_copy_bytes += pad_to;
     for (int k = 0; k < 8; k++) {
         uint32_t i = (h + k) & (DD_N - 1);
         if (g_dd[i].gen != g_dd_gen || k == 7) {
@@ -917,6 +930,55 @@ static VkDeviceSize guest_copy(uint64_t addr, uint64_t size, uint64_t pad_to) {
             break;
         }
     }
+    return off;
+}
+
+// Indices (u16 / u32) into the ring with their lowest and highest vertex (restarts left out), once a frame per
+// (address, count, type, restart): the guest's indices are read once, in the same pass as the copy. Reading them was
+// the cost (cold memory), not writing the ring.
+#define IX_N 4096
+static struct { uint64_t addr, gen, off; uint32_t count, type, mn, mx; } g_ix[IX_N];
+static VkDeviceSize index_copy(uint64_t addr, uint32_t count, int itype, int restart, uint32_t *mn, uint32_t *mx) {
+    uint32_t type = (uint32_t)itype | (uint32_t)restart << 4;
+    uint32_t h = (uint32_t)(((addr ^ (uint64_t)count << 32) * 0x9E3779B97F4A7C15ull) >> 52) & (IX_N - 1);
+    for (int k = 0; k < 4; k++) {
+        uint32_t i = (h + k) & (IX_N - 1);
+        if (g_ix[i].gen == g_dd_gen && g_ix[i].addr == addr && g_ix[i].count == count && g_ix[i].type == type) {
+            *mn = g_ix[i].mn, *mx = g_ix[i].mx;
+            return g_ix[i].off;
+        }
+    }
+    uint64_t sz = (uint64_t)count << itype;
+    void *p;
+    VkDeviceSize off = ring_alloc((sz + 3) & ~3ull, 256, &p);
+    if (off == UINT64_MAX) return off;
+    g_copy_bytes += (sz + 3) & ~3ull;
+    uint32_t lo = UINT32_MAX, hi = 0;
+    if (itype == 1) {
+        const uint16_t *restrict s16 = (const uint16_t *)(rt_mem + (uint32_t)addr);
+        uint16_t *restrict d16 = p;                            // (write-combined: written once in order)
+        for (uint32_t j = 0; j < count; j++) {
+            uint32_t v = s16[j], r = restart && v == 0xFFFF;   // (plain min / max of masked values: vectorized)
+            d16[j] = (uint16_t)v;
+            uint32_t vh = r ? 0 : v, vl = r ? UINT32_MAX : v;
+            hi = vh > hi ? vh : hi;
+            lo = vl < lo ? vl : lo;
+        }
+    } else {
+        const uint32_t *restrict s32 = (const uint32_t *)(rt_mem + (uint32_t)addr);
+        uint32_t *restrict d32 = p;
+        for (uint32_t j = 0; j < count; j++) {
+            uint32_t v = s32[j], r = restart && v == 0xFFFFFFFF;
+            d32[j] = v;
+            uint32_t vh = r ? 0 : v, vl = r ? UINT32_MAX : v;
+            hi = vh > hi ? vh : hi;
+            lo = vl < lo ? vl : lo;
+        }
+    }
+    uint32_t i = h;                                            // (the first free of the 4, else the first)
+    for (int k = 0; k < 4; k++) if (g_ix[(h + k) & (IX_N - 1)].gen != g_dd_gen) { i = (h + k) & (IX_N - 1); break; }
+    g_ix[i].addr = addr, g_ix[i].gen = g_dd_gen, g_ix[i].off = off, g_ix[i].count = count, g_ix[i].type = type;
+    g_ix[i].mn = *mn = lo, g_ix[i].mx = *mx = hi;
     return off;
 }
 
@@ -1108,8 +1170,10 @@ static Pipe *g_pipes[PIPE_N];
 static uint64_t g_npipes;
 #define ZERO_BINDING 31
 
+_Static_assert(sizeof(PipeKey) % 8 == 0, "PipeKey hashes as 64-bit words");
 static VkPipeline pipeline(const PipeKey *k) {
-    uint64_t h = fnv(0xcbf29ce484222325ull, k, sizeof *k);
+    uint64_t h = 0xcbf29ce484222325ull, w;                     // (a word at a time: byte-wise FNV was ~0.5 us a draw)
+    for (size_t i = 0; i < sizeof *k; i += 8) { memcpy(&w, (const uint8_t *)k + i, 8); h = (h ^ w) * 0x100000001B3ull; h ^= h >> 29; }
     for (Pipe *p = g_pipes[h & (PIPE_N - 1)]; p; p = p->next)
         if (p->hash == h && !memcmp(&p->k, k, sizeof *k)) return p->p;
     Pipe *pp = calloc(1, sizeof *pp);
@@ -1396,7 +1460,19 @@ static void draw(uint32_t mode, int itype, uint32_t first, uint32_t count, uint6
     VkIndexType ivt = VK_INDEX_TYPE_UINT32;
     VkDeviceSize ioff = 0;
     uint32_t icount = count, maxv = first + count;
-    if (itype >= 0 || quads) {
+    uint64_t cbi = g_copy_bytes;
+    if (itype >= 1 && !quads) {
+        // u16 / u32 go as they are (Vulkan's restart index is all ones, as ours), shared by the draws of the frame that
+        // use the same indices; widening u16 into u32 one by one cost ~2 ms a frame (11 MB) in the Story area
+        uint64_t sz = (uint64_t)count << itype;
+        if (ibuf + sz > 0x100000000ull) { skip(SKIP_MEM); return; }
+        uint32_t mn, mx;
+        ioff = index_copy(ibuf, count, itype, st.prim_restart != 0, &mn, &mx);
+        if (ioff == UINT64_MAX) { skip(SKIP_MEM); return; }
+        ivt = itype == 1 ? VK_INDEX_TYPE_UINT16 : VK_INDEX_TYPE_UINT32;
+        if (mn > mx) mn = mx = 0;                              // (only restarts)
+        maxv = (uint32_t)((int64_t)mx + base_vertex + 1);
+    } else if (itype >= 0 || quads) {
         uint32_t nq = quads == 1 ? count / 4 : quads == 2 ? (count >= 4 ? (count - 2) / 2 : 0) : 0;
         uint32_t n = quads ? nq * 6 : count;
         uint32_t *out;
@@ -1425,9 +1501,11 @@ static void draw(uint32_t mode, int itype, uint32_t first, uint32_t count, uint6
 #undef PUT
 #undef IDX
         icount = n;
+        g_copy_bytes += (uint64_t)n * 4 + 4;
         maxv = (uint32_t)((int64_t)mx + base_vertex + 1);
         if (itype < 0) base_vertex = 0;
     }
+    g_idx_bytes += g_copy_bytes - cbi;
     PROF_MARK(3);
     // vertex buffers: the streams the shader's attributes read
     VkBuffer vbufs[33];
@@ -1445,6 +1523,7 @@ static void draw(uint32_t mode, int itype, uint32_t first, uint32_t count, uint6
         k.divisor[s] = st.stream[s][1];
     }
     uint32_t used = 0;
+    uint64_t cb0 = g_copy_bytes;
     for (int i = 0; i < 32; i++) if ((pr->vs->si->attr_mask & (1u << i)) && (k.attr[i] & 0xFF)) used |= 1u << ((k.attr[i] >> 8) & 0x1F);
     for (int s = 0; s < 32; s++) {
         if (!(used & (1u << s))) continue;
@@ -1457,6 +1536,7 @@ static void draw(uint32_t mode, int itype, uint32_t first, uint32_t count, uint6
         vbufs[s] = fr[cur].ring.buf;
         voffs[s] = off;
     }
+    g_vtx_bytes += g_copy_bytes - cb0;
     PROF_MARK(4);
     if (g_trace) {
         for (int i = 0; i < 32; i++)
@@ -2145,6 +2225,8 @@ static void slow_frame_log(void) {
         LOG("[vk]   draw parts (ms): program %.0f, uploads %.0f, pass %.0f, indices %.0f, vertices %.0f, pipeline %.0f, "
             "descriptors %.0f, commands %.0f\n", g_prof_ms[0], g_prof_ms[1], g_prof_ms[2], g_prof_ms[3], g_prof_ms[4],
             g_prof_ms[5], g_prof_ms[6], g_prof_ms[7]);
+    static double prof100[8];
+    for (int i = 0; i < 8; i++) prof100[i] += g_prof_ms[i];
     memset(g_prof_ms, 0, sizeof g_prof_ms);
     static double t100, rec100, gpu100, pre100, acq100;        // every 100 presents: the rate, and where the time went
     static uint64_t d100;
@@ -2159,6 +2241,13 @@ static void slow_frame_log(void) {
                 "presenting (%.1f acquiring), %llu draws a present\n", (unsigned long long)g_frame_no, 100000.0 / (t - t100),
                 rec100 / 100, gpu100 / 100, pre100 / 100, acq100 / 100,
                 (unsigned long long)((g_draws - d100) / 100));
+        if (g_prof > 0)
+            LOG("[vk]   draw parts a present (ms): program %.2f, uploads %.2f, pass %.2f, indices %.2f, vertices %.2f, "
+                "pipeline %.2f, descriptors %.2f, commands %.2f; copied a present: %.1f MB (vertices %.1f, indices %.1f)\n",
+                prof100[0] / 100, prof100[1] / 100, prof100[2] / 100, prof100[3] / 100, prof100[4] / 100, prof100[5] / 100,
+                prof100[6] / 100, prof100[7] / 100, g_copy_bytes / 100e6, g_vtx_bytes / 100e6, g_idx_bytes / 100e6);
+        g_copy_bytes = g_vtx_bytes = g_idx_bytes = 0;
+        memset(prof100, 0, sizeof prof100);
         t100 = t; rec100 = gpu100 = pre100 = acq100 = 0; d100 = g_draws;
     }
     g_fence_ms = 0;

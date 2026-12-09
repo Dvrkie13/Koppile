@@ -7,6 +7,7 @@
 #include <stdlib.h>
 #include <windows.h>
 #include "nvn.h"
+#include "interp.h"   // (frees wait for a running replay: it may use the object)
 
 int nvn_objects_linked;
 static volatile LONG64 next_debug_id = 1;
@@ -136,7 +137,7 @@ NVN(nvnMemoryPoolInitialize, "ii") {
     SET_HOST(A(0), p);
     RET(1);
 }
-NVN(nvnMemoryPoolFinalize, "i") { (void)c; free(HOST(NvnPool, A(0))); SET_HOST(A(0), 0); }
+NVN(nvnMemoryPoolFinalize, "i") { (void)c; interp_free_begin(INTERP_FREE_POOL, 0); free(HOST(NvnPool, A(0))); SET_HOST(A(0), 0); interp_free_end(); }
 NVN(nvnMemoryPoolSetDebugLabel, "ii") { (void)c; (void)a; }
 NVN(nvnMemoryPoolMap, "i") { NvnPool *p = HOST(NvnPool, A(0)); RET(p ? p->storage : 0); }
 NVN(nvnMemoryPoolGetBufferAddress, "i") { NvnPool *p = HOST(NvnPool, A(0)); RET(p ? p->storage : 0); }
@@ -370,7 +371,7 @@ NVN(nvnSamplerInitialize, "ii") {
     SET_HOST(A(0), d);
     RET(1);
 }
-NVN(nvnSamplerFinalize, "i") { (void)c; free(HOST(NvnSamplerDesc, A(0))); SET_HOST(A(0), 0); }
+NVN(nvnSamplerFinalize, "i") { (void)c; free(HOST(NvnSamplerDesc, A(0))); SET_HOST(A(0), 0); }   // (no replay lock: pools hold copies, vk.c reads those)
 NVN(nvnSamplerSetDebugLabel, "ii") { (void)c; (void)a; }
 NVN(nvnSamplerCompare, "ii") {
     NvnSamplerDesc *x = HOST(NvnSamplerDesc, A(0)), *y = HOST(NvnSamplerDesc, A(1));
@@ -439,7 +440,7 @@ NVN(nvnSamplerPoolRegisterSamplerBuilder, "iii") {
 
 // ================================================================== programs
 NVN(nvnProgramInitialize, "ii") { SET_HOST(A(0), calloc(1, sizeof(NvnProgram))); RET(1); }
-NVN(nvnProgramFinalize, "i") { (void)c; free(HOST(NvnProgram, A(0))); SET_HOST(A(0), 0); }
+NVN(nvnProgramFinalize, "i") { (void)c; interp_free_begin(INTERP_FREE_PROGRAM, 0); free(HOST(NvnProgram, A(0))); SET_HOST(A(0), 0); interp_free_end(); }
 NVN(nvnProgramSetDebugLabel, "ii") { (void)c; (void)a; }
 NVN(nvnProgramSetSampleShading, "ii") { (void)c; (void)a; }
 // NVNshaderData[n] = {u64 data (GPU address), const void *control (4 bytes here, then 4 of padding)}: 16 bytes;

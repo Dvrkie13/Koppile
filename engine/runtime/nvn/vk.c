@@ -23,6 +23,7 @@
 #include "vkshader.h"
 #include "../gfx/vkapi.h"
 #include "../ui/menu.h"
+#include "interp.h"
 
 #define FRAMES 2
 #define RING_SIZE (192ull << 20)
@@ -74,6 +75,7 @@ typedef struct {
     Ring ring;
     int open;
     int timed;   // both GPU timestamps were recorded
+    int kind;    // what was submitted: 0 the game's frame, 1 an in-between (interp.c), 2 the game's image put back
 } Frame;
 static Frame fr[FRAMES];
 static int cur;
@@ -84,8 +86,12 @@ static VkCommandBuffer cmd(void);
 static int g_trace;  // KOPPILE_VK_TRACE=n[,m...]: log every command of presents n, m
 static double now_ms(void);
 static double g_fence_ms;   // time this present spent waiting for an older frame's GPU work
+static double g_wait_total_ms;   // all the waits for fences and swapchain images (render_wait_ms)
 static VkQueryPool g_tsq;   // two GPU timestamps a frame (start, end), for the F7 overlay; NULL if the queue has none
 static double g_gpu_ms;     // the GPU time of the last frame whose fence was waited for
+static double g_game_gpu_ms = -1;   // the game's frames' GPU time, moving average (interp.c's budget; -1: not yet)
+double pace_gpu_frame_ms(void) { return g_game_gpu_ms; }
+static int g_frame_kind;    // Frame.kind of what is being recorded now
 
 // `size` bytes in the frame's ring, aligned; returns the offset (UINT64_MAX when the ring is full: the draw is dropped)
 static VkDeviceSize ring_alloc(VkDeviceSize size, VkDeviceSize align, void **ptr) {
@@ -126,11 +132,18 @@ static VkCommandBuffer cmd(void) {
         double t0 = now_ms();
         VKC(vkWaitForFences(V->dev, 1, &f->fence, VK_TRUE, UINT64_MAX));
         g_fence_ms += now_ms() - t0;
+        g_wait_total_ms += now_ms() - t0;
         VKC(vkResetFences(V->dev, 1, &f->fence));
         if (g_tsq && f->timed) {                               // (the fence is signalled: both timestamps are written)
             uint64_t ts[2];
-            if (vkGetQueryPoolResults(V->dev, g_tsq, (uint32_t)(f - fr) * 2, 2, sizeof ts, ts, 8, VK_QUERY_RESULT_64_BIT) == VK_SUCCESS)
-                g_gpu_ms = (double)(ts[1] - ts[0]) * V->props.limits.timestampPeriod / 1e6;
+            if (vkGetQueryPoolResults(V->dev, g_tsq, (uint32_t)(f - fr) * 2, 2, sizeof ts, ts, 8, VK_QUERY_RESULT_64_BIT) == VK_SUCCESS) {
+                double ms = (double)(ts[1] - ts[0]) * V->props.limits.timestampPeriod / 1e6;
+                if (f->kind == 1) interp_replay_gpu(ms), interp_compose_gpu(0);   // (the blit is in the same submission)
+                else if (f->kind == 0) {
+                    g_gpu_ms = ms;
+                    g_game_gpu_ms = g_game_gpu_ms < 0 ? ms : g_game_gpu_ms + (ms - g_game_gpu_ms) * 0.1;
+                }
+            }
         }
         f->timed = 0;
         VKC(vkResetCommandBuffer(f->cmd, 0));
@@ -907,6 +920,21 @@ static VkDeviceSize guest_copy(uint64_t addr, uint64_t size, uint64_t pad_to) {
     return off;
 }
 
+// A uniform buffer of a draw (stage 0 vertex, 1 fragment; slot: the NVN binding; used: the bytes the shader reads):
+// frame interpolation logs it with the frame, and a replay gets the logged or blended copy instead of guest memory.
+static VkDeviceSize ubo_copy(int stage, int slot, uint64_t addr, uint64_t size, uint64_t pad_to, uint64_t used) {
+    if (!addr || !size || addr + size > 0x100000000ull) return guest_copy(addr, size, pad_to);
+    const uint8_t *src = rt_mem + addr, *p = interp_cbuf(stage, 0, slot, src, size, used);
+    if (p == src) return guest_copy(addr, size, pad_to);
+    if (pad_to < size) pad_to = size;
+    void *d;
+    VkDeviceSize off = ring_alloc(pad_to, 256, &d);
+    if (off == UINT64_MAX) return off;
+    memcpy(d, p, size);
+    if (pad_to > size) memset((uint8_t *)d + size, 0, pad_to - size);
+    return off;
+}
+
 // ================================================================== shaders and programs
 typedef struct ShMod {
     struct ShMod *next;
@@ -1219,7 +1247,8 @@ static VkDescriptorSet stage_set(Prog *pr, int stage, ShMod *m) {
             Range r = k >= 3 ? st.ubo[stage][k - 3] : (Range){0, 0};
             uint64_t size = r.size < decl ? r.size : decl;
             if (!r.addr) size = 0;
-            off = guest_copy(r.addr, size, fill ? fill : (size ? (size + 15) & ~15ull : 16));
+            off = ubo_copy(stage, k - 3, r.addr, size, fill ? fill : (size ? (size + 15) & ~15ull : 16),
+                           dyn ? size : si->cbuf_size[k]);
         }
         if (off == UINT64_MAX) return VK_NULL_HANDLE;
         uint64_t range = decl;
@@ -1470,6 +1499,13 @@ static void draw(uint32_t mode, int itype, uint32_t first, uint32_t count, uint6
     VkPipeline pl = pipeline(&k);
     PROF_MARK(5);
     if (!pl) { skip(SKIP_PIPE); return; }
+    {   // frame interpolation: the draw across frames is its program, its arguments and its target's size (LAS's key)
+        uint64_t key = 0xcbf29ce484222325ull;
+        uint64_t parts[9] = {(uint64_t)(uintptr_t)st.prog, mode, (uint64_t)(int64_t)itype, count, itype < 0 ? first : 0,
+                             instances, pass.ext.width, pass.ext.height, pass.ncolor};
+        key = fnv(key, parts, sizeof parts);
+        interp_draw(key | 1, pass.ncolor == 0);
+    }
     VkDescriptorSet sets[2] = {stage_set(pr, 0, pr->vs), VK_NULL_HANDLE};
     if (pr->fs) sets[1] = stage_set(pr, 1, pr->fs);
     PROF_MARK(6);
@@ -1863,11 +1899,13 @@ static void exec_rec(const CmdRec *r) {
     case CMD_COPY_TEXTURE_TO_TEXTURE: { const TexRef *t = (const TexRef *)r->extra; copy_tex_tex(&t[0], &t[1], (uint32_t)r->x[6], 0); break; }
     case CMD_DOWNSAMPLE: { const TexRef *t = (const TexRef *)r->extra; copy_tex_tex(&t[0], &t[1], 1, 1); break; }
     case CMD_COPY_BUFFER_TO_BUFFER:
+        if (g_interp_replaying) break;                         // (a replay writes no guest memory: the game owns it now)
         if (r->x[0] && r->x[1] && r->x[2] && r->x[0] + r->x[2] <= 0x100000000ull && r->x[1] + r->x[2] <= 0x100000000ull)
             memmove(rt_mem + r->x[1], rt_mem + r->x[0], (size_t)r->x[2]);
         dedupe_reset();
         break;
     case CMD_UPDATE_UNIFORM_BUFFER:                            // the GPU writes the buffer in order: write guest memory now
+        if (g_interp_replaying) break;                         // (the replay's draws read the logged copies)
         if (r->x[0] && r->x[0] + r->x[2] + r->x[3] <= 0x100000000ull) memcpy(rt_mem + r->x[0] + r->x[2], r->extra, (size_t)r->x[3]);
         dedupe_reset();
         break;
@@ -1974,12 +2012,124 @@ static double now_ms(void) {
     return (double)t.QuadPart * 1000.0 / (double)f.QuadPart;
 }
 
+static __typeof__(st) st_frame_begin;   // the bound state at the frame's first list (frame interpolation's replays)
+
 void render_execute(uint32_t handle) {
     if (!start()) return;
     double t0 = now_ms();
+    if (interp_list_submitted(handle)) st_frame_begin = st;
     walk(handle, 0);
     g_walk_ms += now_ms() - t0;
 }
+
+// ================================================================== frame interpolation (interp.c)
+// The recorded work so far to the GPU in a submission of its own (no present), so its GPU time is the game's.
+static void submit(int kind) {
+    Frame *f = &fr[cur];
+    if (!f->open) return;
+    pass_end();
+    if (g_tsq) vkCmdWriteTimestamp(f->cmd, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, g_tsq, (uint32_t)cur * 2 + 1), f->timed = 1;
+    VKC(vkEndCommandBuffer(f->cmd));
+    f->open = 0;
+    f->kind = kind;
+    VkSubmitInfo si = {.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO, .commandBufferCount = 1, .pCommandBuffers = &f->cmd};
+    VKC(vkQueueSubmit(V->queue, 1, &si, f->fence));
+    cur = (cur + 1) % FRAMES;
+}
+static void copy_color(TexBk *from, TexBk *to) {
+    VkImageCopy c = {{VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {0, 0, 0}, {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {0, 0, 0},
+                     {from->w, from->h, 1}};
+    vkCmdCopyImage(cmd(), from->img, VK_IMAGE_LAYOUT_GENERAL, to->img, VK_IMAGE_LAYOUT_GENERAL, 1, &c);
+    barrier_all();
+}
+void pace_poll(void);   // exec.c
+int pace_due(void);
+// The frame's lists again, from the state at its first list, with the logged (blended) uniforms; the game's state after.
+static void replay(void) {
+    const uint64_t *h;
+    uint32_t n = interp_handles(&h);
+    pass_end();
+    __typeof__(st) st_end = st;
+    st = st_frame_begin;
+    interp_replay_begin();
+    for (uint32_t i = 0; i < n; i++) {
+        walk((uint32_t)h[i], 0);
+        if (pace_due()) {                                      // (an earlier image's time came: out between lists)
+            __typeof__(st) keep = st;
+            pace_poll();
+            st = keep;
+        }
+    }
+    pass_end();
+    interp_replay_end();
+    st = st_end;
+}
+// Frame interpolation's images wait in a ring of held copies until their time (exec.c shows them between queue
+// items, so the render thread draws the next frame's lists meanwhile). 6: a frame's own image and 3 in-betweens, plus
+// the previous frame's own image still waiting (exec.c shows the oldest at once rather than reuse one waiting).
+#define HOLDS 6
+static TexBk *g_hold[HOLDS], *g_shown;   // g_shown: the held image render_present shows (render_show)
+static int g_hold_next;
+static TexBk *window_bk(NvnTexture *tex) {
+    TexBk *b = tex ? tex_bk(tex) : NULL;
+    return b && b->aspect == VK_IMAGE_ASPECT_COLOR_BIT && b->samples == 1 && !b->is3d ? b : NULL;
+}
+// tex's image now, into a held copy for render_show later (-1: none); its GPU work goes as the game's frame
+int render_hold(NvnTexture *tex) {
+    if (!start()) return -1;
+    TexBk *b = window_bk(tex);
+    if (!b) return -1;
+    int i = g_hold_next;
+    TexBk *h = g_hold[i];
+    if (!h || h->w != b->w || h->h != b->h || h->fmt != b->fmt) {
+        // shortcut: an outgrown held image is leaked (the window texture's size changes only with the render size)
+        h = g_hold[i] = make_image(tex->format, b->fmt, 1, b->w, b->h, 1, 1, 1, 1);
+        if (!h) return -1;
+    }
+    g_hold_next = (i + 1) % HOLDS;
+    pass_end();
+    copy_color(b, h);
+    submit(0);
+    return i;
+}
+// a held image to the window (render_present's path: scaled, the F1 menu and F7 overlay on top)
+void render_show(int slot) {
+    if (slot < 0 || slot >= HOLDS || !g_hold[slot]) return;
+    g_shown = g_hold[slot];
+    g_frame_kind = 2;
+    render_present(NULL);
+    g_shown = NULL;
+}
+// n in-betweens of the frame just drawn into tex (shots: each one's t), each into a held copy (slots[m]); own: the
+// frame's own image, held before (render_hold), put back into tex after. The replays draw into the game's own targets,
+// as LAS's do. Returns how many were made.
+int render_interp(NvnTexture *tex, int own, const InterpShot *shots, int n, int *slots) {
+    if (!start() || n < 1 || own < 0) return 0;
+    TexBk *b = window_bk(tex);
+    if (!b) return 0;
+    int made = 0;
+    if (interp_replay_lock()) {
+        for (int m = 0; m < n; m++) {
+            if (!interp_prepare(shots[m].t)) break;
+            replay();
+            int i = g_hold_next;
+            TexBk *h = g_hold[i];
+            if (!h || h->w != b->w || h->h != b->h || h->fmt != b->fmt)
+                h = g_hold[i] = make_image(tex->format, b->fmt, 1, b->w, b->h, 1, 1, 1, 1);
+            if (!h) break;
+            g_hold_next = (i + 1) % HOLDS;
+            copy_color(b, h);
+            submit(1);                                         // (its GPU time: an in-between's, for the budget)
+            slots[made++] = i;
+        }
+        interp_replay_unlock();
+    }
+    copy_color(g_hold[own], b);
+    return made;
+}
+// Time the render thread spent waiting (GPU fences, swapchain images) since it started: not its own work (interp.c)
+double render_wait_ms(void) { return g_wait_total_ms; }
+void renderer_interp_geo_stats(uint64_t *binds, uint64_t *differed, uint64_t *missed) { *binds = *differed = *missed = 0; }
 
 // A present that took long: where the time went (the game, or recording, and what was new)
 static void slow_frame_log(void) {
@@ -2023,11 +2173,12 @@ void render_present(NvnTexture *tex) {
     pass_end();
     Frame *f = &fr[cur];
     VkCommandBuffer cb = cmd();
-    TexBk *b = tex_bk(tex);
+    TexBk *b = g_shown ? g_shown : tex_bk(tex);
     GfxTarget tg;
     double ta0 = now_ms();
     int idx = gfx_acquire(f->acquired, &tg);
     g_acquire_ms += now_ms() - ta0;
+    g_wait_total_ms += now_ms() - ta0;
     if (idx >= 0) {
         image_barrier(tg.image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
         VkClearColorValue black = {{0, 0, 0, 1}};
@@ -2067,6 +2218,8 @@ void render_present(NvnTexture *tex) {
     if (g_tsq) vkCmdWriteTimestamp(cb, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, g_tsq, (uint32_t)cur * 2 + 1), f->timed = 1;
     VKC(vkEndCommandBuffer(cb));
     f->open = 0;
+    f->kind = g_frame_kind;
+    g_frame_kind = 0;
     VkPipelineStageFlags ws = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
     VkSubmitInfo si = {.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO, .commandBufferCount = 1, .pCommandBuffers = &cb};
     if (idx >= 0) {

@@ -3,7 +3,7 @@
 The plan is `docs/settings/KOPPILE_OWN_ENGINE_PLAN.md`; how the engine is built is `docs/ENGINE_ARCH.md`. Newest
 entries at the bottom of each milestone. Numbers are from the player's 1.1.3 exefs (main build ID d467f5ad…).
 
-**Next run: start with** the frame budget (see "Game patches: 60 / 120 FPS the old way" at the end: record Vulkan commands off the game's thread, cheaper NVN procedures), then measure legacy60's game time against wall time; the F1 menu's other tabs as their features land; shipping the engine in KoppileSetup waits for M7. Done in M5: the engine plays from the old build's game folder (`--game`, its ini and save) and the launcher can start it (`KOPPILE_ENGINE`). Done in M5: the F7 overlay, the F1 menu in the settings.html look with Display and Controls tabs, gamepad navigation, the game paused while it is open (see the M5 entries at the end). Test-pad presses are seconds since the window opened; menu navigation's starting row varies between runs (check
+**Next run: start with** M6 item c, the render thread's per-draw cost (`draw` in vk.c, ~7 us a draw: frame interpolation needs lists + a replay well under a game frame for 2+ in-betweens and a solid 60 Hz; see "Frame interpolation on the engine" at the end), then the game thread's `rec`; the F1 menu's other tabs as their features land; shipping the engine in KoppileSetup waits for M7. Done in M5: the engine plays from the old build's game folder (`--game`, its ini and save) and the launcher can start it (`KOPPILE_ENGINE`). Done in M5: the F7 overlay, the F1 menu in the settings.html look with Display and Controls tabs, gamepad navigation, the game paused while it is open (see the M5 entries at the end). Test-pad presses are seconds since the window opened; menu navigation's starting row varies between runs (check
 the log, not the expected row). Done in M4: audio, movies, keyboard,
 pads, Koppile.ini remapping, mouse aim, saves both ways, vibration. M4's "30-minute session feels the same" needs the owner (sound, pad
 and mouse feel), so it is listed for them, not blocking. Movies play (see
@@ -906,3 +906,38 @@ difference, share of pixels within 8 / 24 levels, brightness, colour shift; writ
   Before/after shots in `build/shots/launcher_v2/` (local).
 - **Not re-checked tonight:** a full pick-files -> build -> play run (hours on this PC), controller navigation with a
   real pad, and the icon on the taskbar / shortcuts (needs an install).
+
+## M6: High frame rate the LAS way
+
+### Frame interpolation on the engine (frame_mode=interp) (2026-12-09)
+
+- `engine/runtime/nvn/interp.c` / `.h` are LAS Recomp's `runtime/nvn/interp.c` (MIT, Peiikai; ReTri has the same
+  file), adapted: `KOPPILE_INTERP_*` switches, Windows locks, Koppile.ini `frame_mode=interp`. vk.c gives it each
+  draw's key (program, arguments, target size), its uniform buffers (`ubo_copy`: logged with the frame, blended copies
+  in a replay), the frame's lists to replay from the state at its first list, and GPU times by kind; objects.c holds
+  pool and program frees off a running replay. The game steps at 30; in-betweens are the frame's lists run again
+  with blended uniforms, into the game's own targets.
+- **Presenting (exec.c), not LAS's way:** LAS's adaptive latency (`interp_schedule`) assumes a presenter thread of its
+  own. Ours is the render thread, so its sleeps delayed the next frame's lists and the latency it learnt only grew
+  (79 ms, the game dragged to 16 a second). Now: each image (the frame's own and its in-betweens) is copied into a
+  ring of 6 held images (vk.c `render_hold`) and shown at its time by the render thread between queue items and
+  between a replay's lists (`show_due`, `pace_poll`), so it keeps drawing meanwhile. In-betweens at
+  s + E + m D/(n+1), the frame's own image at s + D + E (s: the game's present, D: its interval). n is the most the
+  budget allows whose slots a replay (measured) can reach. When the display is a whole multiple of the game (60, 120,
+  180, 240 Hz), n + 1 divides it, so every image is on a vsync. E is extra latency for all images alike, from the
+  render thread's smoothed lag behind the game: up at once, down after 2 s, at most half a game frame. With
+  interpolation on, the game has two presents in flight. `[pace]` logs the gap median / p99 between images handed to
+  the window every 10 s; `KOPPILE_PACE_TRACE=n` logs n shows; `KOPPILE_INTERP_HZ=<hz>` pretends a refresh rate.
+- **Proven, Story area (day-35 save, windowed, this PC's 180 Hz display):** draws matched **99.9%** (1,600 a frame, 0
+  cuts; `measure` mode the same). The game holds **30.0** a second, game clock **1.000** (`KOPPILE_GAMECLOCK=1`),
+  60 images a second (1 in-between a frame), gap median **16.67 ms, p99 1.13-1.17x**, max 20.5 ms. At
+  `KOPPILE_INTERP_HZ=144`: clock 1.000, median 16.65, p99 1.16x. Dumped images (landing cutscene; the Story area
+  with the camera turning, local only) show in-betweens sitting between their neighbours with no doubled edges.
+- **Not met yet:**
+  - **More than 1 in-between:** the budget allows 1. The render thread is ~15 ms behind the game's present (still
+    drawing the frame's 1,600 draws) and a replay costs 11-13 ms of render-thread CPU (GPU only 2.2 ms).
+  - **60 Hz is borderline:** at `KOPPILE_INTERP_HZ=60`, lag 16.6 + replay 13.3 ms is right at the limit, so the budget
+    flips 0/1 and p99 is 2.1x.
+  - Both need item c, the per-draw cost (render thread under 8 ms a frame).
+  - **Not checked:** a real 60/120/144 Hz monitor (only the slot counts are simulated; the display is FIFO at 180),
+    true display times (we time when images are handed to the window), and Mission stage 1.

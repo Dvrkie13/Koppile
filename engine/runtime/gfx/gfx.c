@@ -182,6 +182,23 @@ void gfx_queue_present(int index, VkSemaphore wait) {
     else if (n % 600 == 0) LOG("[gfx] %lld frames shown\n", (long long)n);
 }
 
+// The display's refresh rate (frame interpolation: how many in-betweens a game frame gets), looked up every 2 s
+double gfx_refresh_hz(void) {
+    static double hz = 60;
+    static ULONGLONG at;
+    ULONGLONG t = GetTickCount64();
+    if (g.win && (!at || t - at > 2000)) {
+        at = t;
+        SDL_DisplayID d = SDL_GetDisplayForWindow(g.win);
+        const SDL_DisplayMode *m = d ? SDL_GetCurrentDisplayMode(d) : NULL;
+        if (m && m->refresh_rate > 1) {
+            if (m->refresh_rate != hz) LOG("[gfx] display refresh %.2f Hz\n", m->refresh_rate);
+            hz = m->refresh_rate;
+        }
+    }
+    return hz;
+}
+
 static volatile LONG g_ready;     // 1 = window and device up, -1 = failed
 
 // Gamepads and focus for runtime/input.c: pads are opened and closed on this thread (SDL's events), read on the game's.

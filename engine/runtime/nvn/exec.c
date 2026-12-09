@@ -1,9 +1,13 @@
+#include <math.h>
 // Copyright (c) 2026 Koppile contributors (MIT).
 // M3 step 2's backend: walks the command lists the game submits (following jumps and calls), writes the counters the
 // game reads back (timestamps), and counts what a frame holds. The Vulkan renderer replaces the counting with drawing.
 #include <stdlib.h>
 #include <windows.h>
 #include "nvn.h"
+#include "interp.h"
+
+double gfx_refresh_hz(void);   // gfx/gfx.c
 
 int ui_open(void);   // ui/menu.cpp: the F1 menu is open
 
@@ -53,14 +57,14 @@ static void run_execute(uint64_t handle) {
     render_execute((uint32_t)handle);
     ReleaseSRWLockExclusive(&g_lk);
 }
-static void run_present(NvnTexture *tex);
+static void run_present(NvnTexture *tex, uint64_t frame);
 
 // ---------------------------------------------------------------- the render thread
 // Submitted lists and presents are drawn on a thread of their own, in order, as the console's GPU does: the game builds
 // frame N+1 while frame N is drawn. A fence (nvnQueueFenceSync) is the queue position when it was placed, signalled
 // once the render thread has done everything before it (backend_seq / backend_wait); a present lets one frame be in
 // flight. KOPPILE_RENDER_THREAD=0: everything on the submitting thread, as before.
-typedef struct { NvnTexture *tex; uint64_t handle; int present; } Item;
+typedef struct { NvnTexture *tex; uint64_t handle; int present; uint64_t frame; } Item;   // frame: the present's number
 #define QN 8192u
 static Item g_q[QN];
 static uint64_t g_pushed, g_done;
@@ -68,14 +72,40 @@ static SRWLOCK g_qlk = SRWLOCK_INIT;
 static CONDITION_VARIABLE g_qwork = CONDITION_VARIABLE_INIT, g_qdone = CONDITION_VARIABLE_INIT;
 static volatile int g_threaded = -1;
 
+static volatile uint64_t g_busy_ns, g_sleep_ns;   // g_sleep_ns: pace_until's sleeps   // the render thread's time on items (interp.c's budget takes its waits out)
+uint64_t rq_render_cpu_ns(void) {
+    uint64_t w = (uint64_t)(render_wait_ms() * 1e6) + g_sleep_ns;
+    return g_busy_ns > w ? g_busy_ns - w : 1;
+}
+static uint64_t now_ns(void) {
+    static LARGE_INTEGER f;
+    LARGE_INTEGER t;
+    if (!f.QuadPart) QueryPerformanceFrequency(&f);
+    QueryPerformanceCounter(&t);
+    return (uint64_t)((double)t.QuadPart * 1e9 / (double)f.QuadPart);
+}
+
+static uint64_t show_due(int all);
+void pace_until(uint64_t at);
+void pace_note_present(void);
 static DWORD WINAPI render_main(void *p) {
     (void)p;
     for (;;) {
+        uint64_t next = show_due(0);                           // (frame interpolation's held images whose time came)
         AcquireSRWLockExclusive(&g_qlk);
-        while (g_done == g_pushed) SleepConditionVariableSRW(&g_qwork, &g_qlk, INFINITE, 0);
+        while (g_done == g_pushed) {
+            if (!next) { SleepConditionVariableSRW(&g_qwork, &g_qlk, INFINITE, 0); continue; }
+            uint64_t t = now_ns();
+            if (next <= t + 2000000) break;                    // (the last 2 ms: pace_until's precise timer)
+            SleepConditionVariableSRW(&g_qwork, &g_qlk, (DWORD)((next - t - 2000000) / 1000000), 0);
+            break;
+        }
+        if (g_done == g_pushed) { ReleaseSRWLockExclusive(&g_qlk); if (next) pace_until(next); continue; }
         Item it = g_q[g_done % QN];
         ReleaseSRWLockExclusive(&g_qlk);
-        if (it.present) run_present(it.tex); else run_execute(it.handle);
+        uint64_t t0 = now_ns();
+        if (it.present) run_present(it.tex, it.frame); else run_execute(it.handle);
+        g_busy_ns += now_ns() - t0;
         AcquireSRWLockExclusive(&g_qlk);
         g_done++;                                              // (the slot is free only now: push waits for it)
         WakeAllConditionVariable(&g_qdone);
@@ -168,8 +198,163 @@ static void pace(int interval) {
 }
 
 volatile int g_present_interval = 2;   // the game's last present interval (the F7 overlay's target: 60 / it)
-static void run_present(NvnTexture *tex) {
+static volatile uint64_t g_game_frames;   // presents the game has made (its thread), for interp_replays_allowed
+
+// interp.c: the game in its 30 FPS mode (its lateness is counted against 30, not 60)
+bool pace_is_slow(void) { return g_present_interval * 60 / g_pace_hz >= 2; }
+
+// Sleeps the render thread until `at` (now_ns's clock): frame interpolation's images go out on their slots. The
+// sleep counts as waiting, not work (rq_render_cpu_ns: interp.c's budget).
+void pace_until(uint64_t at) {
+    static HANDLE timer;
+    if (!timer) timer = CreateWaitableTimerExW(NULL, NULL, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
+    uint64_t t0 = now_ns();
+    if (at <= t0 || at - t0 > 200000000ull || !timer) return;   // (over 200 ms: a clock mix-up, don't hang)
+    LARGE_INTEGER due = {.QuadPart = -(LONGLONG)((at - t0) / 100)};
+    SetWaitableTimer(timer, &due, 0, NULL, NULL, FALSE);
+    WaitForSingleObject(timer, INFINITE);
+    g_sleep_ns += now_ns() - t0;
+}
+
+// Present intervals (KOPPILE_INTERP_LOG period): the median and the 99th percentile of the gaps between images handed
+// to the window, the proof of even pacing.
+void pace_note_present(void) {
+    static uint64_t last, t0;
+    static float gaps[4096];
+    static int n;
+    uint64_t t = now_ns();
+    if (last && n < 4096) gaps[n++] = (float)((t - last) / 1e6);
+    last = t;
+    if (!t0) t0 = t;
+    if (t - t0 < 10000000000ull || n < 16) return;
+    for (int i = 1; i < n; i++) {                              // (insertion sort: a few hundred values every 10 s)
+        float v = gaps[i];
+        int j = i;
+        for (; j > 0 && gaps[j - 1] > v; j--) gaps[j] = gaps[j - 1];
+        gaps[j] = v;
+    }
+    float med = gaps[n / 2], p99 = gaps[n * 99 / 100], mx = gaps[n - 1];
+    extern double g_lag_ms, rep_ns, g_extra_ms;
+    extern int g_lag_n;
+    LOG("[pace] %d images in %.1f s: gap median %.2f ms, p99 %.2f ms (%.2fx), max %.2f ms | render thread %.1f ms behind the "
+        "game's presents, a replay %.1f ms, latency a game frame + %.1f ms\n", n + 1, (t - t0) / 1e9, med, p99,
+        med > 0 ? p99 / med : 0, mx, g_lag_n ? g_lag_ms / g_lag_n : 0, rep_ns / 1e6, g_extra_ms);
+    g_lag_ms = 0, g_lag_n = 0;
+    n = 0, t0 = t;
+}
+
+// Images waiting for their time (frame interpolation): held copies (vk.c render_hold / render_interp), shown in order by
+// the render thread between queue items, so it draws the next frame's lists meanwhile.
+static struct { int slot; uint64_t at; } g_pend[8];
+double g_lag_ms, rep_ns = 5e6, g_extra_ms;   // the render thread reaching a present after the game made it; one replay's time
+int g_lag_n;
+static int g_npend;
+static void show_first(void) {
+    static long trace = -1;   // KOPPILE_PACE_TRACE=<n>: log the first n shows (slot, how late, queue length)
+    if (trace < 0) trace = getenv("KOPPILE_PACE_TRACE") ? atol(getenv("KOPPILE_PACE_TRACE")) : 0;
+    if (trace > 0 && g_presents > 3000) {
+        trace--;
+        LOG("[pace] show slot %d: %+.2f ms late, %d waiting, queue %llu items\n", g_pend[0].slot,
+            ((double)now_ns() - (double)g_pend[0].at) / 1e6, g_npend, (unsigned long long)(g_pushed - g_done));
+    }
+    pace_until(g_pend[0].at);
+    pace_note_present();
+    render_show(g_pend[0].slot);
+    memmove(g_pend, g_pend + 1, --g_npend * sizeof g_pend[0]);
+}
+// (render thread) shows those due (all: every one, in order, waiting for each one's time); returns the next one's time
+static uint64_t show_due(int all) {
+    if (!g_npend) return 0;
     AcquireSRWLockExclusive(&g_lk);
+    while (g_npend && (all || g_pend[0].at <= now_ns() + 500000)) show_first();
+    ReleaseSRWLockExclusive(&g_lk);
+    return g_npend ? g_pend[0].at : 0;
+}
+// (vk.c, between the lists of a replay, g_lk held) a held image due now goes out: a replay takes up to 10 ms
+int pace_due(void) { return g_npend && g_pend[0].at <= now_ns() + 500000; }
+void pace_poll(void) {
+    while (g_npend && g_pend[0].at <= now_ns() + 500000) show_first();
+}
+static void pend(int slot, uint64_t at) {   // (g_lk held) 5 waiting at most: vk.c holds 6 images
+    if (slot < 0) return;
+    if (g_npend >= 5) show_first();
+    g_pend[g_npend].slot = slot, g_pend[g_npend].at = at, g_npend++;
+}
+
+// Frame interpolation at this present (render thread, after the frame's lists, g_lk held): how many in-betweens the
+// display and the budget allow, and when each image goes to the window: one game frame behind the game's present (s),
+// the in-betweens at s + m D/(n+1) and the frame's own image at s + D. (Not LAS's adaptive latency: learnt from when
+// the render thread reaches a present, it grew while the render thread slept for its slots: 79 ms, the game dragged to
+// 16 a second.) Returns false when the frame's own image goes at once (no texture to hold). KOPPILE_INTERP_HZ=<hz>:
+// that refresh rate.
+static bool interp_present(NvnTexture *tex, uint64_t frame, bool blend) {
+    static double hz_env = -1;
+    if (hz_env < 0) hz_env = getenv("KOPPILE_INTERP_HZ") ? atof(getenv("KOPPILE_INTERP_HZ")) : 0;
+    double hz = hz_env > 0 ? hz_env : gfx_refresh_hz();
+    double game_hz = (double)g_pace_hz / g_present_interval, D = 1e9 / game_hz;
+    int want = (int)(hz / game_hz + 0.25) - 1;   // (144 Hz at 30: 3)
+    if (want > 3) want = 3;
+    int allowed = want < 1 ? 0 : interp_gpu_allowed(want, D / 1e6);
+    static int said_want = -1, said_allowed = -1;
+    if (want != said_want || allowed != said_allowed)
+        LOG("[interp] %.2f Hz display, the game at %.0f: %d in-between(s) a frame wanted, %d allowed\n", hz, game_hz, want,
+            allowed), said_want = want, said_allowed = allowed;
+    for (int m = allowed; m < want; m++) interp_note_no_gpu();
+    uint64_t s = interp_stamp_of(frame), now = now_ns();
+    int own = s ? render_hold(tex) : -1;
+    if (own < 0) return false;
+    int made = 0, slots[4];
+    InterpShot shots[4];
+    if (allowed >= 1 && blend && interp_replays_allowed(frame, g_game_frames, now)) {
+        // n: the most in-betweens whose slots the replays reach, and on a display a whole multiple of the game (60,
+        // 120, 180, 240 Hz) n + 1 divides it, so every image is on a vsync. E: extra latency for all the images
+        // (theirs and the frame's own, so the spacing stays even) when the render thread reaches the present too late
+        // for the first slot (the Story area: 15 ms behind, still drawing the frame's lists); up to half a game frame,
+        // up at once, down after 2 s with room. (Skipping a slot instead left gaps of 22 and 11 ms.)
+        static double lag = -1, E;
+        static int calm;
+        double now_lag = (double)now - (double)s;
+        lag = lag < 0 ? now_lag : lag + (now_lag - lag) * 0.05;
+        g_lag_ms += now_lag / 1e6, g_lag_n++;
+        int ratio = (int)lround(hz / game_hz), whole = fabs(ratio * game_hz - hz) < 0.02 * hz, n = allowed;
+        double needE = 0, r = rep_ns * 1.2, look = lag + 1e6;   // (smoothed: a spike makes one image a little late, not gone)
+        for (; n >= 1; n--) {
+            if (whole && ratio % (n + 1)) continue;
+            needE = 0;
+            for (int m = 1; m <= n; m++) needE = fmax(needE, look + r * m - D * m / (n + 1));
+            if (needE <= D / 2) break;
+        }
+        if (n >= 1) {
+            if (needE > E) E = needE + 1e6, calm = 0;
+            else if (needE < E - 3e6 && ++calm > 120) E = needE + 1e6, calm = 0;
+        }
+        for (int m = 1; m <= n; m++) shots[m - 1] = (InterpShot){s + (uint64_t)(E + D * m / (n + 1)), (float)m / (float)(n + 1)};
+        uint64_t t0 = now_ns();
+        made = n > 0 ? render_interp(tex, own, shots, n, slots) : 0;
+        if (made) rep_ns += ((double)(now_ns() - t0) / made - rep_ns) * 0.1;
+        g_extra_ms = E / 1e6;
+        int n0 = allowed;
+        while (whole && n0 > 1 && ratio % (n0 + 1)) n0--;
+        for (int m = n; m < n0; m++) interp_note_late();      // (the stats line's "late": fewer than the budget allowed)
+    }
+    for (int m = 0; m < made; m++) pend(slots[m], shots[m].at);
+    pend(own, s + (uint64_t)(D + g_extra_ms * 1e6));
+    interp_note_images(made);
+    return true;
+}
+
+static void run_present(NvnTexture *tex, uint64_t frame) {
+    AcquireSRWLockExclusive(&g_lk);
+    bool held = false;
+    {   // frame interpolation (interp.c): the frame's draws matched with the previous frame's, and its in-betweens
+        int want = interp_wanted();
+        bool blend = interp_frame_end(want != INTERP_OFF);
+        if (want == INTERP_ON) held = interp_present(tex, frame, blend);
+        else while (g_npend) show_first();                     // (turned off: what waits goes first)
+        if (held && !threaded()) while (g_npend) show_first();   // (no render thread: this thread waits for them)
+        interp_frame_rotate();
+        if (want != INTERP_OFF) interp_log_stats();
+    }
     uint64_t n = ++g_presents;
     {   // KOPPILE_PEEK=<hex address>: log the guest word there whenever a present finds it changed (a debugging aid)
         static uint32_t peek = 1, last;
@@ -219,7 +404,7 @@ static void run_present(NvnTexture *tex) {
         }
     }
     memset(&g_frame, 0, sizeof g_frame);
-    render_present(tex);
+    if (!held) pace_note_present(), render_present(tex);
     ReleaseSRWLockExclusive(&g_lk);
 }
 
@@ -227,11 +412,14 @@ void backend_present(NvnTexture *tex, uint32_t guest_tex, int interval) {
     if (g_swap) interval = g_swap;
     g_present_interval = interval < 1 ? 1 : interval;
     if (threaded()) {                                          // one frame in flight: wait for the one before this
-        static uint64_t prev;
-        uint64_t n = push((Item){.tex = tex, .present = 1});
-        backend_wait(prev, ~0ull);
-        prev = n;
-    } else run_present(tex);
+        // (frame interpolation shows a frame's own image a game frame later: two in flight, or the game waits for it)
+        static uint64_t prev, prev2;
+        uint64_t f = ++g_game_frames, t = now_ns();
+        interp_stamp(f, t, t);
+        uint64_t n = push((Item){.tex = tex, .present = 1, .frame = f});
+        backend_wait(interp_wanted() == INTERP_ON ? prev2 : prev, ~0ull);
+        prev2 = prev, prev = n;
+    } else run_present(tex, ++g_game_frames);
     // the F1 menu pauses the game: this thread (the game's, presenting) shows the last frame under it until it closes
     if (ui_open()) {
         uint64_t k = 0;

@@ -51,6 +51,7 @@ add_library(koppile_rt STATIC
   runtime/nvn/objects.c
   runtime/nvn/cmdbuf.c
   runtime/nvn/exec.c
+  runtime/nvn/interp.c
 )
 target_include_directories(koppile_rt PUBLIC runtime)
 target_link_libraries(koppile_rt PUBLIC mfplat mfuuid ole32)   # movie.c: Media Foundation's H.264 decoder

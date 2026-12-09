@@ -14,7 +14,8 @@ are listed in the README's Credits.
   upstream; its folder-copy and game-finding parts left out), and `engine/runtime/nvn/formats.c`, `tegra.c`,
   `tegra.h` (the NVN format table and the Tegra block-linear layout, from `runtime/nvn/`, unchanged), and
   `engine/runtime/nvn/maxwell/translate.c`, `shader.h` (the Maxwell shader translator, from `runtime/nvn/maxwell/`;
-  the fixes for LAS's own game removed).
+  the fixes for LAS's own game removed), and `engine/runtime/nvn/interp.c`, `interp.h` (frame interpolation, from
+  `runtime/nvn/interp.c`, the same file in ReTri; env names, locks and the in-between count adapted).
 - Following its design, with its copyright line in the file: `engine/runtime/nvn/vk.c` (the format, vertex format,
   blend, compare and stencil tables, from `runtime/nvn/vulkan`).
 - Copied and adapted, with its copyright line in the file: `engine/runtime/audio.c` (the audio renderer's mixer:

@@ -26,3 +26,4 @@ const GfxVk *gfx_vk(void);  // NULL when there is no window (headless) or no dev
 typedef struct { VkImage image; VkImageView view; VkFormat format; uint32_t width, height, count; } GfxTarget;
 int gfx_acquire(VkSemaphore sem, GfxTarget *out);
 void gfx_queue_present(int index, VkSemaphore wait);
+double gfx_refresh_hz(void);   // the window's display (60 until known)

@@ -165,6 +165,12 @@ uint64_t backend_seq(void);                    // the render queue position now 
 int backend_wait(uint64_t seq, uint64_t timeout_ns);   // until that position is drawn: 0 already, 1 waited, 2 timed out
 void render_execute(uint32_t handle);
 void render_present(NvnTexture *tex);
+struct InterpShot;
+// frame interpolation: n in-betweens of the frame in tex, each into a held copy (slots); own: its own image, held first
+int render_interp(NvnTexture *tex, int own, const struct InterpShot *shots, int n, int *slots);
+int render_hold(NvnTexture *tex);             // tex's image into a held copy (-1: none), shown later by render_show
+void render_show(int slot);
+double render_wait_ms(void);                  // the render thread's waits for the GPU and the window so far
 void render_texture_written(NvnTexture *tex);   // the CPU wrote its texels (WriteTexels): upload again
 void render_range_written(uint32_t addr, uint32_t size);   // the CPU wrote guest memory (FlushMappedRange): textures there upload again
 uint32_t nvn_window_origin(void);               // 0 lower left, 1 upper left (objects.c)

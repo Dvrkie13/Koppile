@@ -122,8 +122,10 @@ void patch_init(uint32_t main_base) {
         return;
     }
     if (_stricmp(mode, "legacy60")) {
-        if (mode[0] && _stricmp(mode, "off"))
-            LOG("[patch] frame_mode=%s is not on the engine yet (M6): 30 FPS, as on the console\n", mode);
+        if (!_stricmp(mode, "interp"))
+            LOG("[patch] frame_mode=interp: the game steps at 30, nvn/interp.c draws the images between\n");
+        else if (mode[0] && _stricmp(mode, "off"))
+            LOG("[patch] frame_mode=%s is not on the engine: 30 FPS, as on the console\n", mode);
         return;
     }
     int times = atoi(fps) >= 120 ? 2 : 1;

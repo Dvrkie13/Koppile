@@ -941,3 +941,11 @@ difference, share of pixels within 8 / 24 levels, brightness, colour shift; writ
   - Both need item c, the per-draw cost (render thread under 8 ms a frame).
   - **Not checked:** a real 60/120/144 Hz monitor (only the slot counts are simulated; the display is FIFO at 180),
     true display times (we time when images are handed to the window), and Mission stage 1.
+- **Regression check, interpolation off (same Story route, 3 runs):**
+  - 2 runs reached the area at 30.0 with clock 1.000.
+  - 1 run stopped presenting at about present 3000, in the ship scene (the log goes on: clock lines and no presents).
+    It had no thread dump, and the 2 reruns with `KOPPILE_THREAD_DUMP=150` didn't hang.
+  - Unknown whether it is new: with interp off, the new code only adds `pace_note_present` and an `interp_wanted()`
+    call on the game thread.
+  - **Next run:** repeat that route about 10 times with `KOPPILE_THREAD_DUMP` (and once with `KOPPILE_INTERP=on`)
+    before building on it.

@@ -408,6 +408,21 @@ class Module:
                 if ins.cond != 14:
                     code = f'if ({COND_C[ins.cond]}) {{ {code} }}'
                 out.append(f'    {{ int h_ = rt_hook(c, {hx(a)}); if (h_ == 0) {{ {code} }} {jumps} }}')
+            elif a in patches and patches[a][0] == 'imm':   # a constant a patch group may change (patches.imm_sites)
+                k = patches[a][1]
+                code = body(a, ins)
+                dest = code.split(' = ', 1)[0]
+                if ins.cls == 'vmov_imm' and dest.startswith('c->s['):        # vmov.f32 #imm: the value itself
+                    code += f' if (rt_imm[{k}]) {dest} = rt_imm[{k}];'
+                elif ins.cls == 'movw' and '& 0xFFFFu) |' in code:           # movt: the top half
+                    code += f' if (rt_imm[{k}]) {dest} = ({dest} & 0xFFFFu) | (rt_imm[{k}] & 0xFFFF0000u);'
+                elif ins.cls == 'vldr' and dest.startswith('c->s[') and 'LD32' in code:   # a float load: times a factor
+                    code += f' if (rt_imm[{k}]) {dest} = rt_fmul_bits({dest}, rt_imm[{k}]);'
+                else:
+                    raise ValueError(f'imm site {a:#x}: {code!r} is not a vmov.f32 #imm, movt or vldr s')
+                if ins.cond != 14:
+                    code = f'if ({COND_C[ins.cond]}) {{ {code} }}'
+                out.append(f'    {code}  /* imm {k} */')
             elif a in patches:      # replacement code, checked against the original word
                 word, code = patches[a]
                 if self.word(a) != word:
@@ -625,6 +640,9 @@ def main():
             f.write(f'extern const GameModule mod_{m.name};\n')
         f.write('const GameModule *const koppile_modules[] = {' + ', '.join(f'&mod_{m.name}' for m in mods) + '};\n')
         f.write(f'const int koppile_module_count = {len(mods)};\n')
+        sites = P.imm_sites() if P is not None and any(m.name == 'main' for m in mods) else []
+        f.write('const uint32_t koppile_imm_sites[] = {' + ', '.join(hx(s) for s in sites) + (' ' if sites else '0') + '};  /* main offsets, rt_imm order */\n')
+        f.write(f'const int koppile_imm_count = {len(sites)};\n')
         write_if_changed(os.path.join(a.out, 'koppile_modules.c'), f.getvalue())
     lines = coverage(mods, results, os.path.join(os.path.dirname(a.out), 'coverage.txt'))
     print(lines[-1])

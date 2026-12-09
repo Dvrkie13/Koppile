@@ -18,7 +18,7 @@ int rt_hook(Cpu *c, uint32_t site) {
         LONG64 n = InterlockedIncrement64(&g_frames);
         if (n == 1) LOG("[m2] the game reached its frame loop (main+%#x)\n", GA_FRAME_LOOP);
         else if ((n & 1023) == 0) LOG("[m2] frame loop: %lld passes\n", (long long)n);
-    }
+    } else if (site == g_main_base + GA_PARAM_CTOR) frames_note(c->r[0]);
     (void)c;
     return 0;
 }
@@ -147,4 +147,5 @@ void hooks_init(void) {
             if (!g_nvn_boot) LOG("[hooks] nvnBootstrapLoader at %08x has no recompiled function\n", a);
         }
     }
+    if (g_main_base) patch_init(g_main_base);
 }

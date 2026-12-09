@@ -56,6 +56,7 @@ void backend_execute(uint64_t handle) {
 
 // The console's present waits for the display: `interval` 60 Hz frames after the last one (2: the game's 30 FPS).
 // Presents keep that pace here; when the game falls behind, the schedule restarts from now (no catching up).
+extern volatile int g_pace_hz, g_swap;   // patch.c: 60, or 120 with legacy 120 FPS; a present interval to use instead
 volatile double g_pace_wait_ms;   // how long the last present waited for its slot (the F7 overlay: not game time)
 static void pace(int interval) {
     static LARGE_INTEGER freq, next;
@@ -67,7 +68,7 @@ static void pace(int interval) {
     if (interval < 1) interval = 1;
     LARGE_INTEGER now;
     QueryPerformanceCounter(&now);
-    int64_t period = freq.QuadPart * interval / 60;
+    int64_t period = freq.QuadPart * interval / g_pace_hz;
     // (late by more than a period: the schedule restarts here, and this present doesn't wait)
     if (!next.QuadPart || now.QuadPart > next.QuadPart + period) next.QuadPart = now.QuadPart - period;
     next.QuadPart += period;
@@ -82,6 +83,7 @@ static void pace(int interval) {
 
 volatile int g_present_interval = 2;   // the game's last present interval (the F7 overlay's target: 60 / it)
 void backend_present(NvnTexture *tex, uint32_t guest_tex, int interval) {
+    if (g_swap) interval = g_swap;
     g_present_interval = interval < 1 ? 1 : interval;
     AcquireSRWLockExclusive(&g_lk);
     uint64_t n = ++g_presents;
@@ -96,6 +98,16 @@ void backend_present(NvnTexture *tex, uint32_t guest_tex, int interval) {
     }
     for (int i = 0; i < CMD_COUNT; i++) g_total.ops[i] += g_frame.ops[i];
     g_total.lists += g_frame.lists;
+    {   // presents a second, every 10 s (the frame rate, for runs nobody watches)
+        static ULONGLONG t0;
+        static uint64_t n0;
+        ULONGLONG t = GetTickCount64();
+        if (!t0) t0 = t, n0 = n;
+        else if (t - t0 >= 10000) {
+            LOG("[nvn] %.1f presents a second\n", (double)(n - n0) * 1000.0 / (double)(t - t0));
+            t0 = t, n0 = n;
+        }
+    }
     if (n <= 3 || n % 600 == 0)
         LOG("[nvn] present %llu (%ux%u fmt %#x): %llu lists, %llu draws (%llu indexed), %llu clears, %llu render "
             "target sets, %llu program binds, %llu uniform updates, %llu copies, %llu calls\n", (unsigned long long)n,

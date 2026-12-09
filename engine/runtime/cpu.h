@@ -45,6 +45,14 @@ extern uint8_t *rt_mem;                    // base of the guest's 4 GiB
 void rt_dispatch(Cpu *c);                  // call the guest function at c->pc
 int rt_hook(Cpu *c, uint32_t site);        // hook site: 0 = run the instruction, 1 = done, 2.. = jump to target k-2
 void game_gfx_lock(Cpu *c);                // hooks.c: patched over the game's graphics lock
+extern uint32_t rt_imm[];                  // patch.c: per imm site (patches.imm_sites), 0 = the game's own constant
+static inline uint32_t rt_fmul_bits(uint32_t a, uint32_t b) {   // float bits a * float bits b
+    float x, y;
+    memcpy(&x, &a, 4), memcpy(&y, &b, 4);
+    x *= y;
+    memcpy(&a, &x, 4);
+    return a;
+}
 void rt_svc(Cpu *c, uint32_t imm, uint32_t pc);
 void rt_udf(Cpu *c, uint32_t pc, const char *why) __attribute__((noreturn));
 void rt_bkpt(Cpu *c, uint32_t imm, uint32_t pc) __attribute__((noreturn));

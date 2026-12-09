@@ -3,7 +3,7 @@
 The plan is `docs/settings/KOPPILE_OWN_ENGINE_PLAN.md`; how the engine is built is `docs/ENGINE_ARCH.md`. Newest
 entries at the bottom of each milestone. Numbers are from the player's 1.1.3 exefs (main build ID d467f5ad…).
 
-**Next run: start with** M5: the F1 menu's other tabs as their features land, and porting the game patches (fps/legacy, creature fixes); shipping the engine in KoppileSetup waits for M7. Done in M5: the engine plays from the old build's game folder (`--game`, its ini and save) and the launcher can start it (`KOPPILE_ENGINE`). Done in M5: the F7 overlay, the F1 menu in the settings.html look with Display and Controls tabs, gamepad navigation, the game paused while it is open (see the M5 entries at the end). Test-pad presses are seconds since the window opened; menu navigation's starting row varies between runs (check
+**Next run: start with** the frame budget (see "Game patches: 60 / 120 FPS the old way" at the end: record Vulkan commands off the game's thread, cheaper NVN procedures), then measure legacy60's game time against wall time; the F1 menu's other tabs as their features land; shipping the engine in KoppileSetup waits for M7. Done in M5: the engine plays from the old build's game folder (`--game`, its ini and save) and the launcher can start it (`KOPPILE_ENGINE`). Done in M5: the F7 overlay, the F1 menu in the settings.html look with Display and Controls tabs, gamepad navigation, the game paused while it is open (see the M5 entries at the end). Test-pad presses are seconds since the window opened; menu navigation's starting row varies between runs (check
 the log, not the expected row). Done in M4: audio, movies, keyboard,
 pads, Koppile.ini remapping, mouse aim, saves both ways, vibration. M4's "30-minute session feels the same" needs the owner (sound, pad
 and mouse feel), so it is listed for them, not blocking. Movies play (see
@@ -836,3 +836,32 @@ difference, share of pixels within 8 / 24 levels, brightness, colour shift; writ
   and `engine/build.py` with MSVC; the package's pipeline only knows the old build's llvm-mingw path), so the page has
   no engine choice yet. That is the M7 switch-over work. Saving through the engine into the old build's folder was
   shown with a copy earlier ("Saves both ways"), not again here.
+
+### Game patches: 60 / 120 FPS the old way (frame_mode=legacy60) (2026-12-08)
+
+- `engine/runtime/patch.c` reads the same `patches/fps60.txt` as the old build (`frame_mode=legacy60` in Koppile.ini;
+  `fps_mode=120` applies the group twice over). Every old word is checked first, one mismatch skips the group.
+  - `main` lines (80): words in memory (the generated code reads literal pools at run time, so writing them works).
+  - `imm` lines (60): constants built into the code. `engine/tools/patches.py imm_sites()` lists them from
+    `patches/*.txt` and gen.py emits, after each site's instruction, a run-time value `rt_imm[k]` (0 = the game's):
+    vmov.f32 #imm takes the new value, movt the new top half, vldr s is multiplied by a factor. gen.py stops if a
+    site is any other instruction; patch.c decodes the constant each site has before setting it.
+  - `swap 1`: presents every 1/60 s (1/120 s at 120: `g_pace_hz` in nvn/exec.c). The F7 overlay's target follows.
+  - `frames 2`: `engine/runtime/frames.c` (new code, from the behaviour written down in docs/research.md and
+    docs/progress.md): a hook on the named tuning value constructor (GA PARAM_CTOR) notes objects; a thread
+    multiplies the integer frame counts (x2 / x4), converts the camera smoothing coefficients, divides the step of
+    animations called through class tables (GA ANIM_CTRL, by `dispatch_override`), and sets the creatures' stuck
+    check to 1/(900 mul^2). Addresses in game_addresses/patches_v1_1_3.h.
+  - Any other `frame_mode` (`interp`, the owner's current one) is not on the engine yet (M6): 30, and the log says so.
+- **Checked:** the group applies whole at 60 and 120 (all 140 old words matched, so the constant decoding is right);
+  11 named frame counts multiplied at the title. Headless (no renderer): 58-59 presents a second at 60, 30.0 at 30.
+  10 of 10 normal boots good after the regeneration (`boots.ps1 -Tag reg60`).
+- **Not good enough yet: speed.** Windowed at 60: 32-38 presents a second; headless at 120: about 50. The game's
+  thread does the game's update and then records the frame's Vulkan commands (about 10 ms at the title), one after the
+  other; and the game's NVN calls cost about 15 ms a frame across threads (`KOPPILE_NVN_PROFILE=1` at 120:
+  ~15,000 BindUniformBuffer and ~15,000 BindBlendState a frame). Recording on its own thread and cheaper NVN
+  procedures are M6's budget work. Below the target rate the game simply runs slow (each step is 1/60 s of game time).
+- **Not measured:** game time against wall time at 60 (leader speed, mission timer, creatures' rests) as
+  docs/progress.md did for the old build. The words are the old build's, but frames.c and the imm path are new code.
+  Measure once the engine holds 60.
+- `[nvn] N presents a second` is logged every 10 s now (for runs nobody watches).

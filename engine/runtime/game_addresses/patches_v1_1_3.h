@@ -12,3 +12,15 @@ GA_ADDR(SPIN_LOCK, 0x10e12b8)
 GA_ADDR(SPIN_UNLOCK, 0x10e138c)
 GA_ADDR(MUTEX_LOCK, 0x10e0738)
 GA_ADDR(MUTEX_UNLOCK, 0x10e0748)
+// 60 FPS (patch.c / frames.c; docs/research.md "Frame rate"): the named tuning value constructor (object in r0), the
+// animation frame controller (frame += rate x step, step in s0), the creatures' stuck-check constant 1/900, and the
+// class tables of the integer named values, the float one and the "type" one
+GA_ADDR(PARAM_CTOR, 0x109a8)
+GA_ADDR(ANIM_CTRL, 0xfcc380)
+GA_ADDR(STUCK_K, 0x40b778)
+GA_ADDR(VT_INT_A, 0x15863c8)
+GA_ADDR(VT_INT_B, 0x1586400)
+GA_ADDR(VT_INT_C, 0x1586470)
+GA_ADDR(VT_INT_D, 0x15878ac)
+GA_ADDR(VT_FLOAT, 0x15878e4)
+GA_ADDR(VT_TYPE, 0x16c4d58)

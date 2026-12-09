@@ -83,6 +83,10 @@ int kernel_start(void);                       // creates the main thread at rtld
 
 // ---- hooks (hooks.c)
 void hooks_init(void);
+int ini_get(const char *key, char *out, size_t n);   // ini.c
+void patch_init(uint32_t main_base);          // patch.c: Koppile's game patch groups, as Koppile.ini asks
+void frames_start(int mul, uint32_t main_base);   // frames.c: 60 / 120 FPS the old way
+void frames_note(uint32_t obj);               // frames.c: a named tuning value was constructed
 
 // ---- IPC (ipc.c)
 uint32_t ipc_connect_port(const char *name, uint32_t *out_handle);

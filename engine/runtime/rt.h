@@ -19,6 +19,8 @@ typedef struct {
 } GameModule;
 extern const GameModule *const koppile_modules[];
 extern const int koppile_module_count;
+extern const uint32_t koppile_imm_sites[];    // main offsets of the patchable constants, in rt_imm order (gen.py)
+extern const int koppile_imm_count;
 
 // ---- memory (memory.c)
 int mem_init(void);                           // reserve the 4 GiB guest space

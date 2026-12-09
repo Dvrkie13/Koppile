@@ -15,6 +15,8 @@ static int g_nflat;
 // No game code linked (the M0 build): no modules.
 __attribute__((weak)) const GameModule *const koppile_modules[1] = {0};
 __attribute__((weak)) const int koppile_module_count = 0;
+__attribute__((weak)) const uint32_t koppile_imm_sites[1] = {0};
+__attribute__((weak)) const int koppile_imm_count = 0;
 
 void dispatch_init(void) {
     for (int i = 0; i < koppile_module_count && g_nflat < 8; i++) {

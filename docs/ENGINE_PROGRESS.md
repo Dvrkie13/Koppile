@@ -3,11 +3,11 @@
 The plan is `docs/settings/KOPPILE_OWN_ENGINE_PLAN.md`; how the engine is built is `docs/ENGINE_ARCH.md`. Newest
 entries at the bottom of each milestone. Numbers are from the player's 1.1.3 exefs (main build ID d467f5ad…).
 
-**Next run: start with** the pink frames in Mission stage 1 (under "Blocked": a rendering bug from M3, not
-interpolation; 4-13% of images while walking, so the owner would see it). Then the ghosting check with the camera
-really turning (the input script has no right stick: add `rstick=` to `runtime/input.c`'s script, or use the landing
-cutscene), then item c's other half, the game thread's `rec` (records packed per command buffer), and M5 item d (F1
-menu leftovers). Done on 2026-12-09: Mission stage 1 interpolated, and 144 / 180 Hz paced evenly (see "Mission stage 1,
+**Next run: start with** the ghosting check with the camera really turning (the input script has no right stick: add
+`rstick=` to `runtime/input.c`'s script, or use the landing cutscene; pick presents outside 3600-3660 on the Mission
+route, where pink frames cluster), then item c's other half, the game thread's `rec` (records packed per command
+buffer), and M5 item d (F1 menu leftovers). The pink frames (under "Blocked") got a second 2-hour pass on 2026-12-09
+and are narrowed to the window copy, cause still open: come back to them with the three experiments listed there. Done on 2026-12-09: Mission stage 1 interpolated, and 144 / 180 Hz paced evenly (see "Mission stage 1,
 and displays that aren't a whole multiple of 30"). Render-thread budget and
 interpolation pacing are done: see "Render-thread budget, and interpolation at 120" at the end (2026-12-09).
 Done in M5: the engine plays from the old build's game folder (`--game`, its ini and save) and the launcher can start it (`KOPPILE_ENGINE`). Done in M5: the F7 overlay, the F1 menu in the settings.html look with Display and Controls tabs, gamepad navigation, the game paused while it is open (see the M5 entries at the end). Test-pad presses are seconds since the window opened; menu navigation's starting row varies between runs (check
@@ -416,7 +416,7 @@ measurements below are right but are about a different draw; kept for the record
 
 ## Blocked
 
-- **Pink frames in Mission stage 1 (found 2026-12-09, open; about 2 hours spent).** While the captain walks, about 4-13%
+- **Pink frames in Mission stage 1 (found 2026-12-09, open; about 4 hours spent over two runs).** While the captain walks, about 4-13%
   of sampled images (every 3rd present dumped, 300 a run) have every colour rotated: (R, G, B) shows as (G, B, R), the
   HUD included (red mushrooms blue, the green floor pink). Runs of 1 to ~7 presents. **Not interpolation:** the same
   with `KOPPILE_INTERP=off` (11-40 of 300), with `KOPPILE_RENDER_THREAD=0` (31 of 300), with uniform-copy dedupe off
@@ -430,9 +430,33 @@ measurements below are right but are about a different draw; kept for the record
     order (2 extra effect sprites only). Uniform data differs: small buffers bound to the scene passes (fragment slot 4,
     +112 bytes, and slot 13, +16) have first row (1, 0, 0, 0) in normal presents and a unit vector (0.394, 0.682,
     -0.616, 0) / 1.38 in the pink one; their other rows match. The trace prints guest memory, so the game wrote that.
-  - **Next:** dump the render targets of a pink present (`KOPPILE_VK_DUMP_RT` takes one present: make it take a list,
-    or trigger it from a colour check) to find the pass that rotates; then read that pass's GLSL for how it uses that
-    row (a hue-rotation axis?). Also check the old SwitchRECOMP build on the same route.
+  - **Second pass (2026-12-09, about 2 more hours; still open).** `KOPPILE_VK_DUMP_RT` now takes a list of presents
+    and `KOPPILE_VK_DUMP_RT_MAX=160` makes the dumps small enough to take 15-40 presents in a row. Findings:
+    - Repro: Mission route plus `115-400:lstick=0/32767`, `KOPPILE_VK_DUMP` on every present 3600-3700: 4-8 pink of
+      101 each run, clustered at about 3610-3650 (the same presents in every run, so tied to what the game is doing,
+      not to GPU timing). Both rotations occur: (G,B,R) and (B,R,G), so 120 or 240 degrees of hue.
+    - **It happens in the last draw, the window copy.** Traced pink present 3626 (`KOPPILE_RENDER_THREAD=0`: with the
+      render thread on, `KOPPILE_VK_TRACE` hangs the game near present 3500, its own bug): the scene target (2a2bce00,
+      R11G11B10F, rt 142 when dumped) is normal; the window image is that target with its channels rotated (per-pixel
+      error 49.8 under (G,B,R), the same as a normal present's 50 under identity). Nothing writes 2a2bce00 between rt
+      142 and the copy (only BIND_UNIFORM_BUFFERS and BARRIER records). The copy is `fs_2b2e3e00`: one
+      `texture()` read written out as is (GLSL in local `build/tmp/fs_2b2e3e00.glsl`), tic 0x19c = the same image,
+      swizzle (R,G,B,ONE), sampler 0x3de. The present path and the dump read the right image. Small bloom targets
+      (156x125, 25x25 R11G11B10F) also come out rotated now and then inside normal presents.
+    - Ruled out with A/B runs (each still pink): sampling through the plain view (the (R,G,B,ONE) swizzle written as
+      IDENTITY); storage usage on colour targets (meant to turn off AMD colour compression, though RDNA3+ compresses
+      storage images too, so weak); the 0x3f format stored as RGBA16F instead of B10G11R11 (one run of 101 clean, the
+      next 8 of 201 pink). Also checked in the code: no pipeline, view or image is ever destroyed (no handle reuse); the
+      skipped `vkCmdBindPipeline` has one call site; descriptor sets are fresh per draw; texture-pool slots are
+      re-registered (to other textures) mostly at loads, and the replay reads them live, but the trace shows the right
+      texture at the copy.
+    - Not explained: why a copy with the right shader, texture and view gives rotated channels. **Next experiments:**
+      (1) capture the copy's *sampled* texture right before that draw (outside a render pass) and the window target
+      right after it, to see whether the input or the draw is what changes; (2) run the old SwitchRECOMP build on the
+      same route (same GPU: AMD RX 9060 XT) to see if it ever does this; (3) the Vulkan validation layer
+      (`VK_LAYER_KHRONOS_validation`, if the SDK is on this PC) for one run over presents 3600-3660.
+    - Debug aids kept: `KOPPILE_VK_DUMP_RT=n[,m...]`, `KOPPILE_VK_DUMP_RT_MAX`; local scripts `build/tmp/ghost/tint.py`
+      (flags pink frame dumps) and `rtcmp.py a b` (per-target mean colour of two presents).
 
 ## M3 step 5: the Story area (2026-12-08)
 

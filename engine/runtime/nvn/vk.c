@@ -1766,11 +1766,10 @@ static void draw(uint32_t mode, int itype, uint32_t first, uint32_t count, uint6
 }
 
 // ================================================================== debug: every target of one frame
-// KOPPILE_VK_DUMP_RT=n: during present n, color target 0 each time the game moves off a target it drew into, as
+// KOPPILE_VK_DUMP_RT=n[,m...]: during presents n, m, color target 0 each time the game moves off a target it drew into, as
 // build/tmp/rt_<n>_<seq>_<w>x<h>_f<nvn format>.ppm (blitted to RGBA8: HDR clamps to 1). Local only: game output.
 #define RT_MAX 256
 #define RT_BUF (256ull << 20)
-static long long g_rt_at = -1;
 static int g_rt_on;
 static Ring g_rt_buf;
 static TexBk *g_rt_scratch;
@@ -1782,9 +1781,11 @@ static void rt_capture(NvnTexture *t) {
     TexBk *b = t ? t->backend : NULL;
     if (!b || b->aspect != VK_IMAGE_ASPECT_COLOR_BIT || b->samples != 1 || g_nrt >= RT_MAX) return;
     if (!(fmt_features(b->fmt) & VK_FORMAT_FEATURE_BLIT_SRC_BIT)) return;
-    // float copy, at most 640 wide (nearest), so NaN and Inf can be told apart from black
+    // float copy, at most 640 (KOPPILE_VK_DUMP_RT_MAX) wide (nearest), so NaN and Inf can be told apart from black
+    static int cap;
+    if (!cap) cap = getenv("KOPPILE_VK_DUMP_RT_MAX") ? atoi(getenv("KOPPILE_VK_DUMP_RT_MAX")) : 640;
     uint32_t w = b->w, h = b->h;
-    while (w > 640 || h > 640) { w = (w + 1) / 2; h = (h + 1) / 2; }
+    while ((int)w > cap || (int)h > cap) { w = (w + 1) / 2; h = (h + 1) / 2; }
     uint64_t need = (uint64_t)w * h * 16;
     if (g_rt_used + need > RT_BUF) return;
     if (!g_rt_buf.buf) make_buffer(&g_rt_buf, RT_BUF, VK_BUFFER_USAGE_TRANSFER_DST_BIT);
@@ -2492,8 +2493,9 @@ void render_present(NvnTexture *tex) {
     for (const char *p = getenv("KOPPILE_VK_TRACE"); p && *p; p = strchr(p, ',') ? strchr(p, ',') + 1 : "")
         if (strtoull(p, NULL, 10) == g_frame_no + 1) g_trace = 1;
     if (g_trace) LOG("[trace] ---- present %llu\n", (unsigned long long)g_frame_no + 1);
-    if (g_rt_at < 0) g_rt_at = getenv("KOPPILE_VK_DUMP_RT") ? atoll(getenv("KOPPILE_VK_DUMP_RT")) : 0;
-    g_rt_on = g_rt_at && (long long)g_frame_no + 1 == g_rt_at;
+    g_rt_on = 0;                                               // KOPPILE_VK_DUMP_RT=n[,m...]
+    for (const char *p = getenv("KOPPILE_VK_DUMP_RT"); p && *p; p = strchr(p, ',') ? strchr(p, ',') + 1 : "")
+        if (strtoull(p, NULL, 10) == g_frame_no + 1) g_rt_on = 1;
     g_rt_draws0 = g_draws;
     if (g_frame_no <= 3 || g_frame_no % 600 == 0)
         LOG("[vk] frame %llu: %llu draws so far (%llu skipped: program %llu, pass %llu, memory %llu, pipeline %llu, topology %llu), "

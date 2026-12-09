@@ -124,6 +124,7 @@ static void image_barrier(VkImage img, VkImageAspectFlags aspect, VkImageLayout 
 }
 
 static void dedupe_reset(void);
+static int g_dyn_ok;
 
 // the frame's command buffer, begun on first use (waits for the frame that last used these resources)
 static VkCommandBuffer cmd(void) {
@@ -158,6 +159,7 @@ static VkCommandBuffer cmd(void) {
             vkCmdWriteTimestamp(f->cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, g_tsq, (uint32_t)(f - fr) * 2);
         }
         f->open = 1;
+        g_dyn_ok = 0;
         dedupe_reset();
     }
     return f->cmd;
@@ -1381,6 +1383,15 @@ static VkDescriptorSet stage_set(Prog *pr, int stage, ShMod *m) {
 
 static void skip(int why) { g_draws_skipped++; g_skip_why[why]++; }
 
+// the dynamic state last set in the open command buffer (cmd() clears g_dyn_ok with each new one)
+typedef struct {
+    VkViewport vp;
+    VkRect2D sc;
+    float bias[3], blendc[4];
+    uint32_t bias_on, cull, front, topo, restart, dtest, dwrite, dcmp, stest, sop[2][4], smask[2][3];
+} Dyn;
+static Dyn g_dyn;
+
 // KOPPILE_VK_PROFILE=1: time per part of draw(), logged with slow presents
 static int g_prof = -1;
 static double g_prof_ms[10];
@@ -1591,49 +1602,79 @@ static void draw(uint32_t mode, int itype, uint32_t first, uint32_t count, uint6
     PROF_MARK(6);
     if (!sets[0] || (pr->fs && !sets[1])) { skip(SKIP_MEM); return; }
     VkCommandBuffer cb = cmd();
-    vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, pl);
+    static VkPipeline last_pl;
+    if (!g_dyn_ok || pl != last_pl) vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, pl);
+    last_pl = pl;
     vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, pr->layout, 0, pr->fs ? 2 : 1, sets, 0, NULL);
     for (int s = 0; s < 32; s++) if (used & (1u << s)) vkCmdBindVertexBuffers(cb, (uint32_t)s, 1, &vbufs[s], &voffs[s]);
     VkDeviceSize zoff = 0;
-    vkCmdBindVertexBuffers(cb, ZERO_BINDING, 1, &g_zero.buf, &zoff);
+    if (!g_dyn_ok) vkCmdBindVertexBuffers(cb, ZERO_BINDING, 1, &g_zero.buf, &zoff);   // (the same for every draw)
     // dynamic state
     float vx = st.vp[0], vy = st.vp[1], vw = st.vp[2], vh = st.vp[3];
     if (vw <= 0) vw = (float)pass.ext.width;
     if (vh == 0) vh = (float)pass.ext.height;
     VkViewport vpt = {vx, vy + vh, vw, -vh, fminf(fmaxf(st.dr[0], 0), 1), fminf(fmaxf(st.dr[1], 0), 1)};
-    vkCmdSetViewport(cb, 0, 1, &vpt);
+    // dynamic state, only what changed since the last draw in this command buffer (g_dyn; ~25 calls a draw were ~1 ms
+    // a frame); every pipeline has all of it dynamic, so it carries across pipeline binds and passes
     VkRect2D sc = scissor_rect();
-    vkCmdSetScissor(cb, 0, 1, &sc);
-    vkCmdSetLineWidth(cb, 1.0f);
-    vkCmdSetDepthBias(cb, st.poly_offset[1], st.poly_offset[2], st.poly_offset[0]);
-    vkCmdSetDepthBiasEnable(cb, (st.poly[3] & 4) != 0);
-    vkCmdSetBlendConstants(cb, st.blendc);
-    vkCmdSetDepthBounds(cb, 0.0f, 1.0f);
-    vkCmdSetDepthBoundsTestEnable(cb, VK_FALSE);
     uint8_t cull = st.poly[0];
     static int nocull = -1;                                    // KOPPILE_VK_NO_CULL=1: never cull (debugging)
     if (nocull < 0) nocull = getenv("KOPPILE_VK_NO_CULL") != NULL;
     if (nocull) cull = 0;
-    vkCmdSetCullMode(cb, cull == 1 ? VK_CULL_MODE_FRONT_BIT : cull == 2 ? VK_CULL_MODE_BACK_BIT : cull == 3 ? VK_CULL_MODE_FRONT_AND_BACK : VK_CULL_MODE_NONE);
     int ccw = st.poly[1] == 1;
-    vkCmdSetFrontFace(cb, (ccw != pr->vkey.flip_y) ? VK_FRONT_FACE_COUNTER_CLOCKWISE : VK_FRONT_FACE_CLOCKWISE);
-    vkCmdSetPrimitiveTopology(cb, quads ? VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST : vt);
-    vkCmdSetPrimitiveRestartEnable(cb, st.prim_restart && !quads && (vt == VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP || vt == VK_PRIMITIVE_TOPOLOGY_LINE_STRIP || vt == VK_PRIMITIVE_TOPOLOGY_TRIANGLE_FAN) && itype >= 0);
     int has_depth = pass.depth != VK_FORMAT_UNDEFINED, has_stencil = pass.stencil != VK_FORMAT_UNDEFINED;
-    vkCmdSetDepthTestEnable(cb, has_depth && st.ds[0]);
-    vkCmdSetDepthWriteEnable(cb, has_depth && st.ds[1]);
-    vkCmdSetDepthCompareOp(cb, compare_fn(st.ds[2]));
-    vkCmdSetStencilTestEnable(cb, has_stencil && st.ds[3]);
     uint32_t ops = st.ds[5] | st.ds[6] << 8 | st.ds[7] << 16;
+    Dyn d;
+    memset(&d, 0, sizeof d);
+    d.vp = vpt;
+    d.sc = sc;
+    memcpy(d.bias, st.poly_offset, sizeof d.bias);
+    d.bias_on = (st.poly[3] & 4) != 0;
+    memcpy(d.blendc, st.blendc, sizeof d.blendc);
+    d.cull = cull == 1 ? VK_CULL_MODE_FRONT_BIT : cull == 2 ? VK_CULL_MODE_BACK_BIT : cull == 3 ? VK_CULL_MODE_FRONT_AND_BACK : VK_CULL_MODE_NONE;
+    d.front = (ccw != pr->vkey.flip_y) ? VK_FRONT_FACE_COUNTER_CLOCKWISE : VK_FRONT_FACE_CLOCKWISE;
+    d.topo = quads ? VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST : vt;
+    d.restart = st.prim_restart && !quads && (vt == VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP || vt == VK_PRIMITIVE_TOPOLOGY_LINE_STRIP || vt == VK_PRIMITIVE_TOPOLOGY_TRIANGLE_FAN) && itype >= 0;
+    d.dtest = has_depth && st.ds[0];
+    d.dwrite = has_depth && st.ds[1];
+    d.dcmp = compare_fn(st.ds[2]);
+    d.stest = has_stencil && st.ds[3];
+    for (int f = 0; f < 2; f++) {
+        uint32_t o = ops >> (12 * f);
+        d.sop[f][0] = stencil_op(o & 0xF), d.sop[f][1] = stencil_op((o >> 8) & 0xF), d.sop[f][2] = stencil_op((o >> 4) & 0xF);
+        d.sop[f][3] = compare_fn(f ? st.ds[4] >> 4 : st.ds[4] & 0xF);
+        d.smask[f][0] = st.st_vmask[f], d.smask[f][1] = st.st_wmask[f], d.smask[f][2] = st.st_ref[f];
+    }
+    int all = !g_dyn_ok;
+#define CHANGED(f) (all || memcmp(&d.f, &g_dyn.f, sizeof d.f))
+    if (all) {                                                 // (constant)
+        vkCmdSetLineWidth(cb, 1.0f);
+        vkCmdSetDepthBounds(cb, 0.0f, 1.0f);
+        vkCmdSetDepthBoundsTestEnable(cb, VK_FALSE);
+    }
+    if (CHANGED(vp)) vkCmdSetViewport(cb, 0, 1, &d.vp);
+    if (CHANGED(sc)) vkCmdSetScissor(cb, 0, 1, &d.sc);
+    if (CHANGED(bias)) vkCmdSetDepthBias(cb, d.bias[1], d.bias[2], d.bias[0]);
+    if (CHANGED(bias_on)) vkCmdSetDepthBiasEnable(cb, d.bias_on);
+    if (CHANGED(blendc)) vkCmdSetBlendConstants(cb, d.blendc);
+    if (CHANGED(cull)) vkCmdSetCullMode(cb, d.cull);
+    if (CHANGED(front)) vkCmdSetFrontFace(cb, d.front);
+    if (CHANGED(topo)) vkCmdSetPrimitiveTopology(cb, d.topo);
+    if (CHANGED(restart)) vkCmdSetPrimitiveRestartEnable(cb, d.restart);
+    if (CHANGED(dtest)) vkCmdSetDepthTestEnable(cb, d.dtest);
+    if (CHANGED(dwrite)) vkCmdSetDepthWriteEnable(cb, d.dwrite);
+    if (CHANGED(dcmp)) vkCmdSetDepthCompareOp(cb, d.dcmp);
+    if (CHANGED(stest)) vkCmdSetStencilTestEnable(cb, d.stest);
     for (int f = 0; f < 2; f++) {
         VkStencilFaceFlags face = f ? VK_STENCIL_FACE_BACK_BIT : VK_STENCIL_FACE_FRONT_BIT;
-        uint32_t o = ops >> (12 * f);
-        vkCmdSetStencilOp(cb, face, stencil_op(o & 0xF), stencil_op((o >> 8) & 0xF), stencil_op((o >> 4) & 0xF),
-                          compare_fn(f ? st.ds[4] >> 4 : st.ds[4] & 0xF));
-        vkCmdSetStencilCompareMask(cb, face, st.st_vmask[f]);
-        vkCmdSetStencilWriteMask(cb, face, st.st_wmask[f]);
-        vkCmdSetStencilReference(cb, face, st.st_ref[f]);
+        if (CHANGED(sop[f])) vkCmdSetStencilOp(cb, face, d.sop[f][0], d.sop[f][1], d.sop[f][2], d.sop[f][3]);
+        if (all || d.smask[f][0] != g_dyn.smask[f][0]) vkCmdSetStencilCompareMask(cb, face, d.smask[f][0]);
+        if (all || d.smask[f][1] != g_dyn.smask[f][1]) vkCmdSetStencilWriteMask(cb, face, d.smask[f][1]);
+        if (all || d.smask[f][2] != g_dyn.smask[f][2]) vkCmdSetStencilReference(cb, face, d.smask[f][2]);
     }
+#undef CHANGED
+    g_dyn = d;
+    g_dyn_ok = 1;
     if (itype >= 0 || quads) {
         vkCmdBindIndexBuffer(cb, fr[cur].ring.buf, ioff, ivt);
         vkCmdDrawIndexed(cb, icount, instances, 0, base_vertex, base_instance);

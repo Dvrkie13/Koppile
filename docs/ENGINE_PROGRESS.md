@@ -1005,3 +1005,40 @@ difference, share of pixels within 8 / 24 levels, brightness, colour shift; writ
   windowed. Variables set with `-Env` stay set for the next run in the same PowerShell call (a `KOPPILE_VK_DUMP` left
   over overwrote a dump once), so give each run every variable it needs or use separate calls.
 
+
+### Mission stage 1, and displays that aren't a whole multiple of 30 (2026-12-09)
+
+- **Mission stage 1 with `frame_mode=interp`** (the Mission route, windowed, `KOPPILE_INTERP_HZ=120`, 2 runs): draws
+  matched **99.9%** (1,125 a frame), the game at 30.0, clock **1.000** (the stage timer running: 1.2 of 7 min at 190 s),
+  120 images a second, gap median 8.26-8.29 ms, **p99 1.22-1.31x**. At 60: p99 1.09-1.12x. So it holds outside the
+  Story area too.
+- **144 Hz was not really even:** 3 in-betweens gave 120 images a second, timed on a 120 grid. A real 144 Hz screen
+  shows that as one image held for 2 vsyncs in every 5 (judder); our hand-off times couldn't show it. Now (exec.c
+  `interp_present`), a display that isn't a whole multiple of the game gets images on a fixed grid of its vsyncs
+  (every k-th one, k as small as the budget allows), each blended at its own place in the frame's window; each grid
+  point is used once, so drift neither skips nor repeats a vsync; the frame's own image is shown only when a point falls
+  on it. 144 Hz at 30: 4 or 5 in-betweens a frame (k = 1, 144 a second) or 2-3 (k = 2, 72 a second). Whole multiples
+  (60, 120, 180, 240) keep the old path. Up to 5 in-betweens now (was 3), so the held-image ring is 16 (was 6).
+- **The budget flickered** at 180 Hz: its per-frame estimate went 4/5/4 (173 changes in 200 s), each flicker one frame
+  at half the images. A change now has to hold: down after 8 frames, up after 60 (interp.c). Then 19 changes, all at
+  loads. The render thread's share of the budget is 80% of the frame now (was the GPU's 85/92%).
+- **The pacing's own try/backoff** (exec.c, every 10 s `[pace]` window): over 1.6x p99 takes one in-between off
+  (windows with a gap over 50 ms are loads or hitches and don't count); one more is tried after 20 s clean, the wait
+  doubling after each failed try up to 480 s; for whole multiples it skips counts that change nothing (180 Hz: 1, 2, 5).
+  Needed because 5 in-betweens at 180 Hz fit the budget's estimate but were late in clumps on this PC (GPU-bound: 0.8 ms
+  waiting for it a present; p99 2.5-2.9x with all 180 images made).
+- **Proven, Mission stage 1, one game at a time** (two at once share the GPU and aren't a fair test):
+
+  | display | settles at | images a second | gap median | p99 | clock | matched |
+  |---|---|---|---|---|---|---|
+  | 60 (simulated) | 1 in-between | 60 | 16.64 ms | 1.09-1.12x | 1.000 | 99.9% |
+  | 120 (simulated) | 3 | 120 | 8.33-8.40 ms | 1.25-1.27x | 1.000 | 99.9% |
+  | 144 (simulated) | 5 when it fits, else 2-3 | 144 / 72 | 7.04 / 13.90 ms | 1.26x / 1.08-1.16x | 1.000 | 99.9% |
+  | 180 (this PC's display) | 2 (5 tried, too uneven here) | 90 | 11.09 ms | 1.14-1.20x | 1.000 | 99.9% |
+
+  Decision (no one to ask tonight): even pacing beats more images. 72 even on a 144 Hz screen (every image 2 vsyncs)
+  instead of 120 that judders; 90 even at 180 instead of 180 in clumps. The retries pick the higher rate on a PC where
+  it fits.
+- **Not checked:** real 144 Hz and 60 Hz screens (the counts are simulated on the 180 Hz FIFO display, timed at hand-off),
+  ghosting with the camera moving (next), the F1 menu with interpolation on. For displays that aren't whole multiples
+  the retry steps by one even when that changes nothing (144: 4 is the same as 3), so a retry there takes one extra wait.

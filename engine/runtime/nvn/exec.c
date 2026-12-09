@@ -216,6 +216,9 @@ void pace_until(uint64_t at) {
     g_sleep_ns += now_ns() - t0;
 }
 
+#define MAX_MIDS 5                 // (a 30 fps game on a 180 Hz display: 5 in-betweens)
+static int g_mid_cap = MAX_MIDS, g_last_made, g_ratio;   // g_ratio: display / game when a whole multiple, else 0   // (the pacing's own try/backoff, below; in-betweens of the last frame)
+
 // Present intervals (KOPPILE_INTERP_LOG period): the median and the 99th percentile of the gaps between images handed
 // to the window, the proof of even pacing.
 void pace_note_present(void) {
@@ -241,11 +244,25 @@ void pace_note_present(void) {
         med > 0 ? p99 / med : 0, mx, g_lag_n ? g_lag_ms / g_lag_n : 0, rep_ns / 1e6, g_extra_ms);
     g_lag_ms = 0, g_lag_n = 0;
     n = 0, t0 = t;
+    // Try/backoff on the pacing itself: a window over 1.6x (images late in clumps: the GPU or the render thread busier
+    // than the budget's estimate; 180 Hz with 5 in-betweens: 2.5x) takes one in-between off; one more is tried after
+    // 20 s clean (the next count that changes anything: 180 Hz takes 1, 2 or 5), and after each failed try the wait
+    // doubles, up to 480 s.
+    static int clean, wait_s = 20, tried;
+    if (g_last_made > 0 && med > 0 && p99 / med > 1.6 && mx < 50) {   // (a gap over 50 ms: a load or a hitch, not them)
+        if (tried) wait_s = wait_s * 2 > 480 ? 480 : wait_s * 2;
+        g_mid_cap = g_last_made - 1, clean = tried = 0;
+        LOG("[pace] uneven with %d in-betweens: %d at most now, one more tried in %d s\n", g_last_made, g_mid_cap, wait_s);
+    } else if (g_mid_cap < MAX_MIDS && (clean += 10) >= wait_s) {
+        do g_mid_cap++; while (g_mid_cap < MAX_MIDS && g_ratio && g_ratio % (g_mid_cap + 1));
+        clean = 0, tried = 1;
+        LOG("[pace] trying %d in-betweens at most\n", g_mid_cap);
+    } else tried = 0;
 }
 
 // Images waiting for their time (frame interpolation): held copies (vk.c render_hold / render_interp), shown in order by
 // the render thread between queue items, so it draws the next frame's lists meanwhile.
-static struct { int slot; uint64_t at; } g_pend[8];
+static struct { int slot; uint64_t at; } g_pend[12];
 double g_lag_ms, rep_ns = 5e6, g_extra_ms;   // the render thread reaching a present after the game made it; one replay's time
 int g_lag_n;
 static int g_npend;
@@ -277,9 +294,9 @@ int pace_due(void) { return g_npend && g_pend[0].at <= now_ns() + 500000; }
 void pace_poll(void) {
     while (g_npend && g_pend[0].at <= now_ns() + 500000) show_first();
 }
-static void pend(int slot, uint64_t at) {   // (g_lk held) 5 waiting at most: vk.c holds 6 images
+static void pend(int slot, uint64_t at) {   // (g_lk held) 9 waiting at most: vk.c holds 16 images (6 written a frame)
     if (slot < 0) return;
-    if (g_npend >= 5) show_first();
+    if (g_npend >= 9) show_first();
     g_pend[g_npend].slot = slot, g_pend[g_npend].at = at, g_npend++;
 }
 // (vk.c render_interp, g_lk held) an in-between is ready: queued at once, so it can go out during the next replay
@@ -292,13 +309,17 @@ void pace_pend(int slot, uint64_t at) { pend(slot, at); }
 // the render thread reaches a present, it grew while the render thread slept for its slots: 79 ms, the game dragged to
 // 16 a second.) Returns false when the frame's own image goes at once (no texture to hold). KOPPILE_INTERP_HZ=<hz>:
 // that refresh rate.
+static uint64_t g_own_at;          // (not a whole multiple) the vsync the frame's own image goes on
 static bool interp_present(NvnTexture *tex, uint64_t frame, bool blend) {
     static double hz_env = -1;
     if (hz_env < 0) hz_env = getenv("KOPPILE_INTERP_HZ") ? atof(getenv("KOPPILE_INTERP_HZ")) : 0;
     double hz = hz_env > 0 ? hz_env : gfx_refresh_hz();
     double game_hz = (double)g_pace_hz / g_present_interval, D = 1e9 / game_hz;
-    int want = (int)(hz / game_hz + 0.25) - 1;   // (144 Hz at 30: 3)
-    if (want > 3) want = 3;
+    int ratio = (int)lround(hz / game_hz), whole = fabs(ratio * game_hz - hz) < 0.02 * hz;
+    // a whole multiple: ratio - 1 (120 Hz at 30: 3); otherwise one on every vsync (144 Hz at 30: 4.8 a frame, so 5)
+    int want = whole ? ratio - 1 : (int)ceil(hz / game_hz - 1e-6);
+    g_ratio = whole ? ratio : 0;
+    if (want > g_mid_cap) want = g_mid_cap;
     int allowed = want < 1 ? 0 : interp_gpu_allowed(want, D / 1e6);
     static int said_want = -1, said_allowed = -1;
     if (want != said_want || allowed != said_allowed)
@@ -308,8 +329,9 @@ static bool interp_present(NvnTexture *tex, uint64_t frame, bool blend) {
     uint64_t s = interp_stamp_of(frame), now = now_ns();
     int own = s ? render_hold(tex) : -1;
     if (own < 0) return false;
-    int made = 0, slots[4];
-    InterpShot shots[4];
+    int made = 0, slots[MAX_MIDS];
+    InterpShot shots[MAX_MIDS];
+    bool own_shown = true;
     if (allowed >= 1 && blend && interp_replays_allowed(frame, g_game_frames, now)) {
         // n: the most in-betweens whose slots the replays reach, and on a display a whole multiple of the game (60,
         // 120, 180, 240 Hz) n + 1 divides it, so every image is on a vsync. E: extra latency for all the images
@@ -321,30 +343,63 @@ static bool interp_present(NvnTexture *tex, uint64_t frame, bool blend) {
         double now_lag = (double)now - (double)s;
         lag = lag < 0 ? now_lag : lag + (now_lag - lag) * 0.05;
         g_lag_ms += now_lag / 1e6, g_lag_n++;
-        int ratio = (int)lround(hz / game_hz), whole = fabs(ratio * game_hz - hz) < 0.02 * hz, n = allowed;
+        int n = allowed, k = 0;
         double needE = 0, r = rep_ns * 1.2, look = lag + 1e6;   // (smoothed: a spike makes one image a little late, not gone)
-        for (; n >= 1; n--) {
-            if (whole && ratio % (n + 1)) continue;
-            needE = 0;
-            for (int m = 1; m <= n; m++) needE = fmax(needE, look + r * m - D * m / (n + 1));
-            if (needE <= D / 2) break;
-        }
+        if (whole)
+            for (; n >= 1; n--) {
+                if (ratio % (n + 1)) continue;
+                needE = 0;
+                for (int m = 1; m <= n; m++) needE = fmax(needE, look + r * m - D * m / (n + 1));
+                if (needE <= D / 2) break;
+            }
+        else   // not a whole multiple: every k-th vsync, k as small as the budget allows (144 Hz: 1, else 2 = 72 a second)
+            for (n = 0, k = 1; k * 1e9 / hz < D; k++) {
+                int c = (int)ceil(D / (k * 1e9 / hz) - 1e-6);
+                if (c > allowed) continue;
+                needE = 0;
+                // (the window's first vsync can be right at its start: the m-th is only (m - 1) Pk in)
+                for (int m = 1; m <= c; m++) needE = fmax(needE, look + r * m - k * 1e9 / hz * (m - 1));
+                if (needE <= D / 2) { n = c; break; }
+            }
         if (n >= 1) {
             if (needE > E) E = needE + 1e6, calm = 0;
             else if (needE < E - 3e6 && ++calm > 120) E = needE + 1e6, calm = 0;
         }
-        for (int m = 1; m <= n; m++) shots[m - 1] = (InterpShot){s + (uint64_t)(E + D * m / (n + 1)), (float)m / (float)(n + 1)};
+        if (whole || n < 1)
+            for (int m = 1; m <= n; m++) shots[m - 1] = (InterpShot){s + (uint64_t)(E + D * m / (n + 1)), (float)m / (float)(n + 1)};
+        else {
+            // images on a fixed grid of vsyncs (g0 + j Pk), each blended at its own place in the frame's window (a, a + D];
+            // each grid point used once (jlast), so windows that drift a little neither skip nor repeat a vsync. The
+            // frame's own image only when a point falls on a + D (otherwise its next point is an in-between already).
+            static double g0, tl;
+            static long long jlast;
+            static int gk;
+            double Pk = k * 1e9 / hz, a = (double)s + E;
+            tl = tl && fabs(a - (tl + D)) < D / 4 ? tl + D + (a - tl - D) * 0.1 : a;   // (the window: smoothed s + E)
+            if (k != gk || !g0 || tl - g0 - (double)jlast * Pk > 2 * D) g0 = tl, jlast = 0, gk = k;
+            int c = 0;
+            own_shown = false;
+            for (long long j = jlast + 1; g0 + j * Pk <= tl + D + 5e5; j++) {
+                double g = g0 + j * Pk, t = (g - tl) / D;
+                jlast = j;
+                if (g >= tl + D - 5e5) { own_shown = true, g_own_at = (uint64_t)g; break; }
+                if (c < n) shots[c++] = (InterpShot){(uint64_t)g, (float)fmax(t, 0.0)};
+            }
+            n = c;
+        }
         uint64_t t0 = now_ns();
         made = n > 0 ? render_interp(tex, own, shots, n, slots) : 0;
         if (made) rep_ns += ((double)(now_ns() - t0) / made - rep_ns) * 0.1;
         g_extra_ms = E / 1e6;
-        int n0 = allowed;
+        int n0 = whole ? allowed : n;   // (not whole: 4 or 5 a frame at 144 is the grid, not lateness)
         while (whole && n0 > 1 && ratio % (n0 + 1)) n0--;
         for (int m = n; m < n0; m++) interp_note_late();      // (the stats line's "late": fewer than the budget allowed)
     }
     (void)slots;   // (each in-between was queued by render_interp as soon as its replay was done: pace_pend)
-    pend(own, s + (uint64_t)(D + g_extra_ms * 1e6));
+    if (own_shown) pend(own, g_own_at ? g_own_at : s + (uint64_t)(D + g_extra_ms * 1e6));
+    g_own_at = 0;
     interp_note_images(made);
+    g_last_made = made;
     return true;
 }
 

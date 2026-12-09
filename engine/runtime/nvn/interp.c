@@ -717,11 +717,20 @@ int interp_gpu_allowed(int mids, double interval_ms) {
     double left = frac * D - game - pres;
     int allowed = left > 0 ? (int)(left / img) : 0;
     if (rcpu >= 0 && img_cpu_ms > 0) {  // (the render thread's)
-        double cleft = frac * D - rcpu;
+        // (80%, not the GPU's 85/92: the render thread also shows every image between its lists; at 180 Hz with 5
+        // in-betweens it was ~95% busy and the images came in clumps, p99 2.9x)
+        double cleft = 0.80 * D - rcpu;
         int c = cleft > 0 ? (int)(cleft / img_cpu_ms) : 0;
         if (c < allowed) allowed = c;
     }
     if (allowed > mids) allowed = mids;
+    {   // a change only once it holds: down after 8 frames, up after 60 (each frame's estimate flickered 4/5 at 180 Hz,
+        // and every flicker was a frame at half the images: p99 2.6x)
+        static int held = -1, away;
+        if (held < 0 || allowed == held) away = 0, held = held < 0 ? allowed : held;
+        else if (++away >= (allowed < held ? 8 : 60)) held = allowed, away = 0;
+        allowed = held > mids ? mids : held;
+    }
     on = allowed;
     if (allowed > 0) { wait = 0; return allowed; }
     if (++wait < wait_for) return 0;

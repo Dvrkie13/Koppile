@@ -2263,9 +2263,9 @@ static void replay(void) {
     st = st_end;
 }
 // Frame interpolation's images wait in a ring of held copies until their time (exec.c shows them between queue
-// items, so the render thread draws the next frame's lists meanwhile). 6: a frame's own image and 3 in-betweens, plus
-// the previous frame's own image still waiting (exec.c shows the oldest at once rather than reuse one waiting).
-#define HOLDS 6
+// items, so the render thread draws the next frame's lists meanwhile). 16: a frame's own image and up to 5 in-betweens,
+// with up to 9 waiting (exec.c shows the oldest at once rather than reuse one waiting).
+#define HOLDS 16
 static TexBk *g_hold[HOLDS], *g_shown;   // g_shown: the held image render_present shows (render_show)
 static int g_hold_next;
 static TexBk *window_bk(NvnTexture *tex) {

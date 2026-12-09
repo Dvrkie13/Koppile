@@ -58,8 +58,9 @@ static void make_buffer(Ring *r, VkDeviceSize size, VkBufferUsageFlags usage) {
     VKC(vkCreateBuffer(V->dev, &bi, NULL, &r->buf));
     VkMemoryRequirements rq;
     vkGetBufferMemoryRequirements(V->dev, r->buf, &rq);
-    r->mem = alloc_mem(rq, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT | VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
-                       VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+    // readbacks (transfer destination only) want cached memory: reading 3.6 MB of uncached BAR memory took 100 ms
+    VkMemoryPropertyFlags hv = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+    r->mem = alloc_mem(rq, usage == VK_BUFFER_USAGE_TRANSFER_DST_BIT ? hv | VK_MEMORY_PROPERTY_HOST_CACHED_BIT : hv | VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, hv);
     VKC(vkBindBufferMemory(V->dev, r->buf, r->mem, 0));
     VKC(vkMapMemory(V->dev, r->mem, 0, VK_WHOLE_SIZE, 0, (void **)&r->ptr));
     r->size = size;
@@ -2393,6 +2394,32 @@ static void slow_frame_log(void) {
     g_walk_ms = 0;
 }
 
+// a window-texture dump read back into `r` (KOPPILE_VK_DUMP): written as build/tmp/frame_<no>.ppm
+static void dump_write(const Ring *r, uint64_t no, uint32_t w, uint32_t h, int bgr) {
+    char path[64];
+    snprintf(path, sizeof path, "build/tmp/frame_%llu.ppm", (unsigned long long)no);
+    FILE *o = fopen(path, "wb");
+    uint64_t np = (uint64_t)w * h;
+    uint8_t *px = malloc(np * 4);                             // (one read of the mapped memory: per-pixel reads took 2.7 s)
+    const char *ss = getenv("KOPPILE_VK_DUMP_STEP");         // every n-th pixel each way: small dumps for long runs
+    uint32_t step = ss && atoi(ss) > 1 ? (uint32_t)atoi(ss) : 1, ow = w / step, oh = h / step;
+    if (o && px) {
+        memcpy(px, r->ptr, np * 4);
+        uint64_t k = 0;
+        for (uint32_t y = 0; y < oh; y++)
+            for (uint32_t x = 0; x < ow; x++, k++) {
+                uint64_t i = (uint64_t)y * step * w + (uint64_t)x * step;
+                uint8_t cr = px[i * 4 + (bgr ? 2 : 0)], cg = px[i * 4 + 1], cb = px[i * 4 + (bgr ? 0 : 2)];
+                px[k * 3] = cr; px[k * 3 + 1] = cg; px[k * 3 + 2] = cb;
+            }
+        fprintf(o, "P6 %u %u 255\n", ow, oh);
+        fwrite(px, 3, (size_t)ow * oh, o);
+        LOG("[vk] saved %s (%ux%u)\n", path, w, h);
+    }
+    if (o) fclose(o);
+    free(px);
+}
+
 void render_present(NvnTexture *tex) {
     if (!start()) return;
     static int log_last = -1;                                  // KOPPILE_VK_LOG_LAST=1: each present's last fragment shader
@@ -2426,23 +2453,30 @@ void render_present(NvnTexture *tex) {
         ui_frame_times(g_walk_ms, g_gpu_ms);
         image_barrier(tg.image, VK_IMAGE_ASPECT_COLOR_BIT, ui_draw(cb, &tg), VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);   // F1 menu, F7 overlay
     }
-    // KOPPILE_VK_DUMP=n[,m...]: the window texture of presents n, m as build/tmp/frame_<n>.ppm (local only: game output)
-    static Ring dump;
+    // KOPPILE_VK_DUMP=n[,m-k...]: the window texture of presents n and m..k as build/tmp/frame_<n>.ppm (local only: game
+    // output). Read back when this frame slot comes round again (its fence already waited), so dumping doesn't
+    // serialise the CPU and GPU: a sync bug that a wait each present hides still shows in the dumps.
+    static Ring dump[FRAMES];
+    static struct { uint64_t no; uint32_t w, h; int bgr; } pend[FRAMES];
+    if (pend[cur].no) dump_write(&dump[cur], pend[cur].no, pend[cur].w, pend[cur].h, pend[cur].bgr), pend[cur].no = 0;
     int dumping = 0;
     const char *dl = getenv("KOPPILE_VK_DUMP");
-    if (dl && b && b->aspect == VK_IMAGE_ASPECT_COLOR_BIT && b->samples == 1) {
-        for (const char *p = dl; *p; ) {
-            if (strtoull(p, NULL, 10) == g_frame_no + 1) dumping = 1;
+    if (dl && b && b->aspect == VK_IMAGE_ASPECT_COLOR_BIT && b->samples == 1 && b->w <= 4096 && b->h <= 4096) {
+        for (const char *p = dl; *p; ) {                      // n, or a range n-m
+            char *e;
+            unsigned long long n0 = strtoull(p, &e, 10), n1 = *e == '-' ? strtoull(e + 1, NULL, 10) : n0;
+            if (g_frame_no + 1 >= n0 && g_frame_no + 1 <= n1) dumping = 1;
             p = strchr(p, ',');
             if (!p) break;
             p++;
         }
     }
     if (dumping) {
-        if (!dump.buf) make_buffer(&dump, 4096ull * 4096 * 4, VK_BUFFER_USAGE_TRANSFER_DST_BIT);
+        if (!dump[cur].buf) make_buffer(&dump[cur], 4096ull * 4096 * 4, VK_BUFFER_USAGE_TRANSFER_DST_BIT);
         VkBufferImageCopy c = {.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, .imageExtent = {b->w, b->h, 1}};
-        if (b->w <= 4096 && b->h <= 4096) vkCmdCopyImageToBuffer(cb, b->img, VK_IMAGE_LAYOUT_GENERAL, dump.buf, 1, &c);
-        else dumping = 0;
+        vkCmdCopyImageToBuffer(cb, b->img, VK_IMAGE_LAYOUT_GENERAL, dump[cur].buf, 1, &c);
+        pend[cur].no = g_frame_no + 1; pend[cur].w = b->w; pend[cur].h = b->h;
+        pend[cur].bgr = b->fmt == VK_FORMAT_B8G8R8A8_UNORM || b->fmt == VK_FORMAT_B8G8R8A8_SRGB;
     }
     if (g_tsq) vkCmdWriteTimestamp(cb, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, g_tsq, (uint32_t)cur * 2 + 1), f->timed = 1;
     VKC(vkEndCommandBuffer(cb));
@@ -2459,29 +2493,8 @@ void render_present(NvnTexture *tex) {
     VkResult r = vkQueueSubmit(V->queue, 1, &si, f->fence);
     if (r != VK_SUCCESS) FATAL("[vk] vkQueueSubmit: %d (frame %llu, %llu draws so far)\n", (int)r, (unsigned long long)g_frame_no, (unsigned long long)g_draws);
     if (idx >= 0) gfx_queue_present(idx, g_rendered[idx & 7]);
-    if (dumping) {
-        VKC(vkWaitForFences(V->dev, 1, &f->fence, VK_TRUE, UINT64_MAX));
-        char path[64];
-        snprintf(path, sizeof path, "build/tmp/frame_%llu.ppm", (unsigned long long)(g_frame_no + 1));
-        FILE *o = fopen(path, "wb");
-        uint64_t np = (uint64_t)b->w * b->h;
-        uint8_t *px = malloc(np * 4);                         // (one read of the mapped memory: per-pixel reads took 2.7 s)
-        if (o && px) {
-            int bgr = b->fmt == VK_FORMAT_B8G8R8A8_UNORM || b->fmt == VK_FORMAT_B8G8R8A8_SRGB;
-            memcpy(px, dump.ptr, np * 4);
-            for (uint64_t i = 0; i < np; i++) {
-                uint8_t r = px[i * 4 + (bgr ? 2 : 0)], g = px[i * 4 + 1], bl = px[i * 4 + (bgr ? 0 : 2)];
-                px[i * 3] = r; px[i * 3 + 1] = g; px[i * 3 + 2] = bl;
-            }
-            fprintf(o, "P6 %u %u 255\n", b->w, b->h);
-            fwrite(px, 3, np, o);
-            LOG("[vk] saved %s (%ux%u, vk format %d)\n", path, b->w, b->h, (int)b->fmt);
-        }
-        if (o) fclose(o);
-        free(px);
-    }
     if (g_rt_on) {
-        if (!dumping) VKC(vkWaitForFences(V->dev, 1, &f->fence, VK_TRUE, UINT64_MAX));
+        VKC(vkWaitForFences(V->dev, 1, &f->fence, VK_TRUE, UINT64_MAX));
         rt_write((unsigned long long)g_frame_no + 1);
         g_rt_on = 0;
     }

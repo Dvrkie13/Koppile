@@ -3,6 +3,7 @@
 // the system clocks are "the steady clock plus an offset" that gives the PC's current time, and the time zone is the
 // PC's local zone. Command numbers and the layouts (clock contexts, calendar time, the shared clock memory) are the
 // public Horizon interfaces (switchbrew-level facts). Commands not listed are logged once and answered with success.
+#include <stdlib.h>
 #include <string.h>
 #include <time.h>
 #include "ipc.h"
@@ -10,7 +11,11 @@
 static const uint8_t g_clock_id[16] = "KoppileSteadyClk";   // the steady clock's source id (any constant)
 
 static int64_t steady_seconds(void) { return (int64_t)(rt_cntvct() / rt_cntfrq()); }
-static int64_t posix_now(void) { return (int64_t)time(NULL); }
+// KOPPILE_TIME_OFFSET=<seconds> moves the game's clock (tests: the title's lighting follows the time of day)
+static int64_t posix_now(void) {
+    const char *o = getenv("KOPPILE_TIME_OFFSET");
+    return (int64_t)time(NULL) + (o ? strtoll(o, NULL, 10) : 0);
+}
 
 // a SystemClockContext: offset, then the steady time point it was taken at (time point, clock id)
 static void clock_context(uint8_t out[0x20]) {

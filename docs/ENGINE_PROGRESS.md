@@ -4,8 +4,8 @@ The plan is `docs/settings/KOPPILE_OWN_ENGINE_PLAN.md`; how the engine is built 
 entries at the bottom of each milestone. Numbers are from the player's 1.1.3 exefs (main build ID d467f5ad…).
 
 **Next run: start with** M7 prep (item e: package the engine in KoppileSetup, generating and building the game code on
-the player's PC, behind a launcher choice). Then come back to the pink frames (under "Blocked"; they also show at
-presents 11003-11014 of a long Mission run, so not only 3600-3660) with the three experiments listed there. Done on
+the player's PC, behind a launcher choice). The pink frames are closed: our dump reader rotated the colours, the game's
+images never were (see "Pink frames: the dump reader, not the engine" at the end of M6). Done on
 2026-12-09 (fourth run): M5 item d, the F1 menu's CRT open / close animation, tab icons, the accent colour picker,
 Motion smoothing / legacy frame rate rows and the Extras tab (see "F1 menu: CRT animation, icons, accent picker,
 Extras" at the end of M5). Done on 2026-12-09 (third run): the ghosting check with the camera
@@ -421,47 +421,8 @@ measurements below are right but are about a different draw; kept for the record
 
 ## Blocked
 
-- **Pink frames in Mission stage 1 (found 2026-12-09, open; about 4 hours spent over two runs).** While the captain walks, about 4-13%
-  of sampled images (every 3rd present dumped, 300 a run) have every colour rotated: (R, G, B) shows as (G, B, R), the
-  HUD included (red mushrooms blue, the green floor pink). Runs of 1 to ~7 presents. **Not interpolation:** the same
-  with `KOPPILE_INTERP=off` (11-40 of 300), with `KOPPILE_RENDER_THREAD=0` (31 of 300), with uniform-copy dedupe off
-  (`KOPPILE_VK_NO_DEDUPE=1`, 40 of 300), and on `koppile_engine_base.exe` from before last night's copy caching (15 of
-  300). Not seen in the Story area runs so far (not sampled there the same way). What is known:
-  - The last pass (`fs_2b2e3e00`) is a plain copy of the 1280x720 R11G11B10F image (fmt 0x3f at 2a2bce00) into the
-    window texture; it reads no uniforms. So the rotation is already in that image, which the HUD is drawn into too.
-  - No 3D texture (colour-grading LUT) is sampled during the stage at all (`KOPPILE_VK_LOG_3D=1`: only the stage
-    page's movie preview). Same last shader in pink and normal presents (`KOPPILE_VK_LOG_LAST=1`). Dump format the same.
-  - A traced pink present (4036, `build/tmp/story/ptr2_0.log`, local) against the one before: the same passes in the same
-    order (2 extra effect sprites only). Uniform data differs: small buffers bound to the scene passes (fragment slot 4,
-    +112 bytes, and slot 13, +16) have first row (1, 0, 0, 0) in normal presents and a unit vector (0.394, 0.682,
-    -0.616, 0) / 1.38 in the pink one; their other rows match. The trace prints guest memory, so the game wrote that.
-  - **Second pass (2026-12-09, about 2 more hours; still open).** `KOPPILE_VK_DUMP_RT` now takes a list of presents
-    and `KOPPILE_VK_DUMP_RT_MAX=160` makes the dumps small enough to take 15-40 presents in a row. Findings:
-    - Repro: Mission route plus `115-400:lstick=0/32767`, `KOPPILE_VK_DUMP` on every present 3600-3700: 4-8 pink of
-      101 each run, clustered at about 3610-3650 (the same presents in every run, so tied to what the game is doing,
-      not to GPU timing). Both rotations occur: (G,B,R) and (B,R,G), so 120 or 240 degrees of hue.
-    - **It happens in the last draw, the window copy.** Traced pink present 3626 (`KOPPILE_RENDER_THREAD=0`: with the
-      render thread on, `KOPPILE_VK_TRACE` hangs the game near present 3500, its own bug): the scene target (2a2bce00,
-      R11G11B10F, rt 142 when dumped) is normal; the window image is that target with its channels rotated (per-pixel
-      error 49.8 under (G,B,R), the same as a normal present's 50 under identity). Nothing writes 2a2bce00 between rt
-      142 and the copy (only BIND_UNIFORM_BUFFERS and BARRIER records). The copy is `fs_2b2e3e00`: one
-      `texture()` read written out as is (GLSL in local `build/tmp/fs_2b2e3e00.glsl`), tic 0x19c = the same image,
-      swizzle (R,G,B,ONE), sampler 0x3de. The present path and the dump read the right image. Small bloom targets
-      (156x125, 25x25 R11G11B10F) also come out rotated now and then inside normal presents.
-    - Ruled out with A/B runs (each still pink): sampling through the plain view (the (R,G,B,ONE) swizzle written as
-      IDENTITY); storage usage on colour targets (meant to turn off AMD colour compression, though RDNA3+ compresses
-      storage images too, so weak); the 0x3f format stored as RGBA16F instead of B10G11R11 (one run of 101 clean, the
-      next 8 of 201 pink). Also checked in the code: no pipeline, view or image is ever destroyed (no handle reuse); the
-      skipped `vkCmdBindPipeline` has one call site; descriptor sets are fresh per draw; texture-pool slots are
-      re-registered (to other textures) mostly at loads, and the replay reads them live, but the trace shows the right
-      texture at the copy.
-    - Not explained: why a copy with the right shader, texture and view gives rotated channels. **Next experiments:**
-      (1) capture the copy's *sampled* texture right before that draw (outside a render pass) and the window target
-      right after it, to see whether the input or the draw is what changes; (2) run the old SwitchRECOMP build on the
-      same route (same GPU: AMD RX 9060 XT) to see if it ever does this; (3) the Vulkan validation layer
-      (`VK_LAYER_KHRONOS_validation`, if the SDK is on this PC) for one run over presents 3600-3660.
-    - Debug aids kept: `KOPPILE_VK_DUMP_RT=n[,m...]`, `KOPPILE_VK_DUMP_RT_MAX`; local scripts `build/tmp/ghost/tint.py`
-      (flags pink frame dumps) and `rtcmp.py a b` (per-target mean colour of two presents).
+- Nothing blocked. The pink frames that were here were never in the game's images: see "Pink frames: the dump reader,
+  not the engine" at the end of M6.
 
 ## M3 step 5: the Story area (2026-12-08)
 
@@ -1187,3 +1148,37 @@ difference, share of pixels within 8 / 24 levels, brightness, colour shift; writ
 - Not done: the render thread's 12.8 ms at legacy 120 from the old measurement was cut to 6.4 ms earlier (see "Render-
   thread budget"); the game thread is the limit at legacy 120 now (`rt_dispatch` 6.4%, `nvn_proc` 4.7%, the game's
   own functions next).
+
+### Pink frames: the dump reader, not the engine (2026-12-09)
+
+The owner saw a green flash on the title at 30 FPS with interpolation off, and the "pink frames" (Blocked) were taken
+to be the same bug. They aren't. **The pink frames were made by the local script that read the dumps.**
+`build/tmp/ppm2png.py`'s `read()` (used by `tint.py`, `rtcmp.py`, `seqdiff.py`, `sheet*.py` and `half.py`) found the
+pixels with `split(maxsplit=4)`, which treats any run of whitespace as the end of the header. When the first pixel's
+red byte was 9-13 or 32, that byte was eaten as well, the data moved by one byte, and the whole image read as
+(G,B,R). Two such bytes gave (B,R,G). The files on disk were right all along: old "pink" frame 4146 starts with
+byte 32 and means (113, 122, 72) read properly, against (121, 72, 112) through the old reader. Frame 4143 starts with
+31 and was never flagged. That explains everything in the old entry: both rotations, the HUD rotated too, clusters at
+the same presents every run (a dark top-left pixel near 32 for a stretch of the walk), and A/B changes in the engine
+that made no difference. It also covers the small bloom targets (`rtcmp.py` used the same reader).
+
+- **Fix:** `read()` now matches the header (`P6 w h maxval` plus exactly one whitespace byte) and slices the data from
+  there (local script, not in git).
+- **Proof:** the old dump folders recounted with the fixed reader: `pinkoff` 0 of 300 (11 before), `pbase` 0 of 300
+  (15), `pink` 0 of 202 (16), `plast` 0 of 300 (19), `p3d` 0 of 300 (22), `pnodd` and `prt0` 0 of 300 each, the
+  120 Hz turning run's 11000-11015 0 of 16 (6). New runs, interpolation off, counted by a separate reader
+  (`build/tmp/tb/tint2.py`, plus `flash2.py`: a present far from both neighbours, per pixel): **title 0 of 2,251
+  presents** (150-2400, windowed) and **0 of 2,251** fullscreen 2560x1440 from a copy of the old build's folder
+  (`--game build\oldsave`, the owner's way); **Mission stage 1 0 of 101 at 3600-3700 and 0 of 101 at 11000-11100**
+  (one 400 s run, both in the stage), plus 0 of 301 at 3500-3800 and 0 of 201 with the old slow readback.
+- **The owner's green flash itself is not reproduced.** Their title scene is warm and autumn-coloured with sun shafts.
+  Ours is always the cool green one (moving the clock by -10, -6, +2 and +6 hours changed nothing; the old build's
+  Day 36 save neither). In their picture the "bad" frame is a depth-of-field-blurred shot, and the green-yellow glow is
+  sunlight through leaves in the sharp one. Neither looks like a channel rotation. Next step: the owner's save (the
+  scene may follow story progress) or a recording of the flash, to see whether it is a real one-frame fault.
+- Engine changes (test aids, off unless set): `KOPPILE_VK_DUMP` takes ranges (`150-2400`) and
+  `KOPPILE_VK_DUMP_STEP=n` (every n-th pixel each way: 230 KB a frame at 4). Dumps are read back when their frame
+  slot comes round again (its fence already waited) instead of waiting each present, and readback buffers are in
+  host-cached memory. Reading uncached BAR memory took 110 ms a present, so a dump run went at 8.5 presents a second
+  and changed the timing it was meant to observe. Now it holds 30. `KOPPILE_TIME_OFFSET=<seconds>` moves the game's
+  clock (time.c).

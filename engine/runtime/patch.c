@@ -111,7 +111,9 @@ static int apply_group(const char *file, const char *group, uint32_t base, int t
     return 1;
 }
 
+void gameclock_start(uint32_t main_base);
 void patch_init(uint32_t main_base) {
+    gameclock_start(main_base);
     char mode[32] = "", fps[16] = "";
     ini_get("frame_mode", mode, sizeof mode);
     ini_get("fps_mode", fps, sizeof fps);
@@ -127,4 +129,33 @@ void patch_init(uint32_t main_base) {
     int times = atoi(fps) >= 120 ? 2 : 1;
     if (!apply_group("patches/fps60.txt", "fps60", main_base, times))
         LOG("[patch] frame_mode=legacy60 but patches/fps60.txt [fps60] was not applied: 30 FPS\n");
+}
+
+// KOPPILE_GAMECLOCK=1: every 5 s, the game's mission timer / day clock (GameTimerMgr: elapsed fraction x minutes)
+// against wall time, to check that game time keeps to real time at any frame rate. A debugging aid.
+static DWORD WINAPI clock_main(void *p) {
+    uint32_t base = (uint32_t)(uintptr_t)p, slot, inst;
+    ULONGLONG t0 = GetTickCount64();
+    float last = -1;
+    ULONGLONG tl = 0;
+    for (;;) {
+        Sleep(5000);
+        memcpy(&slot, rt_mem + base + GA_GAMETIMER_GOT, 4);
+        if (!slot) continue;
+        memcpy(&inst, rt_mem + slot, 4);
+        if (!inst) continue;
+        float frac, mins;
+        memcpy(&frac, rt_mem + inst + 68, 4);
+        memcpy(&mins, rt_mem + inst + 228, 4);
+        float s = frac * mins * 60;
+        ULONGLONG t = GetTickCount64();
+        if (last >= 0 && t > tl)
+            LOG("[clock] %.1f s: game clock %.2f of %.2f min, %.3f game s a real s\n", (t - t0) / 1000.0, frac * mins, mins,
+                (s - last) * 1000.0 / (double)(t - tl));
+        last = s, tl = t;
+    }
+    return 0;
+}
+void gameclock_start(uint32_t main_base) {
+    if (getenv("KOPPILE_GAMECLOCK")) CloseHandle(CreateThread(NULL, 0, clock_main, (void *)(uintptr_t)main_base, 0, NULL));
 }

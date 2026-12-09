@@ -24,3 +24,5 @@ GA_ADDR(VT_INT_C, 0x1586470)
 GA_ADDR(VT_INT_D, 0x15878ac)
 GA_ADDR(VT_FLOAT, 0x15878e4)
 GA_ADDR(VT_TYPE, 0x16c4d58)
+// GameTimerMgr (docs/research.md): the GOT slot of its instance pointer; +68 elapsed fraction, +228 length in minutes
+GA_ADDR(GAMETIMER_GOT, 0x174682c)

@@ -887,3 +887,10 @@ difference, share of pixels within 8 / 24 levels, brightness, colour shift; writ
   **30 of 30 windowed boots good** (`boots.ps1 -Tag rthr -Env KOPPILE_HEADLESS=0`).
 - Not checked: the F1 menu with the render thread (needs key presses into the window while the owner uses the PC);
   120's remaining limit (next: sample again at 120 in the Story area).
+- **Game time = wall time at legacy 60** (`KOPPILE_GAMECLOCK=1` logs GameTimerMgr's clock, elapsed fraction x minutes,
+  every 5 s; instance through the GOT slot GA GAMETIMER_GOT). Story area, day clock (18 min), windowed: at 30,
+  **1.000** game s a real s; at legacy 60 (59.7-60.1 presents a second), **0.990-1.000**. Not measured on the engine:
+  the leader's and creatures' speeds, and 120 (it runs about 70 there, so its clock runs at about 0.6).
+- Sampled again at legacy 120 in the Story area: the render thread records for 12.8 ms a present (120 needs under
+  8.3: `draw` per call, about 7 us for 1,800 draws); the game's thread is about 78% busy, the biggest single item
+  `rec` (each NVN command's record: scattered heap records, about one cache miss each) at 11%.

@@ -32,6 +32,7 @@
 static const GfxVk *V;
 static int g_state;  // 0 not started, 1 on, -1 off (no window / no compiler)
 static uint64_t g_frame_no;
+static const char *g_last_fs;   // the last draw's fragment shader (KOPPILE_VK_LOG_LAST)
 
 // ================================================================== memory
 static uint32_t mem_type(uint32_t bits, VkMemoryPropertyFlags want) {
@@ -956,6 +957,9 @@ static VkDeviceSize table_copy(DdEnt *t, uint64_t gen, Ring *r, uint64_t addr, u
     return off;
 }
 static VkDeviceSize guest_copy(uint64_t addr, uint64_t size, uint64_t pad_to) {
+    static int nodd = -1;                                      // KOPPILE_VK_NO_DEDUPE=1: every copy fresh (debugging)
+    if (nodd < 0) nodd = getenv("KOPPILE_VK_NO_DEDUPE") != NULL;
+    if (nodd) g_dd_gen++;
     return table_copy(g_dd, g_dd_gen, NULL, addr, size, pad_to);
 }
 // vertex data: into the frame's geometry ring (*buf), or the command buffer's ring when that can't be used or is full
@@ -1408,6 +1412,18 @@ static VkDescriptorSet stage_set(Prog *pr, int stage, ShMod *m) {
         if (h && st.tpool && tic < (uint32_t)st.tpool->count) {
             NvnTexEntry *e = &((NvnTexEntry *)st.tpool->entries)[tic];
             if (e->tex) view = sample_view(e->tex, e->has_view ? &e->view : NULL, t->type);
+            static int log3d = -1;                             // KOPPILE_VK_LOG_3D=1: every 3D lookup's texture, once a present
+            if (log3d < 0) log3d = getenv("KOPPILE_VK_LOG_3D") != NULL;
+            static uint64_t said_frame, said_addr;
+            if (log3d && t->type == TEXTYPE_3D && e->tex && (said_frame != g_frame_no || said_addr != e->tex->addr)) {
+                TexBk *b3 = tex_bk(e->tex);
+                said_frame = g_frame_no, said_addr = e->tex->addr;
+                LOG("[3d] present %llu: tic %#x tex id %llu at %08llx %ux%ux%u fmt %#x target %u flags %#x view mask %#x | "
+                    "image 3d %d gpu %d uploaded %d %ux%ux%u\n", (unsigned long long)g_frame_no + 1, tic,
+                    (unsigned long long)e->tex->debug_id, (unsigned long long)e->tex->addr, e->tex->width, e->tex->height,
+                    e->tex->layout.depth, e->tex->format, e->tex->target, e->tex->flags, e->has_view ? e->view.setmask : 0,
+                    b3 ? b3->is3d : -1, b3 ? b3->gpu : -1, b3 ? b3->uploaded : -1, b3 ? b3->w : 0, b3 ? b3->h : 0, b3 ? b3->d : 0);
+            }
         }
         if (h && st.spool && tsc < (uint32_t)st.spool->count) {
             // Maxwell compares only in depth-compare lookups; Vulkan leaves a plain lookup with a compare sampler undefined
@@ -1473,6 +1489,7 @@ static void draw(uint32_t mode, int itype, uint32_t first, uint32_t count, uint6
     Prog *pr = program(st.prog);
     PROF_MARK(0);
     if (g_trace) LOG("[trace]   shaders %s %s\n", pr ? pr->vs->name : "(failed)", pr && pr->fs ? pr->fs->name : "-");
+    if (pr && pr->fs) g_last_fs = pr->fs->name;   // (KOPPILE_VK_LOG_LAST)
     if (g_trace)
         for (int s = 0; s < 2; s++)
             for (int u = 0; u < 18; u++) {
@@ -2377,6 +2394,9 @@ static void slow_frame_log(void) {
 
 void render_present(NvnTexture *tex) {
     if (!start()) return;
+    static int log_last = -1;                                  // KOPPILE_VK_LOG_LAST=1: each present's last fragment shader
+    if (log_last < 0) log_last = getenv("KOPPILE_VK_LOG_LAST") != NULL;
+    if (log_last && !g_shown) LOG("[last] present %llu: fs %s\n", (unsigned long long)g_frame_no + 1, g_last_fs ? g_last_fs : "-");
     double tp0 = now_ms();
     pass_end();
     Frame *f = &fr[cur];

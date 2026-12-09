@@ -3,10 +3,12 @@
 The plan is `docs/settings/KOPPILE_OWN_ENGINE_PLAN.md`; how the engine is built is `docs/ENGINE_ARCH.md`. Newest
 entries at the bottom of each milestone. Numbers are from the player's 1.1.3 exefs (main build ID d467f5ad…).
 
-**Next run: start with** M6 on real hardware-like checks: Mission stage 1 with `frame_mode=interp` (only the Story
-area is proven), a ghosting check with the camera moving (the C-stick or the landing cutscene dumped as a sequence), and
-whether 144 Hz should get 4 in-betweens (it gets 3 now: 120 images on a 144 display). Then item c's other half, the
-game thread's `rec` (records packed per command buffer), and M5 item d (F1 menu leftovers). Render-thread budget and
+**Next run: start with** the pink frames in Mission stage 1 (under "Blocked": a rendering bug from M3, not
+interpolation; 4-13% of images while walking, so the owner would see it). Then the ghosting check with the camera
+really turning (the input script has no right stick: add `rstick=` to `runtime/input.c`'s script, or use the landing
+cutscene), then item c's other half, the game thread's `rec` (records packed per command buffer), and M5 item d (F1
+menu leftovers). Done on 2026-12-09: Mission stage 1 interpolated, and 144 / 180 Hz paced evenly (see "Mission stage 1,
+and displays that aren't a whole multiple of 30"). Render-thread budget and
 interpolation pacing are done: see "Render-thread budget, and interpolation at 120" at the end (2026-12-09).
 Done in M5: the engine plays from the old build's game folder (`--game`, its ini and save) and the launcher can start it (`KOPPILE_ENGINE`). Done in M5: the F7 overlay, the F1 menu in the settings.html look with Display and Controls tabs, gamepad navigation, the game paused while it is open (see the M5 entries at the end). Test-pad presses are seconds since the window opened; menu navigation's starting row varies between runs (check
 the log, not the expected row). Done in M4: audio, movies, keyboard,
@@ -414,7 +416,23 @@ measurements below are right but are about a different draw; kept for the record
 
 ## Blocked
 
-- (nothing)
+- **Pink frames in Mission stage 1 (found 2026-12-09, open; about 2 hours spent).** While the captain walks, about 4-13%
+  of sampled images (every 3rd present dumped, 300 a run) have every colour rotated: (R, G, B) shows as (G, B, R), the
+  HUD included (red mushrooms blue, the green floor pink). Runs of 1 to ~7 presents. **Not interpolation:** the same
+  with `KOPPILE_INTERP=off` (11-40 of 300), with `KOPPILE_RENDER_THREAD=0` (31 of 300), with uniform-copy dedupe off
+  (`KOPPILE_VK_NO_DEDUPE=1`, 40 of 300), and on `koppile_engine_base.exe` from before last night's copy caching (15 of
+  300). Not seen in the Story area runs so far (not sampled there the same way). What is known:
+  - The last pass (`fs_2b2e3e00`) is a plain copy of the 1280x720 R11G11B10F image (fmt 0x3f at 2a2bce00) into the
+    window texture; it reads no uniforms. So the rotation is already in that image, which the HUD is drawn into too.
+  - No 3D texture (colour-grading LUT) is sampled during the stage at all (`KOPPILE_VK_LOG_3D=1`: only the stage
+    page's movie preview). Same last shader in pink and normal presents (`KOPPILE_VK_LOG_LAST=1`). Dump format the same.
+  - A traced pink present (4036, `build/tmp/story/ptr2_0.log`, local) against the one before: the same passes in the same
+    order (2 extra effect sprites only). Uniform data differs: small buffers bound to the scene passes (fragment slot 4,
+    +112 bytes, and slot 13, +16) have first row (1, 0, 0, 0) in normal presents and a unit vector (0.394, 0.682,
+    -0.616, 0) / 1.38 in the pink one; their other rows match. The trace prints guest memory, so the game wrote that.
+  - **Next:** dump the render targets of a pink present (`KOPPILE_VK_DUMP_RT` takes one present: make it take a list,
+    or trigger it from a colour check) to find the pass that rotates; then read that pass's GLSL for how it uses that
+    row (a hue-rotation axis?). Also check the old SwitchRECOMP build on the same route.
 
 ## M3 step 5: the Story area (2026-12-08)
 
@@ -1042,3 +1060,14 @@ difference, share of pixels within 8 / 24 levels, brightness, colour shift; writ
 - **Not checked:** real 144 Hz and 60 Hz screens (the counts are simulated on the 180 Hz FIFO display, timed at hand-off),
   ghosting with the camera moving (next), the F1 menu with interpolation on. For displays that aren't whole multiples
   the retry steps by one even when that changes nothing (144: 4 is the same as 3), so a retry there takes one extra wait.
+
+### Ghosting check with the camera moving (2026-12-09, partly done)
+
+- 12 images in a row at 120 Hz in Mission stage 1 with the captain walking (`lstick` held, `KOPPILE_VK_DUMP`, local
+  `build/tmp/ghost/`): the in-betweens sit between their neighbours with no doubled edges. But the camera only moved a
+  little over those 100 ms, and the first 5 images were pink frames (above, not interpolation's), so this isn't the full
+  check yet. Mean change between images varies (6-25 of 255), worth a look once the pink frames are fixed.
+- Debug aids added (vk.c, all off by default): `KOPPILE_VK_LOG_3D=1` (each 3D-texture lookup once a present),
+  `KOPPILE_VK_LOG_LAST=1` (each present's last fragment shader), `KOPPILE_VK_NO_DEDUPE=1` (every uniform copy fresh).
+  Scripts (local): `build/tmp/ghost/tint.py <dir>` (mean colour per dumped image, flags pink), `sheet2.py`, `half.py`.
+

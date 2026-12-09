@@ -54,7 +54,7 @@ SDL3 is fetched from libsdl-org at a pinned release on the first configure. To b
 | `patches/` | 60 FPS, mouse aim, co-op, quality of life |
 | `launcher/` | Launcher UI and build pipeline (`launcher.html` is the design reference) |
 | `tools/` | Build, extraction and verification scripts |
-| `art/` | Icon and medal (original art) |
+| `art/` | The icon (`icon-flat.svg`, `icon.ico`) and older art (original) |
 | `docs/` | Handoff, progress log, notes |
 
 ## Art

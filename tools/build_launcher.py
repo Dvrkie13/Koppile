@@ -6,7 +6,7 @@ Needs Microsoft's WebView2 SDK (the NuGet package Microsoft.Web.WebView2, unpack
 build/deps/webview2). The exe holds no game code or data. It finds launcher/launcher.html and tools/ by looking upwards
 from where it is.
 """
-import argparse, glob, os, struct, subprocess, sys
+import argparse, glob, os, shutil, subprocess, sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -32,8 +32,7 @@ def vs_env():
 
 
 def icon(out):
-    png = open(os.path.join(ROOT, 'art', 'icon-256.png'), 'rb').read()      # our own icon, as an .ico holding the PNG
-    with open(os.path.join(out, 'icon.ico'), 'wb') as f: f.write(struct.pack('<HHHBBBBHHII', 0, 1, 1, 0, 0, 0, 0, 1, 32, len(png), 22) + png)
+    shutil.copy(os.path.join(ROOT, 'art', 'icon.ico'), os.path.join(out, 'icon.ico'))      # our own icon, 16 to 256 px (tools/make_icon.py)
     with open(os.path.join(out, 'launcher.rc'), 'w') as f: f.write('1 ICON "icon.ico"\n')
 
 

@@ -165,6 +165,7 @@ uint64_t backend_seq(void);                    // the render queue position now 
 int backend_wait(uint64_t seq, uint64_t timeout_ns);   // until that position is drawn: 0 already, 1 waited, 2 timed out
 void render_execute(uint32_t handle);
 void render_present(NvnTexture *tex);
+void render_geo_next(void);   // (render thread) after a game frame and its in-betweens: the next frame's geometry ring
 struct InterpShot;
 // frame interpolation: n in-betweens of the frame in tex, each into a held copy (slots); own: its own image, held first
 int render_interp(NvnTexture *tex, int own, const struct InterpShot *shots, int n, int *slots);

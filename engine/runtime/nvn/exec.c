@@ -250,12 +250,14 @@ double g_lag_ms, rep_ns = 5e6, g_extra_ms;   // the render thread reaching a pre
 int g_lag_n;
 static int g_npend;
 static void show_first(void) {
-    static long trace = -1;   // KOPPILE_PACE_TRACE=<n>: log the first n shows (slot, how late, queue length)
+    static long trace = -1, from;   // KOPPILE_PACE_TRACE=<n>: log the first n shows (slot, how late, queue length)
     if (trace < 0) trace = getenv("KOPPILE_PACE_TRACE") ? atol(getenv("KOPPILE_PACE_TRACE")) : 0;
-    if (trace > 0 && g_presents > 3000) {
+    if (!from) from = getenv("KOPPILE_PACE_TRACE_FROM") ? atol(getenv("KOPPILE_PACE_TRACE_FROM")) : 3000;   // (after that present)
+    if (trace > 0 && (long)g_presents > from) {
         trace--;
-        LOG("[pace] show slot %d: %+.2f ms late, %d waiting, queue %llu items\n", g_pend[0].slot,
-            ((double)now_ns() - (double)g_pend[0].at) / 1e6, g_npend, (unsigned long long)(g_pushed - g_done));
+        LOG("[pace] show slot %d: %+.2f ms late, %d waiting, queue %llu items, present %llu\n", g_pend[0].slot,
+            ((double)now_ns() - (double)g_pend[0].at) / 1e6, g_npend, (unsigned long long)(g_pushed - g_done),
+            (unsigned long long)g_presents);
     }
     pace_until(g_pend[0].at);
     pace_note_present();
@@ -280,6 +282,9 @@ static void pend(int slot, uint64_t at) {   // (g_lk held) 5 waiting at most: vk
     if (g_npend >= 5) show_first();
     g_pend[g_npend].slot = slot, g_pend[g_npend].at = at, g_npend++;
 }
+// (vk.c render_interp, g_lk held) an in-between is ready: queued at once, so it can go out during the next replay
+// (queued after all of them, the first of 3 at 120 Hz was ~5 ms late: its slot comes before the third replay ends)
+void pace_pend(int slot, uint64_t at) { pend(slot, at); }
 
 // Frame interpolation at this present (render thread, after the frame's lists, g_lk held): how many in-betweens the
 // display and the budget allow, and when each image goes to the window: one game frame behind the game's present (s),
@@ -337,7 +342,7 @@ static bool interp_present(NvnTexture *tex, uint64_t frame, bool blend) {
         while (whole && n0 > 1 && ratio % (n0 + 1)) n0--;
         for (int m = n; m < n0; m++) interp_note_late();      // (the stats line's "late": fewer than the budget allowed)
     }
-    for (int m = 0; m < made; m++) pend(slots[m], shots[m].at);
+    (void)slots;   // (each in-between was queued by render_interp as soon as its replay was done: pace_pend)
     pend(own, s + (uint64_t)(D + g_extra_ms * 1e6));
     interp_note_images(made);
     return true;
@@ -355,6 +360,7 @@ static void run_present(NvnTexture *tex, uint64_t frame) {
         interp_frame_rotate();
         if (want != INTERP_OFF) interp_log_stats();
     }
+    render_geo_next();
     uint64_t n = ++g_presents;
     {   // KOPPILE_PEEK=<hex address>: log the guest word there whenever a present finds it changed (a debugging aid)
         static uint32_t peek = 1, last;

@@ -76,11 +76,13 @@ typedef struct {
     int open;
     int timed;   // both GPU timestamps were recorded
     int kind;    // what was submitted: 0 the game's frame, 1 an in-between (interp.c), 2 the game's image put back
+    uint64_t subno;   // the number of its last submission (g_submits)
 } Frame;
 static Frame fr[FRAMES];
 static int cur;
 static VkSemaphore g_rendered[8];
 static int g_ring_full;
+static uint64_t g_submits;   // submissions so far
 
 static VkCommandBuffer cmd(void);
 static int g_trace;  // KOPPILE_VK_TRACE=n[,m...]: log every command of presents n, m
@@ -94,6 +96,13 @@ double pace_gpu_frame_ms(void) { return g_game_gpu_ms; }
 static int g_frame_kind;    // Frame.kind of what is being recorded now
 
 // `size` bytes in the frame's ring, aligned; returns the offset (UINT64_MAX when the ring is full: the draw is dropped)
+static VkDeviceSize ring_alloc_in(Ring *r, VkDeviceSize size, VkDeviceSize align, void **ptr) {
+    VkDeviceSize off = (r->used + align - 1) & ~(align - 1);
+    if (off + size > r->size) return UINT64_MAX;
+    r->used = off + size;
+    *ptr = r->ptr + off;
+    return off;
+}
 static VkDeviceSize ring_alloc(VkDeviceSize size, VkDeviceSize align, void **ptr) {
     Ring *r = &fr[cur].ring;
     VkDeviceSize off = (r->used + align - 1) & ~(align - 1);
@@ -906,20 +915,32 @@ static VkRect2D scissor_rect(void) {
 // ================================================================== guest data for a draw
 // Per frame, guest ranges already copied (vertex / index / constant data): address and size -> ring offset
 #define DD_N 8192
-static struct { uint64_t addr, size, pad, off; uint64_t gen; } g_dd[DD_N];
+typedef struct { uint64_t addr, size, pad, off; uint64_t gen; } DdEnt;
+static DdEnt g_dd[DD_N], g_gd[DD_N];   // g_dd: the command buffer's ring; g_gd: the game frame's geometry (geo_copy)
 static uint64_t g_dd_gen = 1;
 static void dedupe_reset(void) { g_dd_gen++; }
 
+// Vertices and indices go into a geometry ring that lasts a whole game frame (3 in turn), shared by the frame's own
+// draws and frame interpolation's replays of it: a replay copies no geometry (it was ~2.8 ms of each), and draws the
+// frame's own (the game may already be writing the next one's). render_geo_next starts a frame's ring; it is reused
+// only once the GPU has done the last submission that could read it, else that frame copies into the ring as before.
+#define GEO_N 3
+#define GEO_SIZE (64ull << 20)
+static Ring g_geo[GEO_N];
+static uint64_t g_geo_last[GEO_N];   // the last submission that may read each
+static int g_geo_cur, g_geo_ok;
+static uint64_t g_geo_gen = 1;
+
 static uint64_t g_copy_bytes, g_vtx_bytes, g_idx_bytes;   // copied into the ring (KOPPILE_VK_PROFILE's line)
-static VkDeviceSize guest_copy(uint64_t addr, uint64_t size, uint64_t pad_to) {
+static VkDeviceSize table_copy(DdEnt *t, uint64_t gen, Ring *r, uint64_t addr, uint64_t size, uint64_t pad_to) {
     if (pad_to < size) pad_to = size;
     uint32_t h = (uint32_t)((addr * 0x9E3779B97F4A7C15ull) >> 51) & (DD_N - 1);
     for (int k = 0; k < 8; k++) {
         uint32_t i = (h + k) & (DD_N - 1);
-        if (g_dd[i].gen == g_dd_gen && g_dd[i].addr == addr && g_dd[i].size >= size && g_dd[i].pad >= pad_to) return g_dd[i].off;
+        if (t[i].gen == gen && t[i].addr == addr && t[i].size >= size && t[i].pad >= pad_to) return t[i].off;
     }
     void *p;
-    VkDeviceSize off = ring_alloc(pad_to, 256, &p);
+    VkDeviceSize off = r ? ring_alloc_in(r, pad_to, 256, &p) : ring_alloc(pad_to, 256, &p);
     if (off == UINT64_MAX) return off;
     if (addr && addr + size <= 0x100000000ull) memcpy(p, rt_mem + addr, size);
     else size = 0;
@@ -927,32 +948,74 @@ static VkDeviceSize guest_copy(uint64_t addr, uint64_t size, uint64_t pad_to) {
     g_copy_bytes += pad_to;
     for (int k = 0; k < 8; k++) {
         uint32_t i = (h + k) & (DD_N - 1);
-        if (g_dd[i].gen != g_dd_gen || k == 7) {
-            g_dd[i].addr = addr; g_dd[i].size = size; g_dd[i].pad = pad_to; g_dd[i].off = off; g_dd[i].gen = g_dd_gen;
+        if (t[i].gen != gen || k == 7) {
+            t[i].addr = addr; t[i].size = size; t[i].pad = pad_to; t[i].off = off; t[i].gen = gen;
             break;
         }
     }
     return off;
+}
+static VkDeviceSize guest_copy(uint64_t addr, uint64_t size, uint64_t pad_to) {
+    return table_copy(g_dd, g_dd_gen, NULL, addr, size, pad_to);
+}
+// vertex data: into the frame's geometry ring (*buf), or the command buffer's ring when that can't be used or is full
+static VkDeviceSize geo_copy(uint64_t addr, uint64_t size, uint64_t pad_to, VkBuffer *buf) {
+    if (g_geo_ok) {
+        VkDeviceSize off = table_copy(g_gd, g_geo_gen, &g_geo[g_geo_cur], addr, size, pad_to);
+        if (off != UINT64_MAX) { *buf = g_geo[g_geo_cur].buf; return off; }
+    }
+    *buf = fr[cur].ring.buf;
+    return guest_copy(addr, size, pad_to);
+}
+// (render thread) waits until the GPU has done submission k; 0 when it isn't submitted yet
+static int submission_done(uint64_t k) {
+    if (!k) return 1;
+    if (k > g_submits) return 0;
+    for (int i = 0; i < FRAMES; i++)
+        if (fr[i].subno == k && !fr[i].open) {                 // (open again: cmd() waited for it before)
+            double t0 = now_ms();
+            VKC(vkWaitForFences(V->dev, 1, &fr[i].fence, VK_TRUE, UINT64_MAX));
+            g_wait_total_ms += now_ms() - t0;
+        }
+    return 1;                                                  // (its slot was reused since: done)
+}
+// (exec.c, after a game frame's present and its in-betweens) the next game frame's geometry ring
+void render_geo_next(void) {
+    if (g_state != 1) return;
+    g_geo_last[g_geo_cur] = g_submits + (fr[cur].open ? 1 : 0);
+    g_geo_cur = (g_geo_cur + 1) % GEO_N;
+    g_geo[g_geo_cur].used = 0;
+    g_geo_gen++;
+    g_geo_ok = submission_done(g_geo_last[g_geo_cur]);
+    static int told;
+    if (!g_geo_ok && told++ < 4) LOG("[vk] geometry ring %d still in an unsubmitted command buffer: this frame copies as before\n", g_geo_cur);
 }
 
 // Indices (u16 / u32) into the ring with their lowest and highest vertex (restarts left out), once a frame per
 // (address, count, type, restart): the guest's indices are read once, in the same pass as the copy. Reading them was
 // the cost (cold memory), not writing the ring.
 #define IX_N 4096
-static struct { uint64_t addr, gen, off; uint32_t count, type, mn, mx; } g_ix[IX_N];
-static VkDeviceSize index_copy(uint64_t addr, uint32_t count, int itype, int restart, uint32_t *mn, uint32_t *mx) {
-    uint32_t type = (uint32_t)itype | (uint32_t)restart << 4;
+static struct { uint64_t addr, gen, off; uint32_t count, type, mn, mx; VkBuffer buf; } g_ix[IX_N];
+static VkDeviceSize index_copy(uint64_t addr, uint32_t count, int itype, int restart, uint32_t *mn, uint32_t *mx, VkBuffer *buf) {
+    uint32_t type = (uint32_t)itype | (uint32_t)restart << 4 | (uint32_t)g_geo_ok << 5;
+    uint64_t gen = g_geo_ok ? g_geo_gen : g_dd_gen;           // (type tells the two generations apart)
     uint32_t h = (uint32_t)(((addr ^ (uint64_t)count << 32) * 0x9E3779B97F4A7C15ull) >> 52) & (IX_N - 1);
     for (int k = 0; k < 4; k++) {
         uint32_t i = (h + k) & (IX_N - 1);
-        if (g_ix[i].gen == g_dd_gen && g_ix[i].addr == addr && g_ix[i].count == count && g_ix[i].type == type) {
-            *mn = g_ix[i].mn, *mx = g_ix[i].mx;
+        if (g_ix[i].gen == gen && g_ix[i].addr == addr && g_ix[i].count == count && g_ix[i].type == type) {
+            *mn = g_ix[i].mn, *mx = g_ix[i].mx, *buf = g_ix[i].buf;
             return g_ix[i].off;
         }
     }
     uint64_t sz = (uint64_t)count << itype;
     void *p;
-    VkDeviceSize off = ring_alloc((sz + 3) & ~3ull, 256, &p);
+    VkDeviceSize off = g_geo_ok ? ring_alloc_in(&g_geo[g_geo_cur], (sz + 3) & ~3ull, 256, &p) : UINT64_MAX;
+    *buf = g_geo[g_geo_cur].buf;
+    if (off == UINT64_MAX) {                                   // (the geometry ring is full or can't be used)
+        type &= ~(1u << 5), gen = g_dd_gen;
+        off = ring_alloc((sz + 3) & ~3ull, 256, &p);
+        *buf = fr[cur].ring.buf;
+    }
     if (off == UINT64_MAX) return off;
     g_copy_bytes += (sz + 3) & ~3ull;
     uint32_t lo = UINT32_MAX, hi = 0;
@@ -978,8 +1041,8 @@ static VkDeviceSize index_copy(uint64_t addr, uint32_t count, int itype, int res
         }
     }
     uint32_t i = h;                                            // (the first free of the 4, else the first)
-    for (int k = 0; k < 4; k++) if (g_ix[(h + k) & (IX_N - 1)].gen != g_dd_gen) { i = (h + k) & (IX_N - 1); break; }
-    g_ix[i].addr = addr, g_ix[i].gen = g_dd_gen, g_ix[i].off = off, g_ix[i].count = count, g_ix[i].type = type;
+    for (int k = 0; k < 4; k++) if (g_ix[(h + k) & (IX_N - 1)].gen != gen) { i = (h + k) & (IX_N - 1); break; }
+    g_ix[i].addr = addr, g_ix[i].gen = gen, g_ix[i].off = off, g_ix[i].count = count, g_ix[i].type = type, g_ix[i].buf = *buf;
     g_ix[i].mn = *mn = lo, g_ix[i].mx = *mx = hi;
     return off;
 }
@@ -1470,6 +1533,7 @@ static void draw(uint32_t mode, int itype, uint32_t first, uint32_t count, uint6
     // indices (into the ring as u16 / u32; quads become triangle lists)
     VkIndexType ivt = VK_INDEX_TYPE_UINT32;
     VkDeviceSize ioff = 0;
+    VkBuffer ibufv = fr[cur].ring.buf;
     uint32_t icount = count, maxv = first + count;
     uint64_t cbi = g_copy_bytes;
     if (itype >= 1 && !quads) {
@@ -1478,7 +1542,7 @@ static void draw(uint32_t mode, int itype, uint32_t first, uint32_t count, uint6
         uint64_t sz = (uint64_t)count << itype;
         if (ibuf + sz > 0x100000000ull) { skip(SKIP_MEM); return; }
         uint32_t mn, mx;
-        ioff = index_copy(ibuf, count, itype, st.prim_restart != 0, &mn, &mx);
+        ioff = index_copy(ibuf, count, itype, st.prim_restart != 0, &mn, &mx, &ibufv);
         if (ioff == UINT64_MAX) { skip(SKIP_MEM); return; }
         ivt = itype == 1 ? VK_INDEX_TYPE_UINT16 : VK_INDEX_TYPE_UINT32;
         if (mn > mx) mn = mx = 0;                              // (only restarts)
@@ -1542,9 +1606,8 @@ static void draw(uint32_t mode, int itype, uint32_t first, uint32_t count, uint6
         uint64_t need = k.divisor[s] ? (uint64_t)(base_instance + instances) * k.stride[s] + 64 : (uint64_t)maxv * k.stride[s] + 64;
         if (!k.stride[s]) need = 256;
         if (r.size && need > r.size) need = r.size;
-        VkDeviceSize off = guest_copy(r.addr, r.addr ? need : 0, need);
+        VkDeviceSize off = geo_copy(r.addr, r.addr ? need : 0, need, &vbufs[s]);
         if (off == UINT64_MAX) { skip(SKIP_MEM); return; }
-        vbufs[s] = fr[cur].ring.buf;
         voffs[s] = off;
     }
     g_vtx_bytes += g_copy_bytes - cb0;
@@ -1676,7 +1739,7 @@ static void draw(uint32_t mode, int itype, uint32_t first, uint32_t count, uint6
     g_dyn = d;
     g_dyn_ok = 1;
     if (itype >= 0 || quads) {
-        vkCmdBindIndexBuffer(cb, fr[cur].ring.buf, ioff, ivt);
+        vkCmdBindIndexBuffer(cb, ibufv, ioff, ivt);
         vkCmdDrawIndexed(cb, icount, instances, 0, base_vertex, base_instance);
     } else {
         vkCmdDraw(cb, count, instances, first, base_instance);
@@ -2040,6 +2103,9 @@ static void exec_rec(const CmdRec *r) {
     }
 }
 
+int pace_due(void);   // exec.c
+void pace_poll(void);
+void pace_pend(int slot, uint64_t at);
 static void walk(uint32_t at, int depth) {
     for (int n = 0; n < 1 << 22 && at; n++) {
         const CmdRec *r = nvn_rec_at(at);
@@ -2055,7 +2121,15 @@ static void walk(uint32_t at, int depth) {
                     walk((uint32_t)h, depth + 1);
                 }
             break;
-        default: exec_rec(r);
+        default:
+            exec_rec(r);
+            // a held image (frame interpolation) due now goes out between draws: a list can take several ms, and
+            // checking only between lists left ~1 image in 4 at 120 Hz up to 10 ms late
+            if ((r->op == CMD_DRAW_ARRAYS || r->op == CMD_DRAW_ELEMENTS) && pace_due()) {
+                __typeof__(st) keep = st;
+                pace_poll();
+                st = keep;
+            }
         }
         at += 8;
     }
@@ -2096,6 +2170,8 @@ static int start(void) {
                                              VK_BUFFER_USAGE_INDEX_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT |
                                              VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
     }
+    for (int i = 0; i < GEO_N; i++) make_buffer(&g_geo[i], GEO_SIZE, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT);
+    g_geo_ok = 1;
     VkSemaphoreCreateInfo sci = {.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
     for (int i = 0; i < 8; i++) VKC(vkCreateSemaphore(V->dev, &sci, NULL, &g_rendered[i]));
     make_buffer(&g_zero, 1 << 16, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT);
@@ -2153,6 +2229,7 @@ static void submit(int kind) {
     VKC(vkEndCommandBuffer(f->cmd));
     f->open = 0;
     f->kind = kind;
+    f->subno = ++g_submits;
     VkSubmitInfo si = {.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO, .commandBufferCount = 1, .pCommandBuffers = &f->cmd};
     VKC(vkQueueSubmit(V->queue, 1, &si, f->fence));
     cur = (cur + 1) % FRAMES;
@@ -2242,6 +2319,7 @@ int render_interp(NvnTexture *tex, int own, const InterpShot *shots, int n, int 
             copy_color(b, h);
             submit(1);                                         // (its GPU time: an in-between's, for the budget)
             slots[made++] = i;
+            pace_pend(i, shots[m].at);
         }
         interp_replay_unlock();
     }
@@ -2356,6 +2434,7 @@ void render_present(NvnTexture *tex) {
         si.waitSemaphoreCount = 1; si.pWaitSemaphores = &f->acquired; si.pWaitDstStageMask = &ws;
         si.signalSemaphoreCount = 1; si.pSignalSemaphores = &g_rendered[idx & 7];
     }
+    f->subno = ++g_submits;
     VkResult r = vkQueueSubmit(V->queue, 1, &si, f->fence);
     if (r != VK_SUCCESS) FATAL("[vk] vkQueueSubmit: %d (frame %llu, %llu draws so far)\n", (int)r, (unsigned long long)g_frame_no, (unsigned long long)g_draws);
     if (idx >= 0) gfx_queue_present(idx, g_rendered[idx & 7]);

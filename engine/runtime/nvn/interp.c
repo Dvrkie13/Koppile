@@ -38,6 +38,7 @@
 //   KOPPILE_INTERP_HALFWAY=0        switched values (whole numbers, discontinuities) show this frame's at once
 //   KOPPILE_INTERP_UNIFY=0          draws reading the same uniforms decide apart (default: one decision per buffer)
 //   KOPPILE_INTERP_ORDER_CHECK=0    pairs by occurrence (more than 64 draws of a key) unchecked
+//   KOPPILE_INTERP_CROWD=0          more than 64 draws of a key: by identity, then occurrence (before pair_crowd)
 //   KOPPILE_INTERP_GEO_COPY=0       replays read the per-frame geometry in place (renderer.m iv_geometry)
 //   research: KOPPILE_INTERP_LOG_SPLITS=1 logs each buffer decided apart (before KOPPILE_INTERP_UNIFY joins them)
 //   research: KOPPILE_INTERP_LOG_MOVES=<d> [_FROM=<frame>] logs uniform buffers whose elements moved more than d in one
@@ -138,6 +139,14 @@ static uint32_t next_occ(uint64_t key) {
     }
     return 0;
 }
+static uint32_t key_count(uint64_t key) {  // draws of the key so far this frame
+    uint32_t h = (uint32_t)(key * 0x9E3779B97F4A7C15ull >> (64 - HBITS));
+    for (int i = 0; i < (1 << HBITS); i++, h = (h + 1) & ((1 << HBITS) - 1)) {
+        if (occ_keys[h] == key) return occ_cnt[h];
+        if (!occ_keys[h]) return 0;
+    }
+    return 0;
+}
 // Object identity (Dusklight keys interpolation by the address of an object's own matrix storage). The game double-
 // buffers each object's uniform blocks by frame parity: a draw's per-object buffers (vertex stage, slots 2 and up) sit
 // at the same guest addresses as that object's draw two frames earlier, never the frame before (measured in Mabe
@@ -223,7 +232,7 @@ static bool history_reset;  // a forced cut (a level change, a resize): the obje
 // How far apart two draws' objects are: the per-object uniforms (vertex stage, slots 2 and up: the model matrix, the
 // bones). The shared buffers (slots 0, 1: the pass, the camera) say nothing about the object and their unwritten tails
 // hold leftovers that differ from frame to frame (HUD quads: -3e38, 255, 1268 in slot 0's last rows).
-static float draw_distance(const DrawRec *d, const DrawRec *p) {
+static float draw_distance(const DrawRec *d, const DrawRec *p, float lim) {  // (stops counting once past lim)
     float dist = 0;
     for (uint32_t i = 0; i < d->ncb && i < p->ncb; i++) {
         const CbRec *cc = &cur->cbs[d->first_cb + i], *pc = &prev->cbs[p->first_cb + i];
@@ -231,9 +240,11 @@ static float draw_distance(const DrawRec *d, const DrawRec *p) {
         if (cc->stage != 0 || cc->slot < 2) continue;
         const float *a = (const float *)(prev->bytes + pc->off), *b = (const float *)(cur->bytes + cc->off);
         if (!memcmp(a, b, cc->used)) continue;
-        for (uint32_t q = 0; q < cc->used / 4; q++)
+        for (uint32_t q = 0; q < cc->used / 4; q++) {
             if (blendable(a[q], b[q])) dist += fabsf(b[q] - a[q]);
             else if (a[q] != b[q]) dist += 1;  // (an integer / flag changed: another object)
+            if (dist > lim) return dist;
+        }
     }
     return dist;
 }
@@ -276,24 +287,179 @@ static int order_check = -1;  // KOPPILE_INTERP_ORDER_CHECK=0: occurrence pairs 
 static int32_t *p_match;  // per draw of this frame: its previous-frame draw (-1: none; -2: UI; -3: just appeared - not blended)
 static uint64_t st_id_pairs, st_content_pairs, st_new_objects, s_id_pairs, s_content_pairs, s_new_objects, s_class_snaps, s_toggled, s_integral, s_wraps, s_discont, s_split, s_reused, s_onoff;  // (stats)
 static uint32_t *p_order; static uint32_t p_order_cap;
+static uint8_t *p_how;  // per draw of this frame: how match_all paired it ('i' object, 'c' content, 'o' order, 'n' new, 'u' UI)
 static int order_cmp(const void *a, const void *b) {
     const DrawRec *x = &cur->draws[*(const uint32_t *)a], *y = &cur->draws[*(const uint32_t *)b];
     if (x->key != y->key) return x->key < y->key ? -1 : 1;
     return x->occ < y->occ ? -1 : x->occ > y->occ;
 }
 #define GROUP_MAX 64
+static Pair pairs[GROUP_MAX * GROUP_MAX];
+// Pairs this frame's draws cj[] with the previous frame's cand[] (one key, at most GROUP_MAX each, used ones skipped):
+// every pair by distance, nearest first (see Pair above).
+static void pair_nearest(const uint32_t *cj, uint32_t nc, const int32_t *cand, uint32_t ncand) {
+    uint32_t np = 0;
+    for (uint32_t c = 0; c < nc; c++)
+        for (uint32_t q = 0; q < ncand; q++)
+        {   // ties: the same pass of the object first (occurrence within obj + key), then the nearest occurrence
+            const DrawRec *dc = &cur->draws[cj[c]], *dp = &prev->draws[cand[q]];
+            if (p_used[cand[q]]) continue;
+            uint32_t dpass = dc->oocc > dp->oocc ? dc->oocc - dp->oocc : dp->oocc - dc->oocc;
+            pairs[np++] = (Pair){draw_distance(dc, dp, 1e30f), (uint16_t)c, (uint16_t)q,
+                                 (uint16_t)((dpass > 255 ? 255 : dpass) << 8 | (c > q ? c - q : q - c) % 256)};
+        }
+    qsort(pairs, np, sizeof *pairs, pair_cmp);
+    for (uint32_t i = 0; i < np; i++) {
+        uint32_t j = cj[pairs[i].c];
+        int32_t pj = cand[pairs[i].p];
+        if (p_match[j] != -1 || p_used[pj] || pairs[i].d >= 1e30f) continue;
+        if (draw_maxdiff(&cur->draws[j], &prev->draws[pj]) > cut_threshold()) { p_match[j] = -3; p_how[j] = 'n'; st_new_objects++; continue; }  // (another object)
+        p_match[j] = pj;
+        p_used[pj] = 1;
+        p_how[j] = 'c';
+        st_content_pairs++;
+    }
+}
+// A crowd of one mesh (the title's logo: 1,500 flowers in 5 keys of 160-390 draws, each spinning a little every
+// frame). Frame-parity identity doesn't hold for them: the address a flower's block had two frames ago is another
+// flower's now, and 1,271 of 1,454 flowers were paired with a neighbour (median 9 units away, up to 28, while each
+// had itself within 0.4): in the in-betweens the letters flew apart into a jumble and snapped back. By occurrence
+// fails the same way when the game's order changes. So a crowd pairs each draw with its nearest draw of the previous
+// frame (ties: the same pass, oocc), and only when that one is clearly nearer than the next nearest (half the
+// distance) and within the cut distance; otherwise the draw shows as this frame draws it (-3), never blended into
+// another.
+// The search runs on the two per-object floats that tell the crowd apart best, from 64 of its previous draws: the
+// one spread widest, and the widest of the rest that isn't a copy of it (|correlation| < 0.9; the logo's blocks hold
+// the x position twice): a position, in practice. A flower moves 0.37 a frame there and its neighbours are 2.6 away.
+// The previous draws are sorted by the first, so a scan outward stops once it is further apart than the second-nearest
+// found or twice the nearest (past that nothing is nearer, nor near enough to make the nearest unsure). The pair found
+// must still pass the cut check on the whole draw; where the two floats can't tell (overlapping flowers, turned
+// differently) the whole draws' distance decides. (That distance for every draw took 9-15 of them a draw and
+// match_all 2.8-3.9 ms a frame on the render thread: the flowers' spin made the nearest far in it.)
+#define CROWD_F 64
+typedef struct { float s, t; int32_t j; } SumRec;
+typedef struct { float d1, d2; uint32_t c; int32_t p; } Near;
+static int near_cmp(const void *a, const void *b) {
+    float x = ((const Near *)a)->d1, y = ((const Near *)b)->d1;
+    return x < y ? -1 : x > y;
+}
+static int sum_cmp(const void *a, const void *b) {
+    float x = ((const SumRec *)a)->s, y = ((const SumRec *)b)->s;
+    return x < y ? -1 : x > y;
+}
+static void object_floats(const Frame *F, const DrawRec *d, float *out, uint32_t want) {  // its first `want` per-object floats
+    uint32_t n = 0;
+    for (uint32_t i = 0; i < d->ncb && n < want; i++) {
+        const CbRec *c = &F->cbs[d->first_cb + i];
+        if (c->stage != 0 || c->slot < 2) continue;
+        const float *f = (const float *)(F->bytes + c->off);
+        for (uint32_t q = 0; q < c->used / 4 && n < want; q++) out[n++] = blendable(f[q], f[q]) ? f[q] : 0;
+    }
+    while (n < want) out[n++] = 0;
+}
+static void pair_crowd(const uint32_t *cj, uint32_t nc, const int32_t *cand, uint32_t ncand) {
+    static SumRec *ps; static uint32_t ps_cap;
+    static Near *best; static uint32_t best_cap;
+    if (ncand > ps_cap) { ps_cap = ncand; ps = realloc(ps, sizeof *ps * ps_cap); }
+    if (nc > best_cap) { best_cap = nc; best = realloc(best, sizeof *best * best_cap); }
+    uint32_t n = 0;
+    for (uint32_t q = 0; q < ncand; q++) if (!p_used[cand[q]]) ps[n++].j = cand[q];
+    static float v[64][CROWD_F];  // (64 of them)
+    uint32_t ns = 0, e = 0, e2 = 0;
+    for (uint32_t k = 0; k < n && ns < 64; k += n / 64 + 1) object_floats(prev, &prev->draws[ps[k].j], v[ns++], CROWD_F);
+    float w[CROWD_F];
+    for (uint32_t q = 0; q < CROWD_F; q++) {
+        float lo = 1e30f, hi = -1e30f;
+        for (uint32_t k = 0; k < ns; k++) lo = fminf(lo, v[k][q]), hi = fmaxf(hi, v[k][q]);
+        w[q] = ns ? hi - lo : 0;
+        if (w[q] > w[e]) e = q;
+    }
+    e2 = e;
+    float w2 = 0;
+    for (uint32_t q = 0; q < CROWD_F; q++) {
+        if (q == e || w[q] <= w2) continue;
+        double ma = 0, mb = 0, sab = 0, saa = 0, sbb = 0;
+        for (uint32_t k = 0; k < ns; k++) ma += v[k][e], mb += v[k][q];
+        ma /= ns, mb /= ns;
+        for (uint32_t k = 0; k < ns; k++) sab += (v[k][e] - ma) * (v[k][q] - mb), saa += (v[k][e] - ma) * (v[k][e] - ma), sbb += (v[k][q] - mb) * (v[k][q] - mb);
+        if (saa > 0 && sab * sab < 0.81 * saa * sbb) w2 = w[q], e2 = q;
+    }
+    uint32_t fe = (e > e2 ? e : e2) + 1;
+    for (uint32_t k = 0; k < n; k++) {
+        float f[CROWD_F];
+        object_floats(prev, &prev->draws[ps[k].j], f, fe);
+        ps[k].s = f[e], ps[k].t = f[e2];
+    }
+    qsort(ps, n, sizeof *ps, sum_cmp);
+    for (uint32_t c = 0; c < nc; c++) {
+        const DrawRec *dc = &cur->draws[cj[c]];
+        float f[CROWD_F], d1 = 1e30f, d2 = 1e30f;
+        object_floats(cur, dc, f, fe);
+        float sc = f[e], tc = f[e2];
+        int32_t bp = -1;
+        uint32_t lo = 0, hi = n;
+        while (lo < hi) { uint32_t h = (lo + hi) / 2; if (ps[h].s < sc) lo = h + 1; else hi = h; }
+        for (int dir = 0; dir < 2; dir++)
+            for (int64_t k = dir ? (int64_t)lo : (int64_t)lo - 1; k >= 0 && k < (int64_t)n; k += dir ? 1 : -1) {
+                float lim = fminf(d2, 2 * d1);  // (past it a draw is neither nearer nor near enough to make d1 unsure)
+                float ds = fabsf(ps[k].s - sc);
+                if (ds > lim) break;
+                float d = e2 == e ? ds : ds + fabsf(ps[k].t - tc);
+                const DrawRec *dp = &prev->draws[ps[k].j];
+                if (d < d1 || (d == d1 && bp >= 0 && dp->oocc == dc->oocc && prev->draws[bp].oocc != dc->oocc)) { d2 = d1; d1 = d; bp = ps[k].j; }
+                else if (d < d2) d2 = d;
+                if (d1 == 0 && prev->draws[bp].oocc == dc->oocc) goto found;  // (the same place, the same pass: it; a
+                                                                               // crowd not yet spread out is all one)
+            }
+    found:
+        if (bp >= 0 && d1 > 0 && d1 >= 0.5f * d2) {
+            // Unsure there: draws in one place turned differently (the logo's flowers overlap in pairs). The whole
+            // draws decide, the same scan with their distance (never less than the two floats': those still skip).
+            float f1 = draw_distance(dc, &prev->draws[bp], 1e30f), f2 = 1e30f;
+            int32_t fb = bp;
+            for (int dir = 0; dir < 2; dir++)
+                for (int64_t k = dir ? (int64_t)lo : (int64_t)lo - 1; k >= 0 && k < (int64_t)n; k += dir ? 1 : -1) {
+                    float lim = fminf(f2, 2 * f1);
+                    float ds = fabsf(ps[k].s - sc);
+                    if (ds > lim) break;
+                    if (ps[k].j == bp || (e2 != e && ds + fabsf(ps[k].t - tc) > lim)) continue;
+                    const DrawRec *dp = &prev->draws[ps[k].j];
+                    float d = draw_distance(dc, dp, lim);
+                    if (d < f1 || (d == f1 && dp->oocc == dc->oocc && prev->draws[fb].oocc != dc->oocc)) { f2 = f1; f1 = d; fb = ps[k].j; }
+                    else if (d < f2) f2 = d;
+                }
+            d1 = f1, d2 = f2, bp = fb;
+        }
+        best[c].d1 = d1, best[c].d2 = d2, best[c].c = cj[c], best[c].p = bp;
+    }
+    qsort(best, nc, sizeof *best, near_cmp);
+    for (uint32_t c = 0; c < nc; c++) {  // nearest first, each previous draw once
+        uint32_t j = best[c].c;
+        int32_t pj = best[c].p;
+        bool sure = pj >= 0 && !p_used[pj] && (best[c].d1 == 0 || best[c].d1 < 0.5f * best[c].d2) &&
+                    cur->draws[j].ncb == prev->draws[pj].ncb && draw_maxdiff(&cur->draws[j], &prev->draws[pj]) <= cut_threshold();
+        if (!sure) { p_match[j] = -3; p_how[j] = 'n'; st_new_objects++; continue; }
+        p_match[j] = pj;
+        p_used[pj] = 1;
+        p_how[j] = 'c';
+        st_content_pairs++;
+    }
+}
 static void match_all(void) {
     if (cur->ndraws > p_order_cap) {
         p_order_cap = cur->cap_draws;
         p_order = realloc(p_order, sizeof *p_order * p_order_cap);
         p_match = realloc(p_match, sizeof *p_match * p_order_cap);
+        p_how = realloc(p_how, p_order_cap);
     }
     if (prev->ndraws > p_used_cap) { p_used_cap = prev->cap_draws; p_used = realloc(p_used, p_used_cap); }
     memset(p_used, 0, prev->ndraws);
-    for (uint32_t j = 0; j < cur->ndraws; j++) p_order[j] = j, p_match[j] = -1;
+    for (uint32_t j = 0; j < cur->ndraws; j++) p_order[j] = j, p_match[j] = -1, p_how[j] = '-';
     // by identity: the object's draw in prev2 (same per-object buffer addresses) and that draw's partner in prev
     st_id_pairs = st_content_pairs = st_new_objects = st_order_pairs = 0;
     if (order_check < 0) { const char *e = getenv("KOPPILE_INTERP_ORDER_CHECK"); order_check = !e || atoi(e); }
+    static int crowd = -1;  // KOPPILE_INTERP_CROWD=0: crowds by identity, then occurrence, as before (research)
+    if (crowd < 0) { const char *e = getenv("KOPPILE_INTERP_CROWD"); crowd = !e || atoi(e); }
     if (prev2->ndraws && !prev2->overflow && !history_reset) {
         index_prev2();
         static int32_t *inv; static uint32_t inv_cap;  // prev2's draw -> prev's draw paired with it
@@ -302,7 +468,7 @@ static void match_all(void) {
         for (uint32_t k = 0; k < prev->ndraws; k++) if (prev->draws[k].pair >= 0 && (uint32_t)prev->draws[k].pair < prev2->ndraws) inv[prev->draws[k].pair] = (int32_t)k;
         for (uint32_t j = 0; j < cur->ndraws; j++) {
             DrawRec *d = &cur->draws[j];
-            if (!d->obj) continue;
+            if (!d->obj || (crowd && key_count(d->key) > GROUP_MAX)) continue;  // (a crowd: pair_crowd)
             int32_t y = lookup_prev2(d->obj, d->key, d->oocc);
             if (y < 0) continue;
             int32_t x = inv[y];  // prev's draw paired with y
@@ -311,11 +477,11 @@ static void match_all(void) {
             if (x < 0 || p_used[x] || prev->draws[x].key != d->key || prev->draws[x].oocc != d->oocc) continue;
             p_match[j] = x;
             p_used[x] = 1;
+            p_how[j] = 'i';
             st_id_pairs++;
         }
     }
     qsort(p_order, cur->ndraws, sizeof *p_order, order_cmp);
-    static Pair pairs[GROUP_MAX * GROUP_MAX];
     for (uint32_t g = 0; g < cur->ndraws;) {
         uint64_t key = cur->draws[p_order[g]].key;
         uint32_t ge = g + 1;
@@ -337,16 +503,27 @@ static void match_all(void) {
         uint32_t left = 0;  // (draws of the group not paired by identity)
         for (uint32_t k = g; k < ge; k++) left += p_match[p_order[k]] == -1;
         if (object_bytes(&cur->draws[p_order[g]]) < 48) {
-            for (uint32_t k = g; k < ge; k++) p_match[p_order[k]] = -2;
+            for (uint32_t k = g; k < ge; k++) p_match[p_order[k]] = -2, p_how[p_order[k]] = 'u';
         } else if (!left) {
         } else if (nprev == 1 && ncur == 1) {
             if (!p_used[cand[0]]) {
-                if (draw_maxdiff(&cur->draws[p_order[g]], &prev->draws[cand[0]]) > cut_threshold()) p_match[p_order[g]] = -3, st_new_objects++;
-                else p_match[p_order[g]] = cand[0], p_used[cand[0]] = 1, st_content_pairs++;
+                if (draw_maxdiff(&cur->draws[p_order[g]], &prev->draws[cand[0]]) > cut_threshold()) p_match[p_order[g]] = -3, p_how[p_order[g]] = 'n', st_new_objects++;
+                else p_match[p_order[g]] = cand[0], p_used[cand[0]] = 1, p_how[p_order[g]] = 'c', st_content_pairs++;
             }
         }
-        else if (nprev >= GROUP_MAX || ncur > GROUP_MAX) {  // (too many: by occurrence, as before)
-            for (uint32_t k = g; k < ge; k++) {
+        else if (nprev >= GROUP_MAX || ncur > GROUP_MAX) {
+            static int32_t *all; static uint32_t *lc; static uint32_t all_cap, lc_cap;
+            uint32_t na = 0, nlc = 0;
+            for (;; na++) {
+                int32_t pj = lookup_prev(key, na);
+                if (pj < 0) break;
+                if (na >= all_cap) { all_cap = all_cap ? all_cap * 2 : 256; all = realloc(all, sizeof *all * all_cap); }
+                all[na] = pj;
+            }
+            if (ncur > lc_cap) { lc_cap = ncur; lc = realloc(lc, sizeof *lc * lc_cap); }
+            for (uint32_t k = g; k < ge; k++) if (p_match[p_order[k]] == -1) lc[nlc++] = p_order[k];
+            if (crowd) pair_crowd(lc, nlc, all, na);
+            else for (uint32_t k = g; k < ge; k++) {  // (by occurrence)
                 if (p_match[p_order[k]] != -1) continue;
                 int32_t pj = lookup_prev(key, cur->draws[p_order[k]].occ);
                 if (pj < 0 || p_used[pj]) continue;
@@ -354,29 +531,13 @@ static void match_all(void) {
                 // (the same occurrence is another object when a tile came into view before it: kept at this frame -
                 // blended, a ground tile's depth pre-pass was drawn half-way to another tile's place while its
                 // colour pass, paired by identity, was not: black bands where the depth-equal test failed)
-                if (order_check && draw_maxdiff(&cur->draws[p_order[k]], &prev->draws[pj]) > cut_threshold()) { p_match[p_order[k]] = -3; st_new_objects++; continue; }
-                p_match[p_order[k]] = pj, p_used[pj] = 1;
+                if (order_check && draw_maxdiff(&cur->draws[p_order[k]], &prev->draws[pj]) > cut_threshold()) { p_match[p_order[k]] = -3; p_how[p_order[k]] = 'n'; st_new_objects++; continue; }
+                p_match[p_order[k]] = pj, p_used[pj] = 1, p_how[p_order[k]] = 'o';
             }
         } else if (nprev) {
-            uint32_t np = 0;
-            for (uint32_t c = 0; c < ncur; c++)
-                for (uint32_t q = 0; q < nprev; q++)
-                {   // ties: the same pass of the object first (occurrence within obj + key), then the nearest occurrence
-                    const DrawRec *dc = &cur->draws[p_order[g + c]], *dp = &prev->draws[cand[q]];
-                    uint32_t dpass = dc->oocc > dp->oocc ? dc->oocc - dp->oocc : dp->oocc - dc->oocc;
-                    pairs[np++] = (Pair){draw_distance(dc, dp), (uint16_t)c, (uint16_t)q,
-                                         (uint16_t)((dpass > 255 ? 255 : dpass) << 8 | (c > q ? c - q : q - c) % 256)};
-                }
-            qsort(pairs, np, sizeof *pairs, pair_cmp);
-            for (uint32_t i = 0; i < np; i++) {
-                uint32_t j = p_order[g + pairs[i].c];
-                int32_t pj = cand[pairs[i].p];
-                if (p_match[j] != -1 || p_used[pj] || pairs[i].d >= 1e30f) continue;
-                if (draw_maxdiff(&cur->draws[j], &prev->draws[pj]) > cut_threshold()) { p_match[j] = -3; st_new_objects++; continue; }  // (another object)
-                p_match[j] = pj;
-                p_used[pj] = 1;
-                st_content_pairs++;
-            }
+            uint32_t cj[GROUP_MAX];
+            for (uint32_t c = 0; c < ncur; c++) cj[c] = p_order[g + c];
+            pair_nearest(cj, ncur, cand, nprev);
         }
         g = ge;
     }
@@ -781,9 +942,9 @@ bool interp_replays_allowed(uint64_t frame, uint64_t game_frame, uint64_t now) {
 static void dump_frames(void) {
     static long df = -1; static char dpath[256];
     if (df < 0) { const char *e = getenv("KOPPILE_INTERP_DUMP"); df = 0; if (e) sscanf(e, "%ld:%255s", &df, dpath); }
-    if (df && (long)g_interp_present_frame >= df && (long)g_interp_present_frame < df + 3) {  // (3 frames: N-1 .. N+2)
+    if (df && (long)s_frame_no >= df && (long)s_frame_no < df + 3) {  // (3 frames: N-1 .. N+2; the pairing log's count)
         char path[300];
-        snprintf(path, sizeof path, "%s.%ld", dpath, (long)g_interp_present_frame - df);
+        snprintf(path, sizeof path, "%s.%ld", dpath, (long)s_frame_no - df);
         FILE *f = fopen(path, "w");
         for (int which = 0; f && which < 2; which++) {
             Frame *F = which ? cur : prev;
@@ -804,6 +965,36 @@ static void dump_frames(void) {
     }
 }
 
+// KOPPILE_INTERP_LOG_PAIRS=<frame>[:<n>]: from that frame on (20 frames), every draw of a key drawn n or more times
+// (default 32) a frame: how it was paired (i object, c content, o order, n new, u UI), its partner, the largest change
+// of its per-object uniforms (raw) and the content distance (research: look-alike draws paired with the wrong one)
+static void log_pairs(void) {
+    static long from = -1; static uint32_t minn = 32;
+    if (from < 0) { const char *e = getenv("KOPPILE_INTERP_LOG_PAIRS"); from = 0; if (e) { from = atol(e); const char *c = strchr(e, ':'); if (c) minn = (uint32_t)atoi(c + 1); } }
+    if (!from || (long)s_frame_no < from || (long)s_frame_no >= from + 20) return;
+    for (uint32_t j = 0; j < cur->ndraws; j++) {
+        DrawRec *d = &cur->draws[j];
+        uint32_t n = 0;
+        for (uint32_t k = 0; k < cur->ndraws; k++) n += cur->draws[k].key == d->key;
+        if (n < minn) continue;
+        int32_t pj = p_match[j];
+        float raw = 0, dist = 0;
+        if (pj >= 0) {
+            const DrawRec *p = &prev->draws[pj];
+            dist = draw_distance(d, p, 1e30f);
+            for (uint32_t i = 0; i < d->ncb && i < p->ncb; i++) {
+                const CbRec *cc = &cur->cbs[d->first_cb + i], *pc = &prev->cbs[p->first_cb + i];
+                if (cc->stage != 0 || cc->slot < 2 || pc->size != cc->size) continue;
+                const float *a = (const float *)(prev->bytes + pc->off), *b = (const float *)(cur->bytes + cc->off);
+                for (uint32_t q = 0; q < cc->used / 4; q++) if (blendable(a[q], b[q])) raw = fmaxf(raw, fabsf(b[q] - a[q]));
+            }
+        }
+        LOG("[interp-pair] f%llu draw %u key %016llx (%u a frame) occ %u oocc %u obj %016llx: %c partner %d (occ %d), max change %g, distance %g\n",
+            (unsigned long long)s_frame_no, j, (unsigned long long)d->key, n, d->occ, d->oocc, (unsigned long long)d->obj, p_how[j], pj,
+            pj >= 0 ? (int)prev->draws[pj].occ : -1, raw, dist);
+    }
+}
+
 bool interp_frame_end(bool log_next) {
     double t0 = plat_now_ns() / 1e6;
     s_frame_no++;
@@ -821,6 +1012,7 @@ bool interp_frame_end(bool log_next) {
     assign_objects(cur);
     dump_frames();
     match_all();
+    log_pairs();
     for (uint32_t j = 0; j < cur->ndraws; j++) cur->draws[j].pair = p_match[j] >= 0 ? p_match[j] : -1;
     history_reset = false;  // (this frame paired without the old chain: from here on it is the chain)
     s_id_pairs += st_id_pairs, s_order_pairs += st_order_pairs, s_content_pairs += st_content_pairs, s_new_objects += st_new_objects;

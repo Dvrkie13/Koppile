@@ -5,7 +5,8 @@ entries at the bottom of each milestone. Numbers are from the player's 1.1.3 exe
 
 **Next run: start with** M7 prep (item e: package the engine in KoppileSetup, generating and building the game code on
 the player's PC, behind a launcher choice). The pink frames are closed: our dump reader rotated the colours, the game's
-images never were (see "Pink frames: the dump reader, not the engine" at the end of M6). Done on
+images never were (see "Pink frames: the dump reader, not the engine" at the end of M6). The title logo no longer
+scrambles in interpolated images (see "Title logo scrambled in the in-betweens" at the end of M6). Done on
 2026-12-09 (fourth run): M5 item d, the F1 menu's CRT open / close animation, tab icons, the accent colour picker,
 Motion smoothing / legacy frame rate rows and the Extras tab (see "F1 menu: CRT animation, icons, accent picker,
 Extras" at the end of M5). Done on 2026-12-09 (third run): the ghosting check with the camera
@@ -1182,3 +1183,46 @@ that made no difference. It also covers the small bloom targets (`rtcmp.py` used
   host-cached memory. Reading uncached BAR memory took 110 ms a present, so a dump run went at 8.5 presents a second
   and changed the timing it was meant to observe. Now it holds 30. `KOPPILE_TIME_OFFSET=<seconds>` moves the game's
   clock (time.c).
+
+### Title logo scrambled in the in-betweens (2026-12-09)
+
+The owner saw the PIKMIN 3 DELUXE logo's flower letters fly apart into a jumble and snap back with
+`frame_mode=interp` (`docs/engine_shots/owner_logo_garbled.png`). Reproduced on the title at 60 Hz: with the old
+pairing, **300 of 302** dumped images had a garbled logo (every in-between). The shot matches the owner's.
+
+- **Cause.** The logo is about 1,500 draws in 5 keys (161-387 draws each: one flower mesh, a 3x4 matrix per flower,
+  each flower spinning a little every frame). They were paired by object identity (frame parity: a draw's per-object
+  buffer address two frames back). For the logo that doesn't hold: the address belongs to another flower by then.
+  From an `KOPPILE_INTERP_DUMP` of two frames (`build/tmp/tb/twin.py`, local): **1,271 of 1,454** flowers were paired
+  with a neighbour, a median 9 units away and up to 28, while each had itself within 0.37. The cut check allows 5% of
+  the value (about 12 units at x = 250), so those pairs blended. Occurrence order is no fallback: the game draws them
+  in a different order every frame (69 different shifts in one key). The "rotations switched" count (about 430 an
+  image) was these wrong pairs too: two different flowers' turns past 100 degrees. With the fix it is 0-15, so the
+  half-way switch isn't firing on the 2D / UI matrices (item 4 of the owner's list).
+- **Fix** (`interp.c` `pair_crowd`): a key drawn more than 64 times a frame (a crowd) skips identity and pairs each
+  draw with its nearest draw of the previous frame. It pairs only when that draw is clearly the nearest (under half
+  the next nearest's distance) and within the cut distance. Otherwise the draw shows as this frame draws it, never
+  blended into another. The search runs on the crowd's two most telling per-object floats: the widest-spread one and
+  the widest of the rest that isn't a copy of it (correlation under 0.9). For the logo that is the x and y position.
+  The previous draws are sorted on the first and scanned outward with an exact bound. Only where those two floats
+  can't tell (flowers overlapping in pairs, turned differently) does the whole draws' distance decide. Groups of 64
+  or fewer are paired as before (`pair_nearest`, the old code moved into a function).
+  `KOPPILE_INTERP_CROWD=0` gives the old pairing back (research).
+- **Cost.** The first version used whole-draw distances for every candidate: match_all 2.8-3.9 ms a frame against
+  0.27 ms before, on the render thread, and at 120 Hz the pace check backed in-betweens off (p99 1.6-1.9x). The final
+  version measures about 2.1 ms. At 120 Hz over 80 s on the title it held one in-between a frame with p99
+  **1.51-1.53x** (old pairing: 1.42-1.48x), no back-off, and the render thread 1.4 ms further behind.
+- **Proof.** Title, `KOPPILE_INTERP_HZ=60`: **0 garbled of 302** images (presents 1200-1501), in-betweens on
+  throughout. `KOPPILE_INTERP_HZ=120`: **0 of 301** (2400-2700, one in-between a frame). The old pairing in the same
+  setup: 300 of 302. 100.0% of draws matched (97.6% before). Pairing log: the flowers' largest per-frame change is
+  0.41 (was up to 19), and partners sit at the true 0.37. About 0.4% of pairs (overlapping flowers) pick a
+  differently-turned twin at the same spot: at worst a small in-place spin glitch. Detector: `build/tmp/tb/logo.py`
+  (local): an image whose logo area is far from both neighbours while they are close to each other. **Mission
+  stage 1** at 120 Hz, walking: 99.9-100.0% matched, the same as the old pairing on the same route (it has no
+  crowds). **Story area** at 120 Hz: 99.9% matched with both, and its only crowds are HUD quads, never blended. So
+  neither place changed and no new ghosting is possible there. The image check of the stage was weak: the captain
+  stood at a wall.
+- Also: `KOPPILE_INTERP_DUMP` counted presents with a variable the engine never sets (from the LAS port), so it never
+  wrote anything. It now counts game frames like the new `KOPPILE_INTERP_LOG_PAIRS=<frame>[:<n>]`, which logs each
+  crowd draw's pairing (how, partner, largest change).
+- Not done: the title at a real 120 / 144 Hz display (simulated only); the image check on a moving camera in the stage.

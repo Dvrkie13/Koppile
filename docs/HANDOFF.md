@@ -8,8 +8,9 @@ This folder is everything a new session needs to start Koppile:
 | --- | --- |
 | `HANDOFF.md` | This file: plan, rules, milestones, launcher spec, and the master prompt at the end |
 | `launcher/launcher.html` | The approved launcher as one working HTML file. Open it in a browser: button flow, Menu with the mod and save managers, animations, mouse parallax and the sloshing juice jar all work. The build steps are placeholder timers; swap them for the real pipeline. |
-| `art/icon-transparent.svg`, `art/icon-256.png` | The .exe icon: enamel strawberry, transparent background, drop shadow |
-| `art/medal.svg` | The gold-rimmed medal used as the launcher logo |
+| `art/icon-flat.svg`, `art/icon.ico` | The icon everywhere (launcher, setup, shortcuts, game and engine windows): flat strawberry, transparent. `tools/make_icon.py` makes the .ico |
+| `art/icon-transparent.svg`, `art/icon-256.png` | The old enamel strawberry icon (kept, not used) |
+| `art/medal.svg` | The gold-rimmed medal of launcher v1 (kept, not used) |
 
 All art is original. No game assets are included.
 

@@ -894,3 +894,15 @@ difference, share of pixels within 8 / 24 levels, brightness, colour shift; writ
 - Sampled again at legacy 120 in the Story area: the render thread records for 12.8 ms a present (120 needs under
   8.3: `draw` per call, about 7 us for 1,800 draws); the game's thread is about 78% busy, the biggest single item
   `rec` (each NVN command's record: scattered heap records, about one cache miss each) at 11%.
+
+### Launcher v2 (2026-12-08)
+
+- `launcher/launcher.html` now has the approved v2 look (`docs/launcher/LAUNCHER_V2_PROMPT.md`): wooden tiles, a sign
+  on ropes for Mods / Saves / Settings, local fonts, the status pills (game files, build, last save slot and day from
+  `files.cpp`). New icon `art/icon-flat.svg` -> `art/icon.ico` (`tools/make_icon.py`, 16-256 px) on the launcher,
+  the setup (`make_package.py` uses `build_launcher.icon`), the old build's exe (`pipeline.py`) and the engine's exe.
+- **Checked:** `tools/build_launcher.py` builds; in test mode the page loads with 4 tiles and the real pills ("Game
+  files: found", "Build: ready", "Last save: Slot 1 · Day 35"), and the Settings sign drops with the real settings.
+  Before/after shots in `build/shots/launcher_v2/` (local).
+- **Not re-checked tonight:** a full pick-files -> build -> play run (hours on this PC), controller navigation with a
+  real pad, and the icon on the taskbar / shortcuts (needs an install).

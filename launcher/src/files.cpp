@@ -140,7 +140,18 @@ static void saves_show() {
     else name = utf8(n);
     o += std::string(o.empty() ? "" : ",") + "{\"id\":" + js(utf8(n)) + ",\"name\":" + js(name) + ",\"when\":" + js(when) + "}";
   }
-  post("{\"t\":\"saves\",\"list\":[" + o + "]}");
+  // The story slots: <slot>single<day>.sav, one file per day played, so the highest day is where a slot is.
+  int day[3] = {}, last = -1; fs::file_time_type at[3]{}; std::error_code se;
+  for (fs::directory_iterator it(save_dir(), se), end; !se && it != end; it.increment(se)) {
+    std::wstring n = it->path().filename().wstring(); int s, d; wchar_t tail[8] = {};
+    if (swscanf_s(n.c_str(), L"%1dsingle%d%7ls", &s, &d, tail, 8) == 3 && s >= 0 && s < 3 && !wcscmp(tail, L".sav") && d > day[s]) {
+      day[s] = d; std::error_code te; at[s] = it->last_write_time(te); }
+  }
+  std::string sl;
+  for (int s = 0; s < 3; s++) if (day[s] && (last < 0 || at[s] > at[last])) last = s;
+  for (int s = 0; s < 3; s++) if (day[s])
+    sl += std::string(sl.empty() ? "" : ",") + "{\"slot\":" + std::to_string(s + 1) + ",\"day\":" + std::to_string(day[s]) + ",\"last\":" + (s == last ? "true" : "false") + "}";
+  post("{\"t\":\"saves\",\"list\":[" + o + "],\"slots\":[" + sl + "]}");
 }
 void saves_send() { work(saves_show); }
 

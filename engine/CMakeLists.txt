@@ -76,6 +76,11 @@ add_executable(koppile_engine runtime/main.c)
 target_compile_options(koppile_engine PRIVATE ${KOPPILE_C_FLAGS})
 target_link_libraries(koppile_engine PRIVATE koppile_rt koppile_gfx SDL3::SDL3-static)
 target_link_options(koppile_engine PRIVATE -static-libstdc++ -static-libgcc)   # no libc++ DLL to ship
+if(WIN32)   # Koppile's icon (art/icon.ico) on the exe; SDL puts the exe's first icon on the window
+  enable_language(RC)
+  file(WRITE "${CMAKE_BINARY_DIR}/icon.rc" "1 ICON \"${CMAKE_SOURCE_DIR}/../art/icon.ico\"\n")
+  target_sources(koppile_engine PRIVATE "${CMAKE_BINARY_DIR}/icon.rc")
+endif()
 
 if(KOPPILE_GAMECODE)
   file(GLOB KOPPILE_GEN_SOURCES "${KOPPILE_GEN_DIR}/*.c")

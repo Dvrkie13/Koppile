@@ -20,6 +20,7 @@ import argparse, errno, glob, hashlib, json, os, re, shutil, subprocess, sys, th
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 RECOMP = os.path.join(ROOT, 'recompiler', 'switchrecomp')
 RT = os.path.join(RECOMP, 'runtime')
+ICON = os.path.join(ROOT, 'art', 'icon.ico')
 sys.path.insert(0, os.path.join(ROOT, 'tools'))
 import verify_dump
 
@@ -81,7 +82,7 @@ def runtime_sources():
     r = [p for e in ('c', 'h', 'cpp', 'inc') for p in glob.glob(os.path.join(RT, '*.' + e))]
     for d in ('bcn', 'spvc'):
         for a, _, names in os.walk(os.path.join(RT, d)): r += [os.path.join(a, n) for n in names if n.endswith(('.c', '.h', '.cpp'))]
-    return r + vulkan_sources() + [os.path.join(RECOMP, 'switchrecomp.py')]
+    return r + vulkan_sources() + [os.path.join(RECOMP, 'switchrecomp.py'), ICON]
 
 
 # A packaged Koppile (tools/make_package.py) brings the runtime already built, so nothing but the game is compiled.
@@ -356,7 +357,14 @@ def do_runtime(w, cc, bar, rid):
     sdl = os.path.join(ROOT, 'build', 'deps', 'sdl3-mingw', 'libSDL3.a')
     if not os.path.isfile(sdl) and not os.environ.get('SWR_SDL3_LIB'):
         raise Fail('SDL3 is not built yet, so controllers would not work. Run tools/build_sdl3.py once (it is in tools/README.md).')
-    os.environ['KOPPILE_PGO_FLAGS'] = pgo()[0]
+    # the game window's and Koppile.exe's icon, linked in as a resource object
+    rc = os.path.join(RECOMP, 'bin', 'icon.rc'); res = rc[:-3] + '.o'
+    os.makedirs(os.path.dirname(rc), exist_ok=True)
+    with open(rc, 'w') as f: f.write('1 ICON "%s"\n' % ICON.replace('\\', '/'))
+    code, lines = run([os.path.join(os.path.dirname(cc), 'x86_64-w64-mingw32-windres.exe'), rc, '-O', 'coff', '-o', res], w)
+    if code: raise Fail('Compiling the icon failed: ' + why(lines, 'see the log'))
+    # shortcut: rides on the extra link flags switchrecomp.py takes (split on spaces), so no icon in a folder with spaces
+    os.environ['KOPPILE_PGO_FLAGS'] = pgo()[0] + ('' if ' ' in res else ' ' + res)
     lib = os.path.join(RT, 'snxvk', 'libsnxvk.a'); libstamp = os.path.join(RT, 'snxvk', 'obj_win', 'lib.json'); vid = digest(vulkan_sources(), pgo()[1])
     if not os.path.isfile(lib) or read_json(libstamp).get('src') != vid:
         if not os.path.isdir(os.path.join(RT, 'snxvk', 'deps')):

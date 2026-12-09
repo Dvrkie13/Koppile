@@ -4,14 +4,17 @@ The Koppile launcher: `launcher.html` (the design) shown by a small native Windo
 
 | File | What it does |
 | --- | --- |
-| `launcher.html` | The page. `docs/launcher/launcher.html` is the original mockup with its placeholder timers. |
+| `launcher.html` | The page (design v2: wooden tiles, a sign that drops on ropes for Mods, Saves and Settings). `docs/launcher/launcher.html` is its mockup with placeholder timers, `launcher_v1.html` the first design. All art is SVG in the page; nothing from the game. |
 | `fonts/` | Fredoka and Nunito (SIL OFL, licenses in `art/fonts/`), so nothing is fetched from the internet. Made by `tools/make_launcher_fonts.py`. |
 | `src/main.cpp` | The window, WebView2, file pickers, messages to and from the page |
 | `src/flow.cpp` | The main button: remembered paths, `tools/pipeline.py`, starting the game |
 | `src/files.cpp` | Mods, Saves and Settings |
 | `setup/setup.cpp` | `KoppileSetup.exe` and its uninstaller |
+| `../art/icon.ico` | The icon of the launcher, the setup, the shortcuts, `Koppile.exe` and the engine's window: `art/icon-flat.svg` at 16 to 256 px, made by `tools/make_icon.py` (needs Edge) |
 
 The page can only open its own files: every other address is refused.
+
+**Controls:** mouse, keyboard (Tab or arrow keys, Enter, Escape closes the sign, F1 opens Settings) or a controller (d-pad or left stick moves, A selects, B closes the sign; left/right changes a setting). The status line under the title shows the game files, the build and the last save (slot and day, from the save folder). With reduced motion on in Windows, the sign doesn't fall and nothing sways.
 
 ## Build
 
@@ -67,3 +70,7 @@ The Settings tab (or F1 in the launcher) changes the same `Koppile.ini` as the i
 ## Test mode
 
 `KOPPILE_LAUNCHER_TEST=<folder>` keeps the window off screen and reads that folder: `pick.txt` (answers for the pickers, one per line), `ask.txt` (`yes` or `no` for questions), `cmd.txt` (`js <code>`, `shot <name>`, `quit`). It writes `out.txt`, `clipboard.txt` and screenshots of the page. `KOPPILE_GAME_ARGS` goes to the game in this mode. Messages are logged instead of shown.
+
+## Playing on the new engine
+
+`KOPPILE_ENGINE=<koppile_engine.exe>` makes Play start the engine (`engine/`, `python engine/build.py --gamecode`) with `--game <game folder>`, so it uses that folder's `Koppile.ini`, game files and save. If the game closes by itself, the message points to `koppile_engine.log`.

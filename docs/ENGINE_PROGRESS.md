@@ -3,7 +3,12 @@
 The plan is `docs/settings/KOPPILE_OWN_ENGINE_PLAN.md`; how the engine is built is `docs/ENGINE_ARCH.md`. Newest
 entries at the bottom of each milestone. Numbers are from the player's 1.1.3 exefs (main build ID d467f5ad…).
 
-**Next run: start with** M6 item c, the render thread's per-draw cost (`draw` in vk.c, ~7 us a draw: frame interpolation needs lists + a replay well under a game frame for 2+ in-betweens and a solid 60 Hz; see "Frame interpolation on the engine" at the end), then the game thread's `rec`; the F1 menu's other tabs as their features land; shipping the engine in KoppileSetup waits for M7. Done in M5: the engine plays from the old build's game folder (`--game`, its ini and save) and the launcher can start it (`KOPPILE_ENGINE`). Done in M5: the F7 overlay, the F1 menu in the settings.html look with Display and Controls tabs, gamepad navigation, the game paused while it is open (see the M5 entries at the end). Test-pad presses are seconds since the window opened; menu navigation's starting row varies between runs (check
+**Next run: start with** M6 on real hardware-like checks: Mission stage 1 with `frame_mode=interp` (only the Story
+area is proven), a ghosting check with the camera moving (the C-stick or the landing cutscene dumped as a sequence), and
+whether 144 Hz should get 4 in-betweens (it gets 3 now: 120 images on a 144 display). Then item c's other half, the
+game thread's `rec` (records packed per command buffer), and M5 item d (F1 menu leftovers). Render-thread budget and
+interpolation pacing are done: see "Render-thread budget, and interpolation at 120" at the end (2026-12-09).
+Done in M5: the engine plays from the old build's game folder (`--game`, its ini and save) and the launcher can start it (`KOPPILE_ENGINE`). Done in M5: the F7 overlay, the F1 menu in the settings.html look with Display and Controls tabs, gamepad navigation, the game paused while it is open (see the M5 entries at the end). Test-pad presses are seconds since the window opened; menu navigation's starting row varies between runs (check
 the log, not the expected row). Done in M4: audio, movies, keyboard,
 pads, Koppile.ini remapping, mouse aim, saves both ways, vibration. M4's "30-minute session feels the same" needs the owner (sound, pad
 and mouse feel), so it is listed for them, not blocking. Movies play (see
@@ -949,3 +954,54 @@ difference, share of pixels within 8 / 24 levels, brightness, colour shift; writ
     call on the game thread.
   - **Next run:** repeat that route about 10 times with `KOPPILE_THREAD_DUMP` (and once with `KOPPILE_INTERP=on`)
     before building on it.
+
+### Render-thread budget, and interpolation at 120 (2026-12-09)
+
+- **The interp-off stall from last night:** the Story route with interpolation off, 12 more runs (3 at a time, each
+  with its own sandbox copy, `KOPPILE_THREAD_DUMP=125,150`): **12 of 12** reached the Story area (about 1,600 draws a
+  present, clock 1.000). With the 2 reruns before, 1 stall in 15 runs, not reproduced since. Left as a watch item; a
+  thread dump is the next step if it shows up again.
+- **Where the render thread's time went** (`KOPPILE_VK_PROFILE=1` now logs the draw parts and the MB copied every 100
+  presents). Legacy 120 in the Story area, before: 10.1 ms recording a present, 83 presents a second; of it, copying
+  guest data into the ring took the most: vertices 2.8 ms, indices 2.0 ms (40 MB a present), then descriptors 1.4 ms
+  and Vulkan calls 1.4 ms.
+- **Changes (vk.c), each measured on its own:**
+  - Sampler lookup hashed (was a linear `memcmp` scan for every texture of every draw); the pipeline key hashed a word
+    at a time (byte-wise FNV over 512 bytes). 10.1 -> 9.7 ms.
+  - u16 / u32 indices copied as they are (Vulkan's restart index is all ones, as ours), once a frame per (address,
+    count, type), with the lowest / highest vertex found in the same pass. That pass vectorizes now (masked min / max:
+    clang refused the conditional form). Reading the guest's cold index memory was the cost, not writing the ring:
+    halving the bytes alone made it slower (2.4 ms). Indices 2.0 -> 0.4 ms; 9.7 -> 8.1 ms.
+  - Dynamic state, the pipeline and the zero vertex buffer set only when they change in the command buffer (every
+    pipeline has all of it dynamic). Calls 1.55 -> 1.0 ms; 8.1 -> 7.2 ms.
+  - **Geometry for the whole game frame:** vertices and indices go into one of 3 geometry rings (64 MB each), kept
+    from a game frame's own draws through its in-betweens (`render_geo_next` after each game present). The frame's
+    draws share copies across command buffers, and a replay copies no geometry. Replays also draw the frame's own
+    vertices now, not whatever the game wrote since. A ring is reused only after the GPU has done the last submission
+    that could read it (submission numbers per frame slot); if that submission isn't made yet, the frame copies as
+    before (logged). 7.2 -> **6.4 ms**, 18 MB copied a present.
+  - Result at legacy 120, Story area: **6.4 ms recording a present (target under 8), 110 presents a second (was 83)**,
+    0 draws skipped. A Story-area frame at 30 against the old exe: the same picture (4% of pixels differ: the
+    animated Onion, rain, small character and camera offsets; local shots `build/tmp/cmp_*.png`).
+- **Interpolation pacing (exec.c):** with replays at ~4.5 ms, 120 Hz got its 3 in-betweens, but p99 was 2.1-2.3x:
+  the first in-between of each frame came 4-7 ms late (`KOPPILE_PACE_TRACE`, now with `KOPPILE_PACE_TRACE_FROM=<present>`
+  to start in the area). It was queued only after all 3 replays, and the third ends after its slot. Now each
+  in-between is queued as its replay ends (`pace_pend`), and a due image goes out between draws, not only between lists.
+- **Proven, Story area (day-35 save, windowed on this PC's 180 Hz display, `KOPPILE_INTERP_HZ` for the slot count):**
+
+  | display | images a second | in-betweens | gap median | p99 | max | clock | matched |
+  |---|---|---|---|---|---|---|---|
+  | 60 | 60 | 1 | 16.63 ms | 1.12-1.14x | 26 ms | 1.000 | 99.9% |
+  | 120 | 120 | 3 | 8.34-8.38 ms | 1.26-1.36x | 17.6 ms | 1.000 | 99.9% |
+  | 144 | 120 | 3 (the cap) | 8.34-8.37 ms | 1.27-1.41x | 16.4 ms | 1.000 | 99.9% |
+
+  The game holds 29.9-30.1 a second; 0 late, 0 skipped; a replay 4.1-5.2 ms of render-thread CPU, 1.3-1.9 ms GPU.
+  Five images in a row dumped at 120 (local): each differs from the next by a similar amount (no repeated image, no
+  single jump), and no doubled edges, but the camera was nearly still.
+- **Not checked:** a real 120/144 Hz monitor (the display here is FIFO at 180; we time when images go to the window),
+  Mission stage 1, ghosting with the camera moving, the F1 menu with interpolation on, the game thread's `rec` (11%
+  of the game thread at legacy 120 last time; legacy 120 now runs 110 a second, so that thread is the limit there).
+- Testing note: `build/tmp/storyruns.ps1 -Exe <exe> -Count n -Parallel k -Tag t -Env 'A=1|B=2'` runs the Story route
+  windowed. Variables set with `-Env` stay set for the next run in the same PowerShell call (a `KOPPILE_VK_DUMP` left
+  over overwrote a dump once), so give each run every variable it needs or use separate calls.
+

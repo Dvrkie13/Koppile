@@ -25,6 +25,7 @@ int ini_get(const char *key, char *out, size_t n);
 int ini_set(const char *section, const char *key, const char *value);
 extern volatile int g_present_interval;     // nvn/exec.c
 extern volatile int g_pace_hz;              // patch.c: 60, 120 with legacy 120 FPS
+extern volatile int g_image_hz;             // nvn/exec.c: images a second aimed at with frame_mode=interp, else 0
 extern volatile double g_pace_wait_ms;
 }
 
@@ -74,7 +75,7 @@ struct Stats { int fps, low1, low01, target; double game, gfx, gpu, last; float 
 
 // the numbers shown, from the frames so far (recomputed 4 times a second so they can be read)
 static void compute(Stats &s) {
-    s.target = g_pace_hz / g_present_interval;
+    s.target = g_image_hz ? g_image_hz : g_pace_hz / g_present_interval;   // (smoothing: its in-betweens count too)
     unsigned have = g_n < N ? g_n : N;
     if (have < 2) return;
     double now = g_t[(g_n - 1) % N];

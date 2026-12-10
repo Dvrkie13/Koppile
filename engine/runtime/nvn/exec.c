@@ -316,6 +316,8 @@ void pace_pend(int slot, uint64_t at) { pend(slot, at); }
 // 16 a second.) Returns false when the frame's own image goes at once (no texture to hold). KOPPILE_INTERP_HZ=<hz>:
 // that refresh rate.
 static uint64_t g_own_at;          // (not a whole multiple) the vsync the frame's own image goes on
+// images a second aimed at with in-betweens (the F7 overlay's target; 0: just the game's own frames)
+volatile int g_image_hz;
 static bool interp_present(NvnTexture *tex, uint64_t frame, bool blend) {
     static double hz_env = -1;
     if (hz_env < 0) hz_env = getenv("KOPPILE_INTERP_HZ") ? atof(getenv("KOPPILE_INTERP_HZ")) : 0;
@@ -326,6 +328,7 @@ static bool interp_present(NvnTexture *tex, uint64_t frame, bool blend) {
     int want = whole ? ratio - 1 : (int)ceil(hz / game_hz - 1e-6);
     g_ratio = whole ? ratio : 0;
     if (want > g_mid_cap) want = g_mid_cap;
+    g_image_hz = (int)lround(fmin(hz, game_hz * (want + 1)));
     int allowed = want < 1 ? 0 : interp_gpu_allowed(want, D / 1e6);
     static int said_want = -1, said_allowed = -1;
     if (want != said_want || allowed != said_allowed)
@@ -416,7 +419,8 @@ static void run_present(NvnTexture *tex, uint64_t frame) {
         int want = interp_wanted();
         bool blend = interp_frame_end(want != INTERP_OFF);
         if (want == INTERP_ON) held = interp_present(tex, frame, blend);
-        else while (g_npend) show_first();                     // (turned off: what waits goes first)
+        else g_image_hz = 0;
+        if (want != INTERP_ON) while (g_npend) show_first();                     // (turned off: what waits goes first)
         if (held && !threaded()) while (g_npend) show_first();   // (no render thread: this thread waits for them)
         interp_frame_rotate();
         if (want != INTERP_OFF) interp_log_stats();

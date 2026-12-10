@@ -38,6 +38,21 @@ static volatile LONG64 g_shown;
 
 const GfxVk *gfx_vk(void) { return g.ok ? &g.vk : NULL; }
 
+int ini_get(const char *key, char *out, size_t n);
+static int ini_int(const char *k, int def) { char v[32]; return ini_get(k, v, sizeof v) ? atoi(v) : def; }
+// Koppile.ini vsync (default 1): 1 = FIFO (images wait for the display's refresh, no tearing); 0 = mailbox (the newest
+// image at the next refresh, the game never waits for it), else immediate (may tear), else FIFO all the same
+static VkPresentModeKHR present_mode(void) {
+    if (ini_int("vsync", 1)) return VK_PRESENT_MODE_FIFO_KHR;
+    VkPresentModeKHR ms[16], best = VK_PRESENT_MODE_FIFO_KHR;
+    uint32_t n = 16;
+    if (vkGetPhysicalDeviceSurfacePresentModesKHR(g.vk.phys, g.surf, &n, ms) < 0) n = 0;
+    for (uint32_t i = 0; i < n; i++)
+        if (ms[i] == VK_PRESENT_MODE_MAILBOX_KHR || (ms[i] == VK_PRESENT_MODE_IMMEDIATE_KHR && best == VK_PRESENT_MODE_FIFO_KHR)) best = ms[i];
+    return best;
+}
+void gfx_vsync_changed(void) { g.resized = 1; }   // any thread: a new swapchain at the next image
+
 static void make_swapchain(void) {
     VkSurfaceCapabilitiesKHR caps;
     VKC(vkGetPhysicalDeviceSurfaceCapabilitiesKHR(g.vk.phys, g.surf, &caps));
@@ -67,7 +82,7 @@ static void make_swapchain(void) {
         .imageArrayLayers = 1,
         .imageUsage = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT,
         .imageSharingMode = VK_SHARING_MODE_EXCLUSIVE, .preTransform = caps.currentTransform,
-        .compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR, .presentMode = VK_PRESENT_MODE_FIFO_KHR,
+        .compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR, .presentMode = present_mode(),
         .clipped = VK_TRUE, .oldSwapchain = old,
     };
     VKC(vkCreateSwapchainKHR(g.vk.dev, &ci, NULL, &g.sc));
@@ -83,7 +98,8 @@ static void make_swapchain(void) {
                                     .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}};
         VKC(vkCreateImageView(g.vk.dev, &vi, NULL, &g.sc_view[i]));
     }
-    LOG("[gfx] swapchain %ux%u, %u images, format %d\n", g.sc_ext.width, g.sc_ext.height, g.sc_n, (int)g.sc_fmt);
+    LOG("[gfx] swapchain %ux%u, %u images, format %d, %s\n", g.sc_ext.width, g.sc_ext.height, g.sc_n, (int)g.sc_fmt,
+        ci.presentMode == VK_PRESENT_MODE_FIFO_KHR ? "vsync" : ci.presentMode == VK_PRESENT_MODE_MAILBOX_KHR ? "mailbox (no vsync)" : "immediate (no vsync)");
 }
 
 static int vk_init(void) {
@@ -259,6 +275,14 @@ int gfx_pad(int n, uint64_t *buttons, int16_t axes[4]) {
     return p != NULL;
 }
 int gfx_focused(void) { return g_focus && !ui_open(); }   // the game gets no keys or mouse while the menu is open
+// Koppile.ini pause_unfocused (default 1, the old build's key): the game waits while its window isn't the active one
+// (once it has been: a window started behind another runs). KOPPILE_NO_FOCUS_PAUSE=1 turns it off (test runs).
+static volatile LONG g_had_focus;
+int gfx_pause_unfocused(void) {
+    static int off = -1;
+    if (off < 0) off = getenv("KOPPILE_NO_FOCUS_PAUSE") && *getenv("KOPPILE_NO_FOCUS_PAUSE") == '1';
+    return g_had_focus && !g_focus && !off && ini_int("pause_unfocused", 1);
+}
 // mouse aim: the window holds the mouse (relative mode: hidden, raw movement) while focused; movement since last call
 static volatile LONG g_grab, g_mouse_dx, g_mouse_dy;
 void gfx_mouse_grab(int on) { g_grab = on; }
@@ -282,8 +306,6 @@ void gfx_rumble(int n, uint16_t lo, uint16_t hi, uint32_t ms) {
 
 // ---- window mode, size and monitor: Koppile.ini's fullscreen, window_width / window_height, window_native and
 // monitor (the old build's keys and meanings). F11 or Alt+Enter switches fullscreen for this run without saving it.
-int ini_get(const char *key, char *out, size_t n);
-static int ini_int(const char *k, int def) { char v[32]; return ini_get(k, v, sizeof v) ? atoi(v) : def; }
 static Uint32 g_ev_display;              // SDL event: the display keys changed
 static volatile LONG g_fs;
 static char g_monopts[256];              // "Monitor 1 (primary)|Monitor 2" for the menu
@@ -309,10 +331,18 @@ static void place_window(int fullscreen) {
     SDL_free(ids);
     SDL_Rect r, wk;
     if (!SDL_GetDisplayBounds(d, &r) || !SDL_GetDisplayUsableBounds(d, &wk)) return;
-    g_fs = fullscreen >= 0 ? fullscreen : ini_int("fullscreen", 0) != 0;
+    g_fs = fullscreen >= 0 ? fullscreen : ini_int("fullscreen", 0);
+    g_fs = g_fs < 0 || g_fs > 2 ? 1 : g_fs;
+    const SDL_DisplayMode *dm = NULL;
+    SDL_DisplayMode want;
+    if (g_fs == 2) {                                        // exclusive: the display switched to the window size
+        int w = ini_int("window_width", 1280), h = ini_int("window_height", 720);
+        if (ini_int("window_native", 0) || !SDL_GetClosestFullscreenDisplayMode(d, w, h, 0, false, &want)) dm = SDL_GetDesktopDisplayMode(d);
+        else dm = &want;
+    }
     if (g_fs) {
         SDL_SetWindowPosition(g.win, r.x, r.y);             // (fullscreen fills the display the window is on)
-        SDL_SetWindowFullscreenMode(g.win, NULL);            // borderless, at the desktop's mode
+        SDL_SetWindowFullscreenMode(g.win, dm);              // NULL: borderless, at the desktop's mode
         SDL_SetWindowFullscreen(g.win, true);
     } else {
         SDL_SetWindowFullscreen(g.win, false);
@@ -327,7 +357,7 @@ static void place_window(int fullscreen) {
     SDL_SyncWindow(g.win);
     int pw, ph;
     SDL_GetWindowSizeInPixels(g.win, &pw, &ph);
-    LOG("[gfx] window: %s on monitor %d, %dx%d pixels\n", g_fs ? "borderless fullscreen" : "windowed", m, pw, ph);
+    LOG("[gfx] window: %s on monitor %d, %dx%d pixels\n", g_fs == 2 ? "exclusive fullscreen" : g_fs ? "borderless fullscreen" : "windowed", m, pw, ph);
 }
 
 // KOPPILE_TEST_PAD=1 plugs in a virtual gamepad; KOPPILE_TEST_PAD_PRESS="<s>:<SDL button>;..." presses its buttons
@@ -407,6 +437,7 @@ static DWORD WINAPI gfx_thread(void *arg) {
             if (e.type == SDL_EVENT_GAMEPAD_REMOVED) pad_removed(e.gdevice.which);
             if (e.type == SDL_EVENT_WINDOW_FOCUS_GAINED || e.type == SDL_EVENT_WINDOW_FOCUS_LOST) {
                 g_focus = e.type == SDL_EVENT_WINDOW_FOCUS_GAINED;
+                if (g_focus) g_had_focus = 1;
                 LOG("[input] window %s focus\n", g_focus ? "has" : "lost");
             }
             if (e.type == SDL_EVENT_MOUSE_MOTION && g_focus) {

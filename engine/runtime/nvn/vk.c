@@ -2420,6 +2420,125 @@ static void dump_write(const Ring *r, uint64_t no, uint32_t w, uint32_t h, int b
     free(px);
 }
 
+// Koppile.ini aspect (16:9: the game's shape with black bars; stretch: fills the window) and brightness (0..100, 50 =
+// as the game made it; the old build's keys), read again when the F1 menu changes one
+int ini_get(const char *key, char *out, size_t n);
+static volatile LONG g_disp_dirty = 1;
+static int g_stretch, g_bright = 50;
+void render_display_changed(void) { g_disp_dirty = 1; }
+static void display_settings(void) {
+    if (!InterlockedExchange(&g_disp_dirty, 0)) return;
+    char v[32];
+    g_stretch = ini_get("aspect", v, sizeof v) && !_stricmp(v, "stretch");
+    g_bright = ini_get("brightness", v, sizeof v) ? atoi(v) : 50;
+    g_bright = g_bright < 0 ? 0 : g_bright > 100 ? 100 : g_bright;
+}
+
+// Brightness other than 50: the game's image drawn into the window by a small pass instead of the blit, through the
+// old build's curve (hdr_out.frag: c^(2^(-0.8 b)), b = -1 darker .. 1 brighter; black and white stay where they are).
+// 0 = it couldn't be made (no shader compiler): the plain blit, as before.
+static int bright_pass(VkCommandBuffer cb, const TexBk *b, const GfxTarget *tg, int32_t ox, int32_t oy, int32_t ow, int32_t oh) {
+    static VkPipeline pipe;
+    static VkPipelineLayout lay;
+    static VkDescriptorSetLayout dsl;
+    static VkDescriptorSet sets[FRAMES];
+    static VkSampler smp;
+    static VkFormat made_for;
+    static int failed;
+    static struct { VkImage img; VkFormat f; VkImageView v; } views[16];
+    if (failed) return 0;
+    if (!pipe || made_for != tg->format) {
+        static const char *vs = "#version 450\nlayout(location=0) out vec2 uv;\n"
+                                "void main(){ uv = vec2((gl_VertexIndex << 1) & 2, gl_VertexIndex & 2); gl_Position = vec4(uv * 2.0 - 1.0, 0.0, 1.0); }\n";
+        static const char *fs = "#version 450\nlayout(location=0) in vec2 uv; layout(location=0) out vec4 o;\n"
+                                "layout(set=0, binding=0) uniform sampler2D img; layout(push_constant) uniform P { float e; } p;\n"
+                                "void main(){ vec4 c = texture(img, uv); o = vec4(pow(max(c.rgb, vec3(0.0)), vec3(p.e)), 1.0); }\n";
+        size_t nv = 0, nf = 0;
+        uint32_t *sv = vkshader_compile(vs, 0, "bright.vert", &nv), *sf = vkshader_compile(fs, 1, "bright.frag", &nf);
+        if (!sv || !sf) { free(sv), free(sf), failed = 1; LOG("[vk] brightness: no shader compiler, left at 50\n"); return 0; }
+        VkShaderModule mv, mf;
+        VkShaderModuleCreateInfo mi = {.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, .codeSize = nv * 4, .pCode = sv};
+        VKC(vkCreateShaderModule(V->dev, &mi, NULL, &mv));
+        mi.codeSize = nf * 4, mi.pCode = sf;
+        VKC(vkCreateShaderModule(V->dev, &mi, NULL, &mf));
+        free(sv), free(sf);
+        if (!lay) {
+            VkDescriptorSetLayoutBinding bd = {0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, NULL};
+            VkDescriptorSetLayoutCreateInfo dci = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO, .bindingCount = 1, .pBindings = &bd};
+            VKC(vkCreateDescriptorSetLayout(V->dev, &dci, NULL, &dsl));
+            VkPushConstantRange pc = {VK_SHADER_STAGE_FRAGMENT_BIT, 0, 4};
+            VkPipelineLayoutCreateInfo lci = {.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO, .setLayoutCount = 1, .pSetLayouts = &dsl,
+                                              .pushConstantRangeCount = 1, .pPushConstantRanges = &pc};
+            VKC(vkCreatePipelineLayout(V->dev, &lci, NULL, &lay));
+            VkDescriptorPoolSize ps = {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, FRAMES};
+            VkDescriptorPoolCreateInfo pci = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO, .maxSets = FRAMES, .poolSizeCount = 1, .pPoolSizes = &ps};
+            VkDescriptorPool pool;
+            VKC(vkCreateDescriptorPool(V->dev, &pci, NULL, &pool));
+            VkDescriptorSetLayout ls[FRAMES];
+            for (int i = 0; i < FRAMES; i++) ls[i] = dsl;
+            VkDescriptorSetAllocateInfo ai = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO, .descriptorPool = pool, .descriptorSetCount = FRAMES, .pSetLayouts = ls};
+            VKC(vkAllocateDescriptorSets(V->dev, &ai, sets));
+            VkSamplerCreateInfo si = {.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO, .magFilter = VK_FILTER_LINEAR, .minFilter = VK_FILTER_LINEAR,
+                                      .addressModeU = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE, .addressModeV = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
+                                      .addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE, .maxLod = 0.25f};
+            VKC(vkCreateSampler(V->dev, &si, NULL, &smp));
+        }
+        VkPipelineShaderStageCreateInfo st[2] = {
+            {.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage = VK_SHADER_STAGE_VERTEX_BIT, .module = mv, .pName = "main"},
+            {.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage = VK_SHADER_STAGE_FRAGMENT_BIT, .module = mf, .pName = "main"}};
+        VkPipelineVertexInputStateCreateInfo vi = {.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
+        VkPipelineInputAssemblyStateCreateInfo ia = {.sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO, .topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST};
+        VkPipelineViewportStateCreateInfo vp = {.sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO, .viewportCount = 1, .scissorCount = 1};
+        VkPipelineRasterizationStateCreateInfo rs = {.sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO, .lineWidth = 1};
+        VkPipelineMultisampleStateCreateInfo ms = {.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO, .rasterizationSamples = VK_SAMPLE_COUNT_1_BIT};
+        VkPipelineColorBlendAttachmentState ba = {.colorWriteMask = 0xF};
+        VkPipelineColorBlendStateCreateInfo cbs = {.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO, .attachmentCount = 1, .pAttachments = &ba};
+        VkDynamicState dyn[2] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
+        VkPipelineDynamicStateCreateInfo ds = {.sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO, .dynamicStateCount = 2, .pDynamicStates = dyn};
+        VkFormat f = tg->format;
+        VkPipelineRenderingCreateInfo rci = {.sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO, .colorAttachmentCount = 1, .pColorAttachmentFormats = &f};
+        VkGraphicsPipelineCreateInfo ci = {.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO, .pNext = &rci, .stageCount = 2, .pStages = st,
+                                           .pVertexInputState = &vi, .pInputAssemblyState = &ia, .pViewportState = &vp, .pRasterizationState = &rs,
+                                           .pMultisampleState = &ms, .pColorBlendState = &cbs, .pDynamicState = &ds, .layout = lay};
+        VkResult r = vkCreateGraphicsPipelines(V->dev, VK_NULL_HANDLE, 1, &ci, NULL, &pipe);
+        vkDestroyShaderModule(V->dev, mv, NULL), vkDestroyShaderModule(V->dev, mf, NULL);
+        if (r != VK_SUCCESS) { failed = 1; LOG("[vk] brightness pass: vkCreateGraphicsPipelines %d\n", (int)r); return 0; }
+        made_for = tg->format;
+    }
+    VkImageView view = VK_NULL_HANDLE;                         // (the game's few window images: views kept, never freed)
+    for (int i = 0; i < 16 && !view; i++) if (views[i].img == b->img && views[i].f == b->fmt) view = views[i].v;
+    if (!view) {
+        static int next;
+        VkImageViewCreateInfo vi = {.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO, .image = b->img, .viewType = VK_IMAGE_VIEW_TYPE_2D,
+                                    .format = b->fmt, .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}};
+        VKC(vkCreateImageView(V->dev, &vi, NULL, &view));
+        views[next].img = b->img, views[next].f = b->fmt, views[next].v = view, next = (next + 1) % 16;
+    }
+    VkDescriptorImageInfo ii = {smp, view, VK_IMAGE_LAYOUT_GENERAL};
+    VkWriteDescriptorSet w = {.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = sets[cur], .descriptorCount = 1,
+                              .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .pImageInfo = &ii};
+    vkUpdateDescriptorSets(V->dev, 1, &w, 0, NULL);
+    image_barrier(tg->image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+    VkRenderingAttachmentInfo ca = {.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO, .imageView = tg->view,
+                                    .imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, .loadOp = VK_ATTACHMENT_LOAD_OP_LOAD,
+                                    .storeOp = VK_ATTACHMENT_STORE_OP_STORE};
+    VkRenderingInfo ri = {.sType = VK_STRUCTURE_TYPE_RENDERING_INFO, .renderArea = {{0, 0}, {tg->width, tg->height}}, .layerCount = 1,
+                          .colorAttachmentCount = 1, .pColorAttachments = &ca};
+    vkCmdBeginRendering(cb, &ri);
+    vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, pipe);
+    vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, lay, 0, 1, &sets[cur], 0, NULL);
+    VkViewport vw = {(float)ox, (float)oy, (float)ow, (float)oh, 0, 1};
+    VkRect2D sc = {{ox, oy}, {(uint32_t)ow, (uint32_t)oh}};
+    vkCmdSetViewport(cb, 0, 1, &vw);
+    vkCmdSetScissor(cb, 0, 1, &sc);
+    float e = exp2f(-0.8f * (g_bright - 50) / 50.0f);
+    vkCmdPushConstants(cb, lay, VK_SHADER_STAGE_FRAGMENT_BIT, 0, 4, &e);
+    vkCmdDraw(cb, 3, 1, 0, 0);
+    vkCmdEndRendering(cb);
+    image_barrier(tg->image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+    return 1;
+}
+
 void render_present(NvnTexture *tex) {
     if (!start()) return;
     static int log_last = -1;                                  // KOPPILE_VK_LOG_LAST=1: each present's last fragment shader
@@ -2441,14 +2560,16 @@ void render_present(NvnTexture *tex) {
         VkImageSubresourceRange rng = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
         vkCmdClearColorImage(cb, tg.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &black, 1, &rng);
         if (b && b->aspect == VK_IMAGE_ASPECT_COLOR_BIT) {
-            // the game's image, scaled to fit the window (letterboxed)
+            // the game's image, scaled to fit the window (letterboxed), or stretched over it
+            display_settings();
             double s = fmin((double)tg.width / b->w, (double)tg.height / b->h);
-            int32_t ow = (int32_t)(b->w * s), oh = (int32_t)(b->h * s);
+            int32_t ow = g_stretch ? (int32_t)tg.width : (int32_t)(b->w * s), oh = g_stretch ? (int32_t)tg.height : (int32_t)(b->h * s);
             int32_t ox = ((int32_t)tg.width - ow) / 2, oy = ((int32_t)tg.height - oh) / 2;
             image_barrier(tg.image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
             VkImageBlit bl = {{VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {{0, 0, 0}, {(int32_t)b->w, (int32_t)b->h, 1}},
                               {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {{ox, oy, 0}, {ox + ow, oy + oh, 1}}};
-            vkCmdBlitImage(cb, b->img, VK_IMAGE_LAYOUT_GENERAL, tg.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &bl, VK_FILTER_LINEAR);
+            if (g_bright == 50 || b->samples != 1 || !tg.view || !bright_pass(cb, b, &tg, ox, oy, ow, oh))
+                vkCmdBlitImage(cb, b->img, VK_IMAGE_LAYOUT_GENERAL, tg.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &bl, VK_FILTER_LINEAR);
         }
         ui_frame_times(g_walk_ms, g_gpu_ms);
         image_barrier(tg.image, VK_IMAGE_ASPECT_COLOR_BIT, ui_draw(cb, &tg), VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);   // F1 menu, F7 overlay

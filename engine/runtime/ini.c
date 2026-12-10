@@ -63,15 +63,17 @@ int ini_get(const char *key, char *out, size_t n) {
     return l != NULL;
 }
 
-// key = value: replaced in place, else added at the end of [section] (made if missing). Written through a temp file.
-int ini_set(const char *section, const char *key, const char *value) {
+// key = value: replaced in place, else added at the end of [section] (made if missing), after "; note" when there is
+// one (a key the file doesn't have yet gets its comment once). Written through a temp file.
+int ini_set_note(const char *section, const char *key, const char *value, const char *note) {
     ini_load();
     AcquireSRWLockExclusive(&g_lock);
     static char out[INI_MAX];
     size_t len = strlen(g_text), at, cut;
-    char line[512];
-    int nl = snprintf(line, sizeof line, "%s=%s\r\n", key, value);
+    char line[768];
     char *l = find_key(key);
+    int nl = l || !note ? snprintf(line, sizeof line, "%s=%s\r\n", key, value)
+                        : snprintf(line, sizeof line, "; %s\r\n%s=%s\r\n", note, key, value);
     if (l) {
         at = (size_t)(l - g_text);
         cut = strcspn(l, "\n");
@@ -91,7 +93,8 @@ int ini_set(const char *section, const char *key, const char *value) {
             at = (size_t)(end - g_text);
         } else {
             at = len;
-            nl = snprintf(line, sizeof line, "[%s]\r\n%s=%s\r\n", section, key, value);
+            nl = note ? snprintf(line, sizeof line, "[%s]\r\n; %s\r\n%s=%s\r\n", section, note, key, value)
+                      : snprintf(line, sizeof line, "[%s]\r\n%s=%s\r\n", section, key, value);
         }
         cut = 0;
         if (at && g_text[at - 1] != '\n') {      // the file's last line had no line break
@@ -115,3 +118,4 @@ int ini_set(const char *section, const char *key, const char *value) {
     if (!ok) LOG("[ini] could not write %s\n", ini_path());
     return ok;
 }
+int ini_set(const char *section, const char *key, const char *value) { return ini_set_note(section, key, value, NULL); }

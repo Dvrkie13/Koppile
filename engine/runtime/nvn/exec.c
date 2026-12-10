@@ -10,6 +10,7 @@
 double gfx_refresh_hz(void);   // gfx/gfx.c
 
 int ui_open(void);   // ui/menu.cpp: the F1 menu is open
+int gfx_pause_unfocused(void);   // gfx.c: the window isn't the active one and Koppile.ini says to wait then
 
 static struct { uint64_t ops[CMD_COUNT], lists; } g_frame, g_total;
 static SRWLOCK g_lk = SRWLOCK_INIT;
@@ -486,12 +487,13 @@ void backend_present(NvnTexture *tex, uint32_t guest_tex, int interval) {
         backend_wait(interp_wanted() == INTERP_ON ? prev2 : prev, ~0ull);
         prev2 = prev, prev = n;
     } else run_present(tex, ++g_game_frames);
-    // the F1 menu pauses the game: this thread (the game's, presenting) shows the last frame under it until it closes
-    if (ui_open()) {
+    // the F1 menu (or the window losing focus) pauses the game: this thread (the game's, presenting) shows the last
+    // frame until it closes
+    if (ui_open() || gfx_pause_unfocused()) {
         uint64_t k = 0;
-        LOG("[menu] game paused\n");
+        LOG(ui_open() ? "[menu] game paused\n" : "[menu] game paused: the window lost focus\n");
         if (threaded()) backend_wait(backend_seq(), ~0ull);       // (this frame drawn first, then shown under the menu)
-        for (; ui_open(); k++) {
+        for (; ui_open() || gfx_pause_unfocused(); k++) {
             AcquireSRWLockExclusive(&g_lk);
             render_present(tex);
             ReleaseSRWLockExclusive(&g_lk);

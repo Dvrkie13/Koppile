@@ -115,6 +115,17 @@ Generated recomp output and anything from the dump live outside the repo, in a b
   - Closes with the X, Escape, or a click outside. In the mockup these keep state in the browser; the real launcher wires them to the file system and the game's save folder.
 - **Footer:** "Unofficial recomp — not affiliated with Nintendo. You need your own copy of the game." · "v0.1.0-dev · by Dvrkie13".
 
+## Latest engine work: settings v2 (2026-12-09)
+
+The F1 settings menu was redrawn to `docs/settings/settings.html`, with seven tabs. Rows that work: Window mode (now
+with exclusive Fullscreen), Window size, Monitor, Aspect 16:9/Stretch, Brightness, VSync, Pause when the window loses
+focus, plus every row the menu had before. Everything else is greyed "Coming soon". The full wired / Coming soon table
+is in `docs/ENGINE_PROGRESS.md` under "M5: settings v2".
+
+To test: open with F1 (or Start+Back) on the title, in a Mission and in Story; try every accent; change tabs with Q/E
+and LB/RB; use the mouse, keyboard and a real controller; try 720p, 1080p, 1440p and exclusive Fullscreen; change
+Brightness, Stretch and VSync and look at the game after closing; switch to another window and check the game waits.
+
 ## Open decisions
 
 - [x] Exact version to lock to: update 1.1.3 (decided 2026-11-23; the build ID of the 1.1.3 `main` gets recorded in Milestone 2)

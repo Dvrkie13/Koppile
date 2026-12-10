@@ -953,6 +953,56 @@ difference, share of pixels within 8 / 24 levels, brightness, colour shift; writ
     (closing during the open animation hit it; now called only when a popup is open). Then five open / close cycles,
     three of them closed 0.05-0.3 s into the open animation, one with the picker open (saved `#58909e`): no crash.
 
+### M5: settings v2 (2026-12-09)
+
+The F1 menu redrawn to `docs/settings/settings.html` (`runtime/ui/menu.cpp`, ImGui draw lists, 1280x720 logical,
+scaled): cream device with KOPPILE, LED, slots and side buttons; accent bezel, dark line and arc recoloured through the
+design's `frameVars` maths; the strawberry emblem (`art/icon-flat.svg`) drawn as paths in a glossy button; grid,
+scanlines, glare and vignette over the screen. Fonts are baked again for each window scale at the CSS em sizes (the
+font's head/hhea ratio), so text is crisp at 720p, 1080p and 1440p. F1, Esc, Q/E, LB/RB, Start+Back, the pause, the CRT
+animation and the six accents are as before. New ini keys are written with a comment the first time
+(`ini_set_note`); no existing key renamed or moved.
+
+Wired (work now):
+
+| Tab | Row | Key | Applies |
+| --- | --- | --- | --- |
+| Display | Window mode (Windowed / Borderless / **Fullscreen**: new, exclusive, closest display mode) | [Display] fullscreen 0/1/2 | now |
+| Display | Window size, Monitor | as before | now |
+| Display | Aspect ratio 16:9 / **Stretch** (the present blit fills the window) | [Display] aspect (old build's key) | now |
+| Display | **Brightness** 0-100 (the old build's curve c^(2^(-0.8 b)), a small present pass; 50 = the plain blit) | [Display] brightness | now |
+| Display | **VSync** (on: FIFO; off: mailbox, else immediate) | [Display] vsync, default 1 | now (swapchain remade) |
+| Display | Motion smoothing, Legacy frame rate, overlay rows | as before | as before |
+| Gameplay | **Pause when window loses focus** (only after it once had focus; `KOPPILE_NO_FOCUS_PAUSE=1` for test runs) | [Gameplay] pause_unfocused, default 1 | now |
+| Graphics | Graphics backend: Vulkan (the only one) | - | - |
+| Controls | Control scheme, Player 1 device, mouse aim, camera, dead zones, vibration | as before | as before |
+
+Coming soon (greyed, can't be changed; what each needs):
+
+| Row | Needs |
+| --- | --- |
+| Aspect: Ultrawide | the game's projection and HUD widened (a patch), not just a stretched image |
+| Include overlay in screenshots | the screenshot path to grab after `ui_draw` |
+| Render scale, Anti-aliasing, Texture filtering | render targets made at a scale (M6 resolution work); an AA pass; a sampler override in `vk.c` (anisotropy comes from the game's sampler today) |
+| Shadow quality, Draw distance, Depth of field, Bloom | game patches (finding the parameters) or skipping the passes in the NVN translation |
+| Texture packs | a texture hash and a replace path in the upload code |
+| Text speed, Subtitles, Skip seen cutscenes, HUD toggles, Pikmin limit | game patches |
+| Language | `misc.c` GetLanguageCode is fixed to en-US; it needs the ini read there and a restart (old build key `language`, numeric) |
+| Remap buttons | remapping pages (the ini's [Keys] / [Gamepad buttons] already work by hand) |
+| Button prompts | the game draws its own glyph textures: needs texture replacement |
+| Cheats tab, Silly tab, Open save manager | game patches each; the save manager is the launcher's |
+
+Proof (`build/tmp/menutest.ps1`, scratch inis in `build/tmp/v2/`, shots local):
+- Side by side with `settings.html` rendered headless (Edge) at 1280x720: Display (cyan), Cheats (pink) match in
+  layout, sizes and colours; the differences are on purpose (Coming soon tags, our wired values).
+- All six swatches clicked: `[menu] accent=` each, frame, arc, side buttons and emblem recoloured.
+- Keyboard: Down/Right on Display: `aspect=stretch`, `brightness=70` (image brighter after closing, stretched),
+  `vsync=0` then `swapchain ... immediate (no vsync)`.
+- Focus: the Windows key: `window lost focus`, `game paused: the window lost focus`, resumed on focus.
+- Test pad in the Story area: Start+Back opens, RB x2 to Gameplay, D-pad moves (greyed rows skipped), B closes.
+- Mission stage 1 (yellow accent): Silly tab, F1 closes, the stage runs on.
+- 1920x1080 and 2560x1440: text and shapes crisp. `fullscreen=2` at 1920x1080: `exclusive fullscreen on monitor 0`.
+
 ## M6: High frame rate the LAS way
 
 ### Frame interpolation on the engine (frame_mode=interp) (2026-12-09)

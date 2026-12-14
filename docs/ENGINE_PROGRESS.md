@@ -3,8 +3,9 @@
 The plan is `docs/settings/KOPPILE_OWN_ENGINE_PLAN.md`; how the engine is built is `docs/ENGINE_ARCH.md`. Newest
 entries at the bottom of each milestone. Numbers are from the player's 1.1.3 exefs (main build ID d467f5ad…).
 
-**Next run: start with** M7 prep (item e: package the engine in KoppileSetup, generating and building the game code on
-the player's PC, behind a launcher choice). The pink frames are closed: our dump reader rotated the colours, the game's
+**Next run: start with** a full KoppileSetup.exe install on a clean folder (the owner: Build, then Settings > Engine >
+New (preview), then Play), then M7 itself. M7 prep is done (2026-12-14): Build makes koppile_engine.exe on the player's
+PC and the launcher has the choice (see "M7 prep: the engine built on the player's PC" at the end). The pink frames are closed: our dump reader rotated the colours, the game's
 images never were (see "Pink frames: the dump reader, not the engine" at the end of M6). The title logo no longer
 scrambles in interpolated images (see "Title logo scrambled in the in-betweens" at the end of M6). Done on
 2026-12-09 (fourth run): M5 item d, the F1 menu's CRT open / close animation, tab icons, the accent colour picker,
@@ -1276,3 +1277,28 @@ pairing, **300 of 302** dumped images had a garbled logo (every in-between). The
   wrote anything. It now counts game frames like the new `KOPPILE_INTERP_LOG_PAIRS=<frame>[:<n>]`, which logs each
   crowd draw's pairing (how, partner, largest change).
 - Not done: the title at a real 120 / 144 Hz display (simulated only); the image check on a moving camera in the stage.
+
+## M7 prep
+
+### M7 prep: the engine built on the player's PC (2026-12-14)
+
+- `python engine/build.py --gamecode --kit <dir>` writes the engine kit: the runtime's objects and archives
+  (libkoppile_rt.a, SDL3), its headers and kit.json (compile flags and link line, read from CMake's build.ninja so the
+  two builds can't drift). `engine/tools/gamebuild.py` generates the game's C from an exefs (gen.py), compiles it with
+  clang and links it with the kit (as C++ through `--driver-mode=g++`, so no clang++.exe is needed). No CMake or Ninja.
+- `tools/pipeline.py` Build has a last stage, "Building the new engine": koppile_engine.exe next to Koppile.exe,
+  skipped when `engine.json` (engine/tools + kit hash, exe size) matches. A failure is a note, not an error: the
+  classic exe stays the default. In a checkout it needs `build/engine_kit`; a package carries `engine_kit/`.
+- Launcher: Settings > Engine (Classic / New (preview)), shown once koppile_engine.exe exists, kept in `engine.txt` in
+  the work folder (not Koppile.ini: the classic exe rewrites it). `KOPPILE_ENGINE` still overrides for tests.
+- `tools/make_package.py` ships the kit, `engine/tools/*.py`, `engine/runtime/game_addresses/*.h` (gen.py reads them),
+  libc++ / libc++abi and the Windows import libraries kit.json links, and ImGui's license. It calls build.py with its
+  default compiler: the pipeline's x86_64-w64-mingw32-clang.exe is another path to CMake, which reconfigures and
+  rebuilds all 396 steps.
+- Proven: gamebuild from `E:\pikmin3\exefs` built 344 files in about 5 minutes; the exe boots to the title (2,140
+  draws a present at 30.0, the same as the CMake build). An unchanged gamebuild takes 111 s (gen.py); the pipeline
+  skips it (Build in 1 s). Pipeline Build on `build/`: the engine stage made build\recomp\koppile_engine.exe in 257 s.
+  The package's own Python, clang and kit (nothing from this PC's toolchain) built it in 246 s and it boots to the
+  title the same. Launcher test mode: the row shows, New survives a restart, Play starts build\recomp\koppile_engine.exe.
+- Not done: a KoppileSetup.exe install end to end (romfs extraction on a fresh folder), and a PC without
+  llvm-mingw or Python installed.

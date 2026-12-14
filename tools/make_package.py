@@ -19,7 +19,7 @@ import build_launcher, pipeline
 REC = 'recompiler/switchrecomp'
 OUR = ['launcher/launcher.html', 'tools/pipeline.py', 'tools/verify_dump.py', 'tools/fetch_openh264.py', 'tools/bunzip2.py', 'README.md', 'LICENSE',
        REC + '/LICENSE.txt', REC + '/NOTICE.txt', REC + '/README.txt', REC + '/runtime/cpu.h', REC + '/runtime/cpu_helpers.c', REC + '/runtime/a32.h']
-OUR_GLOBS = ['launcher/fonts/*.woff2', 'patches/*.txt', 'recompiler/entries_*.txt', REC + '/*.py', 'art/fonts/*.txt', 'engine/tools/*.py']
+OUR_GLOBS = ['launcher/fonts/*.woff2', 'patches/*.txt', 'recompiler/entries_*.txt', REC + '/*.py', 'art/fonts/*.txt', 'engine/tools/*.py', 'engine/runtime/game_addresses/*.h']
 BIN = ['x86_64-w64-mingw32-clang.exe', 'clang.exe', 'clang-[0-9]*.exe', 'libLLVM-*.dll', 'libclang-cpp.dll', 'libc++.dll', 'libunwind.dll',
        'libwinpthread-1.dll', 'ld.lld.exe', 'mingw32-common.cfg', 'x86_64-*.cfg']
 # what linking the game's DLL can ask for
@@ -107,7 +107,7 @@ def main():
     p.add(os.path.join(lo, 'KoppileLauncher.exe'), 'KoppileLauncher.exe')
     # the new engine's kit (engine/build.py only builds what changed); the game code is made on the player's PC
     kit = os.path.join(ROOT, 'build', 'engine_kit')
-    subprocess.run([sys.executable, os.path.join(ROOT, 'engine', 'build.py'), '--gamecode', '--kit', kit, '--cc', cc], check=True)
+    subprocess.run([sys.executable, os.path.join(ROOT, 'engine', 'build.py'), '--gamecode', '--kit', kit], check=True)   # (its own default compiler: another one reconfigures and rebuilds it all)
     p.tree(kit, 'engine_kit')
     kitlibs = ['libc++.a', 'libc++abi.a'] + ['lib%s.a' % l[2:] for l in json.load(open(os.path.join(kit, 'kit.json')))['libs'] if l.startswith('-l')]
     # the compiler, only what compiling and linking the game needs

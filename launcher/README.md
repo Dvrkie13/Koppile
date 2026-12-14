@@ -73,4 +73,4 @@ The Settings tab (or F1 in the launcher) changes the same `Koppile.ini` as the i
 
 ## Playing on the new engine
 
-`KOPPILE_ENGINE=<koppile_engine.exe>` makes Play start the engine (`engine/`, `python engine/build.py --gamecode`) with `--game <game folder>`, so it uses that folder's `Koppile.ini`, game files and save. If the game closes by itself, the message points to `koppile_engine.log`.
+Build also makes `koppile_engine.exe` in the game folder (`tools/pipeline.py`'s last stage: `engine/tools/gamebuild.py` with the engine kit; in a checkout, make the kit once with `python engine/build.py --gamecode --kit build/engine_kit`). Settings > Engine (shown once it exists) picks Classic or New (preview); the choice is kept in `engine.txt` in the work folder. The engine starts with `--game <game folder>`, so it uses that folder's `Koppile.ini`, game files and save. `KOPPILE_ENGINE=<koppile_engine.exe>` overrides the choice for tests. If the game closes by itself, the message points to `koppile_engine.log`.

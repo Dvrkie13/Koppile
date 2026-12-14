@@ -38,6 +38,7 @@ GPL. The rest of the repository keeps its current license until the old build is
 | `engine/runtime/nvn/vkshader.c`, `vkshader.h`, `engine/runtime/gfx/vkapi.h`, `vkfn.h` | MIT, ours. shaderc (Apache-2.0, Vulkan SDK) is loaded at run time, not linked or shipped. |
 | `engine/runtime/fnrec.c`, `engine/runtime/gfx/*` | MIT, ours. The window uses SDL3 (zlib) and loads Vulkan at run time; the Vulkan headers come from SDL's source (Apache-2.0 / MIT, Khronos). |
 | `engine/third_party/recomp_achievements/` | Not ours: the Recomp Achievements License 1.0 (Ripalda), unmodified, with rcheevos and cJSON under MIT. Its section 2 lets an open-source game use it under the game's own OSI license, so it does not stop the engine from being MIT. Not used in KoppileLauncher. |
+| `engine/runtime/ui/fonts/` | Not ours: DotGothic16 and Silkscreen, SIL Open Font License 1.1, unmodified, with their OFL texts. Fonts embedded in a program may be shipped with it under any license (OFL section 2); the engine stays MIT. |
 | `engine/tests/*` | MIT, ours. Uses Unicorn (GPL-2.0) as a separate Python package at test time only; not linked into anything shipped. |
 | `engine/CMakeLists.txt`, `engine/build.py` | MIT, ours. |
 

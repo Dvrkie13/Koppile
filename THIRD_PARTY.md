@@ -99,6 +99,16 @@ SOFTWARE.
   Used by the F1 menu (`engine/runtime/ui/menu.cpp`).
 - Copyright (c) 2014-2025 Omar Cornut. License text: `engine/third_party/imgui/LICENSE.txt`.
 
+### Overlay fonts: DotGothic16 and Silkscreen
+
+- Source: [DotGothic16](https://github.com/fontworks-fonts/DotGothic16) (Fontworks) and
+  [Silkscreen](https://github.com/googlefonts/silkscreen) (Jason Kottke), the files from Google Fonts' `ofl/` folder,
+  unmodified. SIL Open Font License 1.1.
+- Copied: `engine/runtime/ui/fonts/DotGothic16-Regular.ttf`, `Silkscreen-Regular.ttf`, `Silkscreen-Bold.ttf`, built
+  into the engine (`#embed` in `engine/runtime/ui/overlay.cpp`) for the F7 overlay's numbers and labels.
+- Copyright 2020 The DotGothic16 Project Authors; Copyright 2001 The Silkscreen Project Authors. License texts:
+  `engine/runtime/ui/fonts/OFL-DotGothic16.txt`, `engine/runtime/ui/fonts/OFL-Silkscreen.txt`.
+
 ### Recomp Achievements
 
 - Source: [Recomp Achievements](https://github.com/elripalda/RecompAchievements) by Ripalda, commit `3b95f14`

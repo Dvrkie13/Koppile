@@ -48,12 +48,11 @@ void render_display_changed(void);
 static CRITICAL_SECTION g_cs;
 static volatile LONG g_open;
 static int g_ctx, g_vk_ok, g_vk_failed;
-static ImFont *g_head, *g_big;
+static ImFont *g_head;
 ImFont *ui_font_head(void) { return g_head; }
-ImFont *ui_font_big(void) { return g_big; }
 
 // ImGui sizes a font by its ascent to descent; CSS by its em: the ratio, from the font's head and hhea tables
-static float em_ratio(const unsigned char *t) {
+float ui_em_ratio(const unsigned char *t) {
     auto u16 = [&](const unsigned char *p) { return (unsigned)(p[0] << 8 | p[1]); };
     auto u32 = [&](const unsigned char *p) { return (unsigned)p[0] << 24 | (unsigned)p[1] << 16 | (unsigned)p[2] << 8 | p[3]; };
     unsigned upm = 0;
@@ -65,18 +64,18 @@ static float em_ratio(const unsigned char *t) {
     }
     return upm && asc > desc ? (float)(asc - desc) / upm : 1;
 }
-static float g_em_body = 1, g_em_head = 1, g_baked = -1;   // (the window scale the fonts were last made for)
+static float g_em_body = 1, g_em_head = 1, g_baked = -1, g_baked_o = -1;   // (the window / overlay scale the fonts were last made for)
 // The fonts made at the sizes the menu draws at this window scale (the largest of each, so they are only ever drawn
-// smaller: crisp at any window size). Body (Nunito): up to 15 px, Fredoka: up to 24 px, the overlay's big digits 44.
-static void bake_fonts(float ks) {
+// smaller: crisp at any window size). Body (Nunito): up to 15 px, Fredoka: up to 24 px; the overlay's, each at its size.
+static void bake_fonts(float ks, float ko) {
     ImGuiIO &io = ImGui::GetIO();
     io.Fonts->Clear();
     ImFontConfig fc;
     fc.FontDataOwnedByAtlas = false;                           // (static arrays)
     io.Fonts->AddFontFromMemoryTTF((void *)menu_font_body, sizeof menu_font_body, fmaxf(15 * g_em_body * ks, 8), &fc);
     g_head = io.Fonts->AddFontFromMemoryTTF((void *)menu_font_head, sizeof menu_font_head, fmaxf(24 * g_em_head * ks, 8), &fc);
-    g_big = io.Fonts->AddFontFromMemoryTTF((void *)menu_font_head, sizeof menu_font_head, fmaxf(44 * ks, 8), &fc);
-    g_baked = ks;
+    overlay_fonts(ko);
+    g_baked = ks, g_baked_o = ko;
 }
 
 // ---- rows (settings.html's lists): a toggle (0/1), a choice between values, a slider of whole steps stored as
@@ -320,7 +319,7 @@ static ImFont *body(void) { return ImGui::GetIO().Fonts->Fonts[0]; }
 
 // The frame's colours from the accent: settings.html's frameVars(), the same maths (hue of the accent, the default
 // blue's saturation / lightness steps; cyan, the default, keeps the original blue; yellow / orange lifted).
-static struct { unsigned f0, f1, f2, f3, f4, f5, fc, e0, e1, e2, e3; } F;
+static UiFrame F;
 static unsigned hsl(float h, float s, float l) {
     s /= 100, l /= 100;
     float a = s * fminf(l, 1 - l);
@@ -341,14 +340,21 @@ static float hue(unsigned c) {
     float h = mx == r ? fmodf((g - b) / d, 6) : mx == g ? (b - r) / d + 2 : (r - g) / d + 4;
     return fmodf(h * 60 + 360, 360);
 }
-static void frame_colours(void) {
-    float h = hue(g_ac);
+UiFrame ui_frame_colours(unsigned ac) {
+    UiFrame F;
+    float h = hue(ac);
     if (h >= 180 && h <= 200) h += 12;
     bool warm = h >= 30 && h <= 70;
     auto L = [&](float l) { return warm ? l + 8 : l; };
     F.f0 = hsl(h, 85, L(82)), F.f1 = hsl(h, 80, L(68)), F.f2 = hsl(h, 65, L(54)), F.f3 = hsl(h, 62, L(44));
     F.f4 = hsl(h, 65, L(34)), F.f5 = hsl(h, 69, L(23)), F.fc = hsl(h, 62, L(44.5f));
     F.e0 = hsl(h - 19, 100, 92), F.e1 = hsl(h - 19, 66, 66), F.e2 = hsl(h - 19, 64, 43), F.e3 = hsl(h - 19, 74, 29);
+    return F;
+}
+unsigned ui_accent(void) {
+    char acc[16];
+    if (!g_picking && ini_get("accent", acc, sizeof acc) && acc[0] == '#') g_ac = (unsigned)strtoul(acc + 1, NULL, 16) & 0xFFFFFF;
+    return g_ac;
 }
 
 // ---- shapes: rounded boxes filled by a colour function, for CSS gradients and box-shadows at any size
@@ -479,8 +485,54 @@ template <class Fn> static void shade(ImDrawList *dl, int v0, Fn fn) {
     }
 }
 
+// ---- the F7 overlay's shell (docs/settings/fps-overlay.html: .po-shell, .po-frame, .po-screen), with the shapes above
+void ui_overlay_shell(const ImVec2 &o, float k, float w, float h, bool compact) {
+    ImVec2 so = g_o;                                           // (the menu's box is set again when it draws)
+    float sk = g_k;
+    g_o = o, g_k = k;
+    ImDrawList *dl = ImGui::GetBackgroundDrawList();
+    UiFrame fr = ui_frame_colours(ui_accent());
+    const float R = compact ? 12 : 15, P = compact ? 5 : 6, SR = compact ? 8 : 10;
+    Box sh = B(0, 0, w, h, R);
+    shadow(dl, sh, 0, 10, 18, 0, 0, .45f);                     // drop-shadow(0 10px 18px), (0 2px 3px)
+    shadow(dl, sh, 0, 2, 3, 0, 0, .35f);
+    fill(dl, sh, [&](float x, float y) {                       // the frame: light at the top, darker at the bottom
+        ImVec4 c = ramp(y / h, {{0, fr.f1, 1}, {.5f, fr.f2, 1}, {1, fr.f3, 1}});
+        c = over(c, V(0x0a285a, .35f * inset(sh, x, y, 0, -3, 6)));
+        return over(c, V(0xffffff, .45f * inset(sh, x, y, 0, 2, 0)));
+    }, P);
+    Box sc = B(P, P, w - P, h - P, SR);
+    ring(dl, sc, -2, C(fr.f5));
+    // the screen: navy, darker at the edges, the glare from the top left (160deg, gone at 40%)
+    const float gx = 0.34202f, gy = 0.93969f, glen = (w - 2 * P) * gx + (h - 2 * P) * gy;
+    fill(dl, sc, [&](float x, float y) {
+        ImVec4 c = over(V(0x0b1a2e), V(0, .55f * inset(sc, x, y, 0, 0, 24)));
+        float t = ((x - w / 2) * gx + (y - h / 2) * gy) / glen + .5f;
+        return over(c, V(0xffffff, .07f * fmaxf(0, 1 - t / .4f)));
+    });
+    // the 12 px grid, then the scanlines (1 px dark every 3), cut by the rounded corners
+    auto cut = [&](float d) {                                  // how far the corner cuts in, d from the edge
+        return d < SR ? SR - sqrtf(SR * SR - (SR - d) * (SR - d)) : 0;
+    };
+    float x0 = P, y0 = P, x1 = w - P, y1 = h - P;
+    ImU32 grid = C(0xffffff, .028f), scan = C(0, .18f);
+    for (float y = y0; y < y1; y += 12) {
+        float d = cut(fminf(y + .5f - y0, y1 - y - .5f));
+        dl->AddRectFilled(S(x0 + d, y), S(x1 - d, y + 1), grid);
+    }
+    for (float x = x0; x < x1; x += 12) {
+        float d = cut(fminf(x + .5f - x0, x1 - x - .5f));
+        dl->AddRectFilled(S(x, y0 + d), S(x + 1, y1 - d), grid);
+    }
+    for (float y = y0; y < y1; y += 3) {
+        float d = cut(fminf(y + .5f - y0, y1 - y - .5f));
+        dl->AddRectFilled(S(x0 + d, y), S(x1 - d, y + 1), scan);
+    }
+    g_o = so, g_k = sk;
+}
+
 // ---- text: ImGui's text box is the font's content area, which CSS centres in the line
-static float em(ImFont *f) { return f == g_head || f == g_big ? g_em_head : g_em_body; }
+static float em(ImFont *f) { return f == g_head ? g_em_head : g_em_body; }
 static float tw(ImFont *f, float px, const char *t, float ls = 0) {   // logical width
     float w = f->CalcTextSizeA(px * em(f) * g_k, FLT_MAX, 0, t).x / g_k;
     for (const char *p = t; *p; p++) w += ((*p & 0xC0) != 0x80) * ls;
@@ -1314,9 +1366,7 @@ static void draw_menu(bool open, float t) {
     g_k = ds.x / 1280 < ds.y / 720 ? ds.x / 1280 : ds.y / 720;
     g_o = ImVec2((ds.x - 1280 * g_k) / 2, (ds.y - 720 * g_k) / 2);
     if (!open && GImGui->OpenPopupStack.Size) ImGui::ClosePopupToLevel(0, false);   // (closing: a list or the picker goes; the picker saves. It reads the stack: never when empty)
-    char acc[16];
-    if (!g_picking && ini_get("accent", acc, sizeof acc) && acc[0] == '#') g_ac = (unsigned)strtoul(acc + 1, NULL, 16) & 0xFFFFFF;
-    frame_colours();
+    F = ui_frame_colours(ui_accent());
     g_tab = (g_tab + (int)InterlockedExchange(&g_tab_step, 0) + NT * 8) % NT;
     g_fx.a = anim(open, t);
     g_fx.on = open ? t < OPEN_S : true;
@@ -1411,8 +1461,8 @@ extern "C" void ui_init(SDL_Window *win) {
     io.IniFilename = NULL;                                     // no imgui.ini
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard | ImGuiConfigFlags_NoMouseCursorChange;
     ImGui::StyleColorsDark();
-    g_em_body = em_ratio(menu_font_body), g_em_head = em_ratio(menu_font_head);
-    bake_fonts(1);                                             // (again at the window's scale: ui_draw)
+    g_em_body = ui_em_ratio(menu_font_body), g_em_head = ui_em_ratio(menu_font_head);
+    bake_fonts(1, 1);                                             // (again at the window's scale: ui_draw)
     ImGui_ImplSDL3_InitForVulkan(win);
     ImGui_ImplSDL3_SetGamepadMode(ImGui_ImplSDL3_GamepadMode_Manual, NULL, 0);
     g_ctx = 1;
@@ -1546,8 +1596,9 @@ extern "C" VkImageLayout ui_draw(VkCommandBuffer cb, const GfxTarget *t) {
         return VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
     }
     float ks = t->width / 1280.f < t->height / 720.f ? t->width / 1280.f : t->height / 720.f;
-    if (fabsf(ks - g_baked) > 0.01f) {                         // (a new window size: the fonts made again for it)
-        bake_fonts(ks);
+    float ko = overlay_mode() ? overlay_k((float)t->height) : g_baked_o;
+    if (fabsf(ks - g_baked) > 0.01f || fabsf(ko - g_baked_o) > 0.01f) {   // (a new window or overlay size: the fonts made again)
+        bake_fonts(ks, ko);
         ImGui_ImplVulkan_CreateFontsTexture();
     }
     ImGui::GetIO().FontGlobalScale = 13 / 15.f;                // (ImGui's own text, the lists and the picker: 13 px)

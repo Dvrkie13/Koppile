@@ -8,6 +8,8 @@
 // (the 3D engines' "GPU Engine" counters), the engine's VRAM (DXGI, against the adapter's budget) and RAM in use.
 // Frame times are taken on the renderer's thread (ui_frame_times); the PC numbers on a small thread, only while the
 // detailed view is showing.
+// The look (v2): the accent frame round a navy screen (menu.cpp's ui_overlay_shell), DotGothic16 for numbers and
+// Silkscreen for labels (SIL OFL 1.1, ui/fonts/), each made at the size it is drawn at.
 #include <windows.h>
 #include <dxgi1_4.h>
 #include <pdh.h>
@@ -16,6 +18,7 @@
 #include <stdlib.h>
 #include <float.h>
 #include <math.h>
+#include <string.h>
 #include "imgui.h"
 #include "overlay.h"
 
@@ -107,9 +110,6 @@ static void compute(Stats &s) {
 // ---- this PC (sampler thread)
 static volatile int g_pc_wanted;
 static volatile double g_cpu = -1, g_gpu_pct = -1, g_vram = -1, g_vram_budget = -1, g_ram = -1, g_ram_total = -1;
-enum { NH = 40 };                                              // CPU / GPU % history for the sparklines (10 s)
-static float g_cpu_h[NH], g_gpu_h[NH];
-static volatile unsigned g_nh;
 
 typedef PDH_STATUS(WINAPI *PdhOpen)(LPCWSTR, DWORD_PTR, PDH_HQUERY *);
 typedef PDH_STATUS(WINAPI *PdhAdd)(PDH_HQUERY, LPCWSTR, DWORD_PTR, PDH_HCOUNTER *);
@@ -170,98 +170,135 @@ static DWORD WINAPI pc_thread(void *) {
             }
             g_vram = use, g_vram_budget = budget;
         }
-        g_cpu_h[g_nh % NH] = (float)g_cpu, g_gpu_h[g_nh % NH] = (float)g_gpu_pct;
-        g_nh = g_nh + 1;
     }
 }
 
-// ---- drawing (inside the menu's ImGui frame): docs/settings/fps-overlay.html, its pixels (at 1280x720) times k
-static ImU32 col(unsigned c, float a = 1) { return ImGui::GetColorU32(ImVec4(((c >> 16) & 255) / 255.f, ((c >> 8) & 255) / 255.f, (c & 255) / 255.f, a)); }
-enum : unsigned { AC = 0x3ad8ff, TXT = 0xeaf6ff, SOFT = 0x9fb8cc };
+// ---- fonts: every number in DotGothic16, every label in Silkscreen, each size made for the overlay's scale
+#pragma clang diagnostic ignored "-Wc23-extensions"   // (#embed: C23, a Clang extension in C++)
+static const unsigned char DOT[] = {
+#embed "fonts/DotGothic16-Regular.ttf"
+};
+static const unsigned char SILK[] = {
+#embed "fonts/Silkscreen-Regular.ttf"
+};
+static const unsigned char SILKB[] = {
+#embed "fonts/Silkscreen-Bold.ttf"
+};
+enum { N46, N30, N16, N14, N13, L11, L105, L9, H10, NF };
+static const struct { float px; const unsigned char *ttf; int size; int digits; } FONT[NF] = {
+    {46, DOT, sizeof DOT, 1}, {30, DOT, sizeof DOT, 1}, {16, DOT, sizeof DOT, 2}, {14, DOT, sizeof DOT, 2},
+    {13, DOT, sizeof DOT, 2}, {11, SILK, sizeof SILK, 0}, {10.5f, SILK, sizeof SILK, 0}, {9, SILK, sizeof SILK, 0},
+    {10, SILKB, sizeof SILKB, 0}};
+static ImFont *g_f[NF];
+static float g_em[NF];                                         // ImGui size / CSS size
 
-static float g_k;                                              // pixels per design pixel
+float overlay_k(float display_h) { return display_h / 720 * ini_int("overlay_size", 100, 75, 150) / 100.f; }
+
+void overlay_fonts(float k) {
+    // (DotGothic16 is a Japanese font: only the characters drawn, so the atlas stays small at 4K)
+    static const ImWchar digits[] = {0x20, 0x20, 0x2D, 0x39, 0};
+    static const ImWchar nums[] = {0x20, 0x20, 0x25, 0x25, 0x2D, 0x39, 0x42, 0x42, 0x47, 0x47, 0x6D, 0x6D, 0x73, 0x73, 0};
+    static const ImWchar ascii[] = {0x20, 0x7E, 0};
+    ImFontConfig fc;
+    fc.FontDataOwnedByAtlas = false;                           // (static arrays)
+    for (int i = 0; i < NF; i++) {
+        g_em[i] = ui_em_ratio(FONT[i].ttf);
+        g_f[i] = ImGui::GetIO().Fonts->AddFontFromMemoryTTF((void *)FONT[i].ttf, FONT[i].size, fmaxf(FONT[i].px * g_em[i] * k, 6),
+                                                            &fc, FONT[i].digits == 1 ? digits : FONT[i].digits ? nums : ascii);
+    }
+}
+
+// ---- drawing (inside the menu's ImGui frame): docs/settings/fps-overlay.html, its pixels (at 1280x720) times k.
+// Positions are the page's own (its boxes measured in a browser), from the overlay's top left.
+static ImU32 col(unsigned c, float a = 1) { return ImGui::GetColorU32(ImVec4(((c >> 16) & 255) / 255.f, ((c >> 8) & 255) / 255.f, (c & 255) / 255.f, a)); }
+enum : unsigned { SOFT = 0x8fb0cf, LABEL = 0xcfe0f0, WHITE = 0xffffff, CHIP = 0xe8f2fb, SLOW = 0xffa23a };
+
+static float g_k;                                              // window pixels per design pixel
 static ImDrawList *g_dl;
-static ImVec2 g_o;                                             // the card's top left
+static ImVec2 g_o;                                             // the overlay's top left
 static float X(float x) { return g_o.x + x * g_k; }
 static float Y(float y) { return g_o.y + y * g_k; }
-static void text(ImFont *f, float px, float x, float y, unsigned c, const char *s, int right = 0) {
-    float w = right ? f->CalcTextSizeA(px * g_k, FLT_MAX, 0, s).x : 0;
-    g_dl->AddText(f, px * g_k, ImVec2(X(x) - w, Y(y)), col(c), s);
+static float fpx(int f) { return FONT[f].px * g_em[f] * g_k; } // ImGui size in window pixels
+static float tw(int f, const char *s, float ls = 0) {          // design width; CSS letter-spacing (em) after every letter
+    return (g_f[f]->CalcTextSizeA(fpx(f), FLT_MAX, 0, s).x + ls * FONT[f].px * g_k * (float)strlen(s)) / g_k;
 }
-static float text_w(ImFont *f, float px, const char *s) { return f->CalcTextSizeA(px * g_k, FLT_MAX, 0, s).x / g_k; }
-static void glow_rect(float x0, float y0, float x1, float y1, float r, unsigned c, float a) {   // a soft halo outside
-    for (int i = 1; i <= 4; i++)
-        g_dl->AddRect(ImVec2(X(x0 - i * 1.5f), Y(y0 - i * 1.5f)), ImVec2(X(x1 + i * 1.5f), Y(y1 + i * 1.5f)), col(c, a / (i + 1)),
-                      (r + i * 1.5f) * g_k, 0, 1.5f * g_k);
-}
-
-// the card: dark glass, 2 px accent border, a faint 14 px grid and 3 px scanlines inside the rounded corners
-static void card(float w, float h) {
-    const float r = 14;
-    glow_rect(0, 0, w, h, r, AC, 0.3f);
-    g_dl->AddRectFilled(ImVec2(X(0), Y(0)), ImVec2(X(w), Y(h)), col(0x081226, 0.88f), r * g_k);
-    auto inset = [&](float y) {                                // how far the rounded corner cuts into a line at y
-        float d = y < r ? r - y : y > h - r ? y - (h - r) : 0;
-        return r - sqrtf(r * r - d * d);
-    };
-    for (float y = 1; y < h - 1; y += 3) {
-        float dx = inset(y);
-        g_dl->AddLine(ImVec2(X(dx + 1), Y(y)), ImVec2(X(w - dx - 1), Y(y)), col(0, 0.14f), g_k);
+// text whose line box is centred at cy (CSS centres the font's content area in it); x is its left, or right with right
+static void text(int f, float x, float cy, ImU32 c, const char *s, int right = 0, float ls = 0, float dx = 0, float dy = 0) {
+    float sz = fpx(f);
+    ImVec2 p(floorf(X(right ? x - tw(f, s, ls) : x) + dx + .5f), floorf(Y(cy) - sz / 2 + dy + .5f));
+    if (!ls) { g_dl->AddText(g_f[f], sz, p, c, s); return; }
+    for (const char *q = s; *q; q++) {
+        g_dl->AddText(g_f[f], sz, p, c, q, q + 1);
+        p.x += g_f[f]->CalcTextSizeA(sz, FLT_MAX, 0, q, q + 1).x + ls * FONT[f].px * g_k;
     }
-    for (float y = 14; y < h - 1; y += 14) {
-        float dx = inset(y);
-        g_dl->AddLine(ImVec2(X(dx + 1), Y(y)), ImVec2(X(w - dx - 1), Y(y)), col(AC, 0.054f), g_k);
+}
+// the baseline's distance below the line box's centre (design pixels): to line up text of two sizes (flex baseline)
+static float base(int f) { return (g_f[f]->Ascent / g_f[f]->FontSize - .5f) * FONT[f].px * g_em[f]; }
+// the big FPS number with its glow (text-shadow 0 0 10px currentColor)
+static void glow_text(int f, float x, float cy, unsigned c, const char *s) {
+    static const float D[8][2] = {{1, 0}, {.71f, .71f}, {0, 1}, {-.71f, .71f}, {-1, 0}, {-.71f, -.71f}, {0, -1}, {.71f, -.71f}};
+    for (int ring = 2; ring >= 1; ring--)
+        for (auto &d : D) text(f, x, cy, col(c, ring == 2 ? .05f : .09f), s, 0, -.01f, d[0] * ring * 3 * g_k, d[1] * ring * 3 * g_k);
+    text(f, x, cy, col(c), s, 0, -.01f);
+}
+// a 14-segment LCD meter: lit segments in the row's colour with a faint glow, unlit ones dim
+static void meter(float x, float y, double frac, unsigned c) {
+    const float w = 128, h = 9, gap = 2, sw = (w - 13 * gap) / 14;
+    int lit = (int)lround((frac < 0 ? 0 : frac > 1 ? 1 : frac) * 14);
+    if (lit) {
+        float x1 = x + lit * (sw + gap) - gap;
+        g_dl->AddRectFilled(ImVec2(X(x - 2), Y(y - 2)), ImVec2(X(x1 + 2), Y(y + h + 2)), col(c, .08f), 4 * g_k);
+        g_dl->AddRectFilled(ImVec2(X(x - 1), Y(y - 1)), ImVec2(X(x1 + 1), Y(y + h + 1)), col(c, .14f), 3 * g_k);
     }
-    for (float x = 14; x < w - 1; x += 14) {
-        float dy = inset(x < w / 2 ? x : w - x);              // (same curve, sideways)
-        g_dl->AddLine(ImVec2(X(x), Y(dy + 1)), ImVec2(X(x), Y(h - dy - 1)), col(AC, 0.054f), g_k);
+    for (int i = 0; i < 14; i++) {
+        float x0 = x + i * (sw + gap);
+        g_dl->AddRectFilled(ImVec2(X(x0), Y(y)), ImVec2(X(x0 + sw), Y(y + h)), i < lit ? col(c) : col(WHITE, .07f), 2 * g_k);
     }
-    g_dl->AddRect(ImVec2(X(1), Y(1)), ImVec2(X(w - 1), Y(h - 1)), col(AC), (r - 1) * g_k, 0, 2 * g_k);
+}
+// a section heading: KOPPILE, then a line fading out
+static void section(float cy, const char *name, unsigned ac) {
+    text(H10, 18, cy, col(ac), name, 0, .08f);
+    float x = 18 + tw(H10, name, .08f) + 8;
+    g_dl->AddRectFilledMultiColor(ImVec2(X(x), Y(cy - .5f)), ImVec2(X(282), Y(cy + .5f)), col(ac, .45f), col(ac, 0), col(ac, 0), col(ac, .45f));
+}
+// a row (19 px): label, meter, value on the right
+static void row(float y, const char *label, const char *value, double frac, unsigned c) {
+    text(L105, 18, y + 10, col(LABEL), label);
+    meter(88, y + 5.5f, frac, c);
+    text(N14, 282, y + 10, col(WHITE), value, 1);
 }
 
-static void dot(float cx, float cy, unsigned c) {
-    for (int i = 4; i >= 1; i--) g_dl->AddCircleFilled(ImVec2(X(cx), Y(cy)), (5.5f + i * 1.6f) * g_k, col(c, 0.09f));
-    g_dl->AddCircleFilled(ImVec2(X(cx), Y(cy)), 5.5f * g_k, col(c));
-}
-
-static void bar(float x, float y, float w, double frac, unsigned c) {   // 7 px high, rounded, with a glow
-    float f = (float)(frac < 0 ? 0 : frac > 1 ? 1 : frac);
-    g_dl->AddRectFilled(ImVec2(X(x), Y(y)), ImVec2(X(x + w), Y(y + 7)), col(0xffffff, 0.08f), 4 * g_k);
-    if (f <= 0) return;
-    g_dl->AddRectFilled(ImVec2(X(x - 1), Y(y - 1)), ImVec2(X(x + w * f + 1), Y(y + 8)), col(c, 0.25f), 5 * g_k);
-    g_dl->AddRectFilled(ImVec2(X(x), Y(y)), ImVec2(X(x + w * f), Y(y + 7)), col(c), 4 * g_k);
-}
-
-static void spark(float x, float y, float w, const float *h, unsigned n, unsigned c) {   // 16 px high, 0..100 %
-    unsigned have = n < NH ? n : NH;
-    if (have < 2) return;
-    ImVec2 pts[NH];
-    for (unsigned i = 0; i < have; i++) {
-        float v = h[(n - have + i) % NH];
-        v = v < 0 ? 0 : v > 100 ? 100 : v;
-        pts[i] = ImVec2(X(x + w * i / (have - 1)), Y(y + 16 - v / 100 * 16));
+// The shell (its shaded shapes are the costly part) only changes with its size, place, accent and opacity: drawn
+// once, its vertices kept and copied on the next frames.
+static void shell(float W, float H, unsigned ac, float alpha) {
+    static ImVector<ImDrawVert> vtx;
+    static ImVector<ImDrawIdx> idx;
+    static float key[8];
+    ImVec2 uv = ImGui::GetFontTexUvWhitePixel();                 // (the fonts made again: a new atlas)
+    float now[8] = {g_o.x, g_o.y, g_k, W, H, (float)ac, alpha, uv.x * 4096 + uv.y};
+    bool fits = sizeof(ImDrawIdx) > 2 || g_dl->_VtxCurrentIdx + (unsigned)vtx.Size <= 0xFFFF;
+    if (vtx.Size && fits && !memcmp(now, key, sizeof key)) {
+        g_dl->PrimReserve(idx.Size, vtx.Size);
+        unsigned base = g_dl->_VtxCurrentIdx;
+        memcpy(g_dl->_VtxWritePtr, vtx.Data, vtx.Size * sizeof vtx[0]);
+        g_dl->_VtxWritePtr += vtx.Size;
+        for (ImDrawIdx i : idx) *g_dl->_IdxWritePtr++ = (ImDrawIdx)(base + i);
+        g_dl->_VtxCurrentIdx += vtx.Size;
+        return;
     }
-    g_dl->AddPolyline(pts, (int)have, col(c), 0, 1.6f * g_k);
-}
-
-static void section(float x0, float y, float w, const char *name) {   // KOPPILE ---------
-    ImFont *f = ImGui::GetFont();
-    text(f, 10, x0, y, AC, name);
-    float x = x0 + text_w(f, 10, name) + 8;
-    g_dl->AddLine(ImVec2(X(x), Y(y + 6.5f)), ImVec2(X(w), Y(y + 6.5f)), col(AC, 0.3f), g_k);
-}
-
-// a row: label (62 px), the middle (bar or sparkline), the value (56 px, right)
-static float row_mid(float y) { return y + 6; }
-static void row(float pad, float y, float w, const char *label, const char *value) {
-    text(ImGui::GetFont(), 12.5f, pad, y + 1, SOFT, label);
-    text(ui_font_head(), 14, pad + w, y, TXT, value, 1);
+    int v0 = g_dl->VtxBuffer.Size, i0 = g_dl->IdxBuffer.Size;
+    unsigned base = g_dl->_VtxCurrentIdx;
+    ui_overlay_shell(g_o, g_k, W, H, H < 100);
+    vtx.resize(g_dl->VtxBuffer.Size - v0), idx.resize(g_dl->IdxBuffer.Size - i0);
+    memcpy(vtx.Data, g_dl->VtxBuffer.Data + v0, vtx.Size * sizeof vtx[0]);
+    for (int i = 0; i < idx.Size; i++) idx[i] = (ImDrawIdx)(g_dl->IdxBuffer[i0 + i] - base);
+    memcpy(key, now, sizeof key);
 }
 
 void overlay_draw(void) {
     int mode = overlay_mode();
     g_pc_wanted = mode == 2;
-    if (!mode) return;
+    if (!mode || !g_f[0]) return;
     static int started;
     if (mode == 2 && !started) {
         started = 1;
@@ -269,96 +306,93 @@ void overlay_draw(void) {
         if (h) CloseHandle(h);
     }
     static Stats s;
-    static double next;
+    static double next, cost, cost_max;                       // this function's time on the renderer's thread (log line)
+    static int ncost, nvtx;
     double t = now_ms();
     if (t >= next) next = t + (mode == 2 ? 125 : 250), compute(s);   // (redrawn 8 / 4 times a second, as designed)
     int corner = ini_int("overlay_corner", 1, 0, 3);
-    float size = ini_int("overlay_size", 100, 75, 150) / 100.f, alpha = ini_int("overlay_opacity", 90, 40, 100) / 100.f;
+    float alpha = ini_int("overlay_opacity", 90, 40, 100) / 100.f;
     ImGuiIO &io = ImGui::GetIO();
     float px = io.DisplaySize.y / 720;                         // the design is drawn at 1280x720
-    g_k = px * size;
-    ImFont *head = ui_font_head(), *big = ui_font_big();
-    double r = s.target ? (double)s.fps / s.target : 1;
-    unsigned st = r >= 0.95 ? 0x4ee08a : r >= 0.8 ? 0xffd24a : 0xff5a5a;
+    g_k = overlay_k(io.DisplaySize.y);
+    unsigned ac = ui_accent();
+    double r = s.target ? (double)s.fps / s.target : 1;        // (the page's 57 and 45 at 60)
+    unsigned st = r >= 0.95 ? 0x7fe36a : r >= 0.75 ? 0xffd257 : 0xff7a5c;
     char num[16], b[64];
     snprintf(num, sizeof num, "%d", s.fps);
-    // the card's size in design pixels
-    float W, H;
-    if (mode == 1) W = 11 + 11 + 9 + (text_w(big, 26, num) > 40 ? text_w(big, 26, num) : 40) + 9 + text_w(head, 13, "FPS") + 14, H = 38;
-    else W = 260 + 24, H = 372;
+    float W, H, nw = 0;                                        // the overlay's size in design pixels
+    if (mode == 1) nw = tw(N30, num, -.01f), W = 5 + 10 + nw + 5 + tw(L11, "FPS", .04f) + 10 + 5, H = 52;
+    else W = 300, H = 336.19f;
     float m = 16 * px;                                        // 16 px from the corner (not scaled by the overlay size)
     g_o = ImVec2(corner & 1 ? io.DisplaySize.x - m - W * g_k : m, corner & 2 ? io.DisplaySize.y - m - H * g_k : m);
     ImGui::PushStyleVar(ImGuiStyleVar_Alpha, alpha);
     g_dl = ImGui::GetBackgroundDrawList();                    // (under the F1 menu)
-    card(W, H);
+    int v0 = g_dl->VtxBuffer.Size;
+    shell(W, H, ac, alpha);
     if (mode == 1) {
-        dot(11 + 5.5f, H / 2, st);
-        float nw = text_w(big, 26, num), x = 11 + 11 + 9 + (nw > 40 ? nw : 40);
-        text(big, 26, x, 6 + 0.5f, st, num, 1);
-        text(head, 13, x + 9, 6 + 11, SOFT, "FPS");
+        glow_text(N30, 15, 24.5f, st, num);
+        text(L11, 15 + nw + 5, 33, col(SOFT), "FPS", 0, .04f);
     } else {
-        const float P = 12, CW = 260;                          // padding, content width
-        float y = 10;
-        text(big, 44, P, y - 3, st, num);                      // (Fredoka's line box: the digits sit 3 px into it)
-        text(head, 13, P + text_w(big, 44, num) + 8, y + 26, SOFT, "FPS");
-        // lows: two lines, label right-aligned, then the value
+        glow_text(N46, 18, 39.885f, st, num);
+        text(L11, 18 + tw(N46, num, -.01f) + 6, 55.19f, col(SOFT), "FPS", 0, .04f);
+        // the lows: label and value on one baseline, the values right-aligned in 26 px
+        const float c1 = 26.795f, c2 = c1 + 21.59f, lab = base(N16) - base(L9);
         snprintf(b, sizeof b, "%d", s.low1);
-        text(ImGui::GetFont(), 11.5f, P + CW - 34, y + 12, SOFT, "1% low", 1);
-        text(head, 14, P + CW, y + 10, TXT, b, 1);
+        float lx = 282 - fmaxf(26, tw(N16, b)) - 6;
+        text(N16, 282, c1, col(CHIP), b, 1), text(L9, lx, c1 + lab, col(SOFT), "1% low", 1);
         snprintf(b, sizeof b, "%d", s.low01);
-        text(ImGui::GetFont(), 11.5f, P + CW - 34, y + 29, SOFT, "0.1% low", 1);
-        text(head, 14, P + CW, y + 27, TXT, b, 1);
-        y += 44 + 8;
-        // the frame-time graph: 56 px, the target dashed, the last 2 s in the status colour
-        float gx = P, gw = CW, gh = 56;
-        g_dl->AddRectFilled(ImVec2(X(gx), Y(y)), ImVec2(X(gx + gw), Y(y + gh)), col(0, 0.3f), 8 * g_k);
-        g_dl->AddRect(ImVec2(X(gx), Y(y)), ImVec2(X(gx + gw), Y(y + gh)), col(AC, 0.3f), 8 * g_k, 0, g_k);
-        double budget = 1000.0 / (s.target ? s.target : 30), top = budget * 2.2;
-        float inner = gh - 13, ty = y + gh - (float)(budget / top) * inner - 2;
-        for (float x = 0; x < gw; x += 6)
-            g_dl->AddLine(ImVec2(X(gx + x), Y(ty)), ImVec2(X(gx + (x + 3 < gw ? x + 3 : gw)), Y(ty)), col(AC, 0.7f), g_k);
-        if (s.ngraph > 1) {
-            ImVec2 pts[240];
+        lx = 282 - fmaxf(26, tw(N16, b)) - 6;
+        text(N16, 282, c2, col(CHIP), b, 1), text(L9, lx, c2 + lab, col(SOFT), "0.1% low", 1);
+        // FRAME TIME: one bar per frame (the last 2 s) up to 3x the target, the target dashed, slow frames orange
+        const float gx = 18, gy = 70.19f, gw = 264, gh = 62;
+        g_dl->AddRectFilled(ImVec2(X(gx), Y(gy)), ImVec2(X(gx + gw), Y(gy + gh)), col(0, .32f), 7 * g_k);
+        g_dl->AddRect(ImVec2(X(gx + .5f), Y(gy + .5f)), ImVec2(X(gx + gw - .5f), Y(gy + gh - .5f)), col(WHITE, .06f), 6.5f * g_k, 0, g_k);
+        double budget = 1000.0 / (s.target ? s.target : 30), top = budget * 3;
+        float ty = gy + gh - (float)(budget / top) * (gh - 2);
+        for (float x = 6; x < 246; x += 6)
+            g_dl->AddRectFilled(ImVec2(X(gx + x), Y(ty - .5f)), ImVec2(X(gx + fminf(x + 3, 246)), Y(ty + .5f)), col(WHITE, .35f));
+        if (s.ngraph > 0) {
+            float bw = 252.f / s.ngraph, ww = fmaxf(1, bw - 1);
+            ImU32 ok = col(ac, .85f), slow = col(SLOW);
             for (int j = 0; j < s.ngraph; j++) {
-                float v = s.graph[j] > top ? (float)top : s.graph[j];
-                pts[j] = ImVec2(X(gx + gw * j / (s.ngraph - 1)), Y(y + gh - v / (float)top * inner - 2));
+                float bh = fmaxf(1.5f, fminf(gh - 2, (float)(s.graph[j] / top) * (gh - 2))), x = gx + j * bw + .5f;
+                g_dl->AddRectFilled(ImVec2(X(x), Y(gy + gh - bh)), ImVec2(X(x + ww), Y(gy + gh)), s.graph[j] > budget * 1.5 ? slow : ok);
             }
-            g_dl->AddPolyline(pts, s.ngraph, col(st), 0, 1.2f * g_k);
         }
-        text(ImGui::GetFont(), 10, gx + 7, y + 4, SOFT, "FRAME TIME");
+        text(L9, gx + 8, 80.69f, col(SOFT), "FRAME TIME", 0, .06f);
         snprintf(b, sizeof b, "%.1f ms", s.last);
-        text(ImGui::GetFont(), 10.5f, gx + gw - 7, y + 4, TXT, b, 1);
-        y += gh + 10;
-        // KOPPILE: where the frame's time went
-        const float RH = 26, BX = P + 62 + 8, BW = CW - 62 - 56 - 16;
-        section(P, y, P + CW, "KOPPILE");
-        y += 17;
-        struct { const char *k; double v; unsigned c; } kr[3] = {{"Game", s.game, 0xf7b45c}, {"Graphics", s.gfx, 0xb596f0}, {"GPU", s.gpu, 0x7fd3e0}};
+        text(N13, gx + gw - 8, 82.69f, col(WHITE), b, 1);
+        // KOPPILE: where the frame's time went, against the frame's budget
+        section(147.69f, "KOPPILE", ac);
+        struct { const char *k; double v; unsigned c; } kr[3] = {{"Game", s.game, 0xffb347}, {"Graphics", s.gfx, 0xb79bff}, {"GPU", s.gpu, 0x5fd8e8}};
+        float y = 159.19f;
         for (auto &e : kr) {
             snprintf(b, sizeof b, "%.1f ms", e.v);
-            row(P, y, CW, e.k, b);
-            bar(BX, row_mid(y), BW, e.v / budget, e.c);
-            y += RH;
+            row(y, e.k, b, e.v / budget, e.c), y += 19;
         }
-        y += 2;
-        section(P, y, P + CW, "THIS PC");
-        y += 17;
+        // THIS PC
+        section(231.69f, "THIS PC", ac);
+        y = 243.19f;
         snprintf(b, sizeof b, g_cpu < 0 ? "-" : "%.0f%%", g_cpu);
-        row(P, y, CW, "CPU", b), spark(BX, y + 1, BW, g_cpu_h, g_nh, 0xf7b45c), y += RH;
+        row(y, "CPU", b, g_cpu / 100, 0xffb347), y += 19;
         snprintf(b, sizeof b, g_gpu_pct < 0 ? "-" : "%.0f%%", g_gpu_pct);
-        row(P, y, CW, "GPU", b), spark(BX, y + 1, BW, g_gpu_h, g_nh, 0x7fd3e0), y += RH;
+        row(y, "GPU", b, g_gpu_pct / 100, 0x5fd8e8), y += 19;
         snprintf(b, sizeof b, g_vram < 0 ? "-" : "%.1f GB", g_vram / 1073741824.0);
-        row(P, y, CW, "VRAM", b), bar(BX, row_mid(y), BW, g_vram_budget > 0 ? g_vram / g_vram_budget : 0, 0x9fd36a), y += RH;
+        row(y, "VRAM", b, g_vram_budget > 0 ? g_vram / g_vram_budget : 0, 0x9be06a), y += 19;
         snprintf(b, sizeof b, g_ram < 0 ? "-" : "%.1f GB", g_ram / 1073741824.0);
-        row(P, y, CW, "RAM", b), bar(BX, row_mid(y), BW, g_ram_total > 0 ? g_ram / g_ram_total : 0, 0xe6a0d8), y += RH;
+        row(y, "RAM", b, g_ram_total > 0 ? g_ram / g_ram_total : 0, 0xff8fc8);
     }
     ImGui::PopStyleVar();
+    double c = now_ms() - t;
+    cost += c, ncost++, cost_max = c > cost_max ? c : cost_max, nvtx = g_dl->VtxBuffer.Size - v0;
     // a line in the log every 10 s while it shows: the numbers it draws (for tests, and reports without a screenshot)
     static double logged;
     if (t - logged > 10000 && s.target) {
         logged = t;
         rt_log("[overlay] %d FPS (target %d), lows %d / %d, frame %.1f ms: game %.1f, graphics %.1f, GPU %.1f ms; "
-               "CPU %.0f%%, GPU %.0f%%, VRAM %.2f GB, RAM %.1f GB\n", s.fps, s.target, s.low1, s.low01, s.last, s.game, s.gfx,
-               s.gpu, g_cpu, g_gpu_pct, g_vram / 1073741824.0, g_ram / 1073741824.0);
+               "CPU %.0f%%, GPU %.0f%%, VRAM %.2f GB, RAM %.1f GB; drawn in %.3f ms (most %.3f), %d vertices\n", s.fps,
+               s.target, s.low1, s.low01, s.last, s.game, s.gfx, s.gpu, g_cpu, g_gpu_pct, g_vram / 1073741824.0,
+               g_ram / 1073741824.0, ncost ? cost / ncost : 0, cost_max, nvtx);
+        cost = cost_max = 0, ncost = 0;
     }
 }

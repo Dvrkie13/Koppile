@@ -571,7 +571,8 @@ body{margin:0;overflow:hidden}
     ['show_fps','Show FPS counter',null],
     ['language','Game language',[['1','English (US)'],['12','English (UK)'],['0','Japanese'],['2','French'],['13','French (Canada)'],['3','German'],['4','Italian'],['5','Spanish'],['14','Spanish (Latin America)'],['8','Dutch'],['7','Korean'],['6','Chinese'],['11','Taiwanese']]],
     ['control_scheme','Control scheme',[['controller','Controller'],['keyboard','Keyboard + mouse']]],
-    ['vibration','Vibration',null]];
+    ['vibration','Vibration',null],
+    ['engine','Engine',[['classic','Classic'],['new','New (preview)']]]];
   const DEFAULTS={show_fps:'0',control_scheme:'keyboard',vibration:'1'};   // the game writes these only once they're changed
   const setList=$('kp-sets');
   on.settings=m=>{

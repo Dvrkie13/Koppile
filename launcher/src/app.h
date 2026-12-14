@@ -56,3 +56,4 @@ void saves_delete(const std::string& id);
 void saves_import(const std::wstring& folder);
 void settings_send();
 void settings_set(const std::string& key, const std::string& value);
+std::string engine_choice();                             // "new" or "classic": which exe Play starts

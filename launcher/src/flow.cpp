@@ -152,10 +152,16 @@ static BOOL CALLBACK find_cb(HWND h, LPARAM p) {
 void flow_play() {
   if (game_running()) { post_text("game", "running"); tell("The game is already running."); return; }
   fs::path exe = g_game / L"Koppile.exe"; std::wstring cmd = L"\"" + exe.wstring() + L"\""; wchar_t extra[512];
-  // KOPPILE_ENGINE=<koppile_engine.exe>: play on the new engine, with this game folder's ini, game files and save.
-  // shortcut: a switch for testing; the page gets a choice when the package ships the engine (M7).
-  wchar_t eng[1024]; bool engine = GetEnvironmentVariableW(L"KOPPILE_ENGINE", eng, 1024) && fs::exists(eng);
-  if (engine) exe = eng, cmd = L"\"" + exe.wstring() + L"\" --game \"" + g_game.wstring() + L"\"";
+  // The new engine (Settings > Engine, or KOPPILE_ENGINE=<koppile_engine.exe> for testing) plays with this game
+  // folder's ini, game files and save.
+  wchar_t eng[1024]; std::error_code e; fs::path ex = g_game / L"koppile_engine.exe";
+  bool engine = GetEnvironmentVariableW(L"KOPPILE_ENGINE", eng, 1024) && fs::exists(eng);
+  if (engine) ex = eng;
+  else if (engine_choice() == "new") {
+    if (!fs::exists(ex, e)) { post("{\"t\":\"game\",\"v\":\"ended\",\"error\":\"The new engine isn't built yet. Build again, or pick the classic engine in Settings.\"}"); return; }
+    engine = true;
+  }
+  if (engine) exe = ex, cmd = L"\"" + exe.wstring() + L"\" --game \"" + g_game.wstring() + L"\"";
   if (!g_test.empty() && GetEnvironmentVariableW(L"KOPPILE_GAME_ARGS", extra, 512)) cmd += std::wstring(L" ") + extra;
   STARTUPINFOW si{sizeof si}; PROCESS_INFORMATION pi{};
   if (!CreateProcessW(exe.c_str(), cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, g_game.c_str(), &si, &pi)) {

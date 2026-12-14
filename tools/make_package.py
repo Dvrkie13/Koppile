@@ -19,7 +19,7 @@ import build_launcher, pipeline
 REC = 'recompiler/switchrecomp'
 OUR = ['launcher/launcher.html', 'tools/pipeline.py', 'tools/verify_dump.py', 'tools/fetch_openh264.py', 'tools/bunzip2.py', 'README.md', 'LICENSE',
        REC + '/LICENSE.txt', REC + '/NOTICE.txt', REC + '/README.txt', REC + '/runtime/cpu.h', REC + '/runtime/cpu_helpers.c', REC + '/runtime/a32.h']
-OUR_GLOBS = ['launcher/fonts/*.woff2', 'patches/*.txt', 'recompiler/entries_*.txt', REC + '/*.py', 'art/fonts/*.txt']
+OUR_GLOBS = ['launcher/fonts/*.woff2', 'patches/*.txt', 'recompiler/entries_*.txt', REC + '/*.py', 'art/fonts/*.txt', 'engine/tools/*.py']
 BIN = ['x86_64-w64-mingw32-clang.exe', 'clang.exe', 'clang-[0-9]*.exe', 'libLLVM-*.dll', 'libclang-cpp.dll', 'libc++.dll', 'libunwind.dll',
        'libwinpthread-1.dll', 'ld.lld.exe', 'mingw32-common.cfg', 'x86_64-*.cfg']
 # what linking the game's DLL can ask for
@@ -105,6 +105,11 @@ def main():
     p.add(rt, REC + '/bin/runtime_win64_win32.exe')
     lo = os.path.join(ROOT, 'build', 'package', 'launcher'); build_launcher.build(lo, None)
     p.add(os.path.join(lo, 'KoppileLauncher.exe'), 'KoppileLauncher.exe')
+    # the new engine's kit (engine/build.py only builds what changed); the game code is made on the player's PC
+    kit = os.path.join(ROOT, 'build', 'engine_kit')
+    subprocess.run([sys.executable, os.path.join(ROOT, 'engine', 'build.py'), '--gamecode', '--kit', kit, '--cc', cc], check=True)
+    p.tree(kit, 'engine_kit')
+    kitlibs = ['libc++.a', 'libc++abi.a'] + ['lib%s.a' % l[2:] for l in json.load(open(os.path.join(kit, 'kit.json')))['libs'] if l.startswith('-l')]
     # the compiler, only what compiling and linking the game needs
     t = 'toolchain/llvm-mingw'
     for g in BIN:
@@ -116,7 +121,7 @@ def main():
     cl = glob.glob(os.path.join(llvm, 'lib', 'clang', '*'))[0]; ver = os.path.basename(cl)
     p.tree(os.path.join(cl, 'include'), '%s/lib/clang/%s/include' % (t, ver), lambda r: r.endswith('.h') and not r.startswith(('cuda', 'openmp', 'ppc', 'llvm_offload', 'hlsl', 'riscv', 'arm_', 'altivec', 'opencl')))
     p.add(os.path.join(cl, 'lib', 'windows', 'libclang_rt.builtins-x86_64.a'), '%s/lib/clang/%s/lib/windows/libclang_rt.builtins-x86_64.a' % (t, ver))
-    for g in LIBS:
+    for g in LIBS + kitlibs:
         for x in glob.glob(os.path.join(llvm, 'x86_64-w64-mingw32', 'lib', g)): p.add(x, t + '/x86_64-w64-mingw32/lib/' + os.path.basename(x))
     # the small Python that llvm-mingw carries
     py = os.path.join(llvm, 'python'); pl = os.path.basename(glob.glob(os.path.join(py, 'lib', 'python3.*'))[0])
@@ -130,6 +135,7 @@ def main():
         p.add(os.path.join(ROOT, REC, 'runtime', d, n), 'licenses/%s-%s.txt' % (d, os.path.splitext(n)[0]))
     for n in ('Fredoka-OFL.txt', 'Nunito-OFL.txt'): p.add(os.path.join(ROOT, 'art', 'fonts', n), 'licenses/' + n)
     for n in ('LICENSE.txt', 'NOTICE.txt'): p.add(os.path.join(ROOT, REC, n), 'licenses/switchrecomp-' + n)
+    p.add(os.path.join(ROOT, 'engine', 'third_party', 'imgui', 'LICENSE.txt'), 'licenses/imgui-LICENSE.txt')
     p.add(os.path.join(ROOT, 'LICENSE'), 'licenses/koppile-LICENSE.txt')
     deps = os.path.join(ROOT, REC, 'runtime', 'snxvk', 'deps')
     for d in sorted(os.listdir(deps)):

@@ -29,8 +29,8 @@ GiB = 1 << 30
 # How the bar is shared out, from how long each stage takes on a hard drive.
 STAGES = [('verify', 'Verifying the dump', 0, 2), ('exefs', 'Extracting main NSO', 2, 4),
           ('romfs', 'Extracting the game data', 4, 45), ('recomp', 'Recompiling ARM32 → C', 45, 58),
-          ('code', 'Compiling the game code', 58, 88), ('runtime', 'Compiling C++ runtime', 88, 96),
-          ('link', 'Linking & packing assets', 96, 100)]
+          ('code', 'Compiling the game code', 58, 80), ('runtime', 'Compiling C++ runtime', 80, 86),
+          ('link', 'Linking & packing assets', 86, 88), ('engine', 'Building the new engine', 88, 100)]
 
 
 class Fail(Exception):
@@ -91,6 +91,15 @@ PREBUILT = os.path.join(RECOMP, 'bin', 'runtime_win64_win32.exe')
 
 
 def packaged(): return os.path.isfile(PACKAGE)
+
+
+# The new engine (engine/): its runtime comes as a kit, the game code is made here by engine/tools/gamebuild.py.
+KIT = os.path.join(ROOT, 'engine_kit') if packaged() else os.path.join(ROOT, 'build', 'engine_kit')
+
+
+def engine_id():
+    kit = [os.path.join(KIT, 'kit.json')] + glob.glob(os.path.join(KIT, 'obj', '*'))
+    return digest(find('engine/tools/*.py') + kit)
 
 
 def pgo():
@@ -403,6 +412,27 @@ def do_pack(a, w, runtime, bar):
     bar.part(0.95)
 
 
+def do_engine(w, cc, bar):
+    """koppile_engine.exe next to Koppile.exe. Optional while the classic one is the default: a failure is a note."""
+    bar.stage('engine')
+    if not os.path.isfile(os.path.join(KIT, 'kit.json')):
+        out('@note ' + ("The new engine's files are missing, so only the classic one was built. Run KoppileSetup.exe again." if packaged()
+                        else 'No engine kit: run engine/build.py --gamecode --kit build/engine_kit to build the new engine too.'))
+        return
+    exe, stamp, eid = os.path.join(w.game, 'koppile_engine.exe'), os.path.join(w.game, 'engine.json'), engine_id()
+    if os.path.isfile(exe) and read_json(stamp) == {'engine': eid, 'size': os.path.getsize(exe)}:
+        out('the new engine is up to date'); return
+    if locked(exe): raise Fail('The game is running. Close it and build again.')
+    need_space(w.dir, 2, 'Building the new engine')
+    def line(l):
+        m = re.search(r'compiled (\d+)/(\d+)', l)
+        if m: bar.part(0.3 + 0.7 * int(m.group(1)) / max(1, int(m.group(2))))
+    code, lines = run([sys.executable, os.path.join(ROOT, 'engine', 'tools', 'gamebuild.py'), '--kit', KIT, '--exefs', os.path.join(w.data, 'exefs'),
+                       '--out', exe, '--work', os.path.join(w.game, 'engine_build'), '--cc', cc], w, on_line=line)
+    if code: out('@note The new engine could not be built (' + why(lines, 'see the log') + '). The classic one is ready.'); return
+    write_json(stamp, {'engine': eid, 'size': os.path.getsize(exe)})
+
+
 def do_build(a, w):
     bar = Bar()
     os.makedirs(w.tmp, exist_ok=True); os.makedirs(os.path.join(w.data, 'exefs'), exist_ok=True)
@@ -432,6 +462,7 @@ def do_build(a, w):
         do_code(w, cc, bar, code_id)
     runtime = do_runtime(w, cc, bar, rid)
     do_pack(a, w, runtime, bar)
+    do_engine(w, cc, bar)
     write_json(w.stamp, {'done': True, 'code': code_id, 'runtime': rid, 'cc': ccid, 'dll_size': os.path.getsize(w.dll),
                          'update': verify_dump.DISPLAY_VERSION, 'main_build_id': verify_dump.MAIN_BUILD_ID,
                          'built': time.strftime('%Y-%m-%d %H:%M:%S')})

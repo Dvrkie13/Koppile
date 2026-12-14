@@ -39,6 +39,7 @@ def main():
     ap.add_argument('--gamecode', action='store_true')
     ap.add_argument('--clean', action='store_true')
     ap.add_argument('--jobs', type=int, default=0)
+    ap.add_argument('--kit', help='also write the engine kit for engine/tools/gamebuild.py here (needs --gamecode)')
     a = ap.parse_args()
     tmp = os.path.join(REPO, 'build', 'tmp')
     os.makedirs(tmp, exist_ok=True)
@@ -57,6 +58,51 @@ def main():
         build += ['-j', str(a.jobs)]
     subprocess.check_call(build, env=env)
     print('built:', os.path.join(a.out, 'koppile_engine.exe'))
+    if a.kit:
+        make_kit(a.out, a.kit)
+
+
+def make_kit(out, kit):
+    """The engine without game code, for engine/tools/gamebuild.py on the player's PC: the runtime's objects and
+    archives, its headers (the generated C includes them) and kit.json (compile flags, link line), all taken from
+    CMake's own build.ninja so the two builds can't drift apart."""
+    import json, re
+    with open(os.path.join(out, 'build.ninja'), encoding='utf-8') as f:
+        nin = f.read()
+    m = re.search(r'^build koppile_engine\.exe: \S+ (.*?) \|.*?\n((?:  .*\n)+)', nin, re.M)
+    if not m:
+        sys.exit('kit: no koppile_engine.exe link step in build.ninja (build without --gamecode first?)')
+    var = dict(re.findall(r'^  (\w+) = (.*)$', m.group(2), re.M))
+    g = re.search(r'^build CMakeFiles/koppile_game\.dir/\S+: \S+ .*\n((?:  .*\n)+)', nin, re.M)
+    if not g:
+        sys.exit('kit: no game code compile step in build.ninja: run it with --gamecode')
+    flags = dict(re.findall(r'^  (\w+) = (.*)$', g.group(1), re.M))['FLAGS'].split()
+    if os.path.isdir(kit):
+        shutil.rmtree(kit)
+    os.makedirs(os.path.join(kit, 'obj'))
+    objs, archives = [], []
+    for o in m.group(1).split():
+        if '/koppile_game.dir/' in o:
+            continue                                            # (the game's code: made on the player's PC)
+        name = o.replace('CMakeFiles/', '').replace('/', '_')
+        shutil.copyfile(os.path.join(out, o), os.path.join(kit, 'obj', name))
+        objs.append('obj/' + name)
+    libs = []
+    for l in var['LINK_LIBRARIES'].split():
+        if l.endswith('.a'):                                    # libkoppile_rt.a, SDL3
+            shutil.copyfile(l if os.path.isabs(l) else os.path.join(out, l), os.path.join(kit, 'obj', os.path.basename(l)))
+            archives.append('obj/' + os.path.basename(l))
+        elif l not in libs:
+            libs.append(l)
+    for d, _, names in os.walk(os.path.join(HERE, 'runtime')):
+        for n in names:
+            if n.endswith('.h'):
+                r = os.path.relpath(os.path.join(d, n), os.path.join(HERE, 'runtime'))
+                os.makedirs(os.path.join(kit, 'include', os.path.dirname(r)), exist_ok=True)
+                shutil.copyfile(os.path.join(d, n), os.path.join(kit, 'include', r))
+    with open(os.path.join(kit, 'kit.json'), 'w') as f:
+        json.dump({'cflags': flags, 'objs': objs, 'archives': archives, 'ldflags': var['LINK_FLAGS'].split(), 'libs': libs}, f, indent=1)
+    print('kit:', kit, '(%d objects, %d archives)' % (len(objs), len(archives)))
 
 
 if __name__ == '__main__':

@@ -3,8 +3,10 @@
 The plan is `docs/settings/KOPPILE_OWN_ENGINE_PLAN.md`; how the engine is built is `docs/ENGINE_ARCH.md`. Newest
 entries at the bottom of each milestone. Numbers are from the player's 1.1.3 exefs (main build ID d467f5ad…).
 
-**Next run: start with** a full KoppileSetup.exe install on a clean folder (the owner: Build, then Settings > Engine >
-New (preview), then Play), then M7 itself. M7 prep is done (2026-12-14): Build makes koppile_engine.exe on the player's
+**Next run: start with** the new game's opening movie (Blocked below: its audio decoder crashes, so a new game can't
+start on the engine), then a full KoppileSetup.exe install on a clean folder (the owner: Build, then Settings > Engine
+> New (preview), then Play), then M7 itself. Recomp Achievements are in (2026-12-14, see "Recomp Achievements" at the
+end; docs/achievements/). M7 prep is done (2026-12-14): Build makes koppile_engine.exe on the player's
 PC and the launcher has the choice (see "M7 prep: the engine built on the player's PC" at the end). The pink frames are closed: our dump reader rotated the colours, the game's
 images never were (see "Pink frames: the dump reader, not the engine" at the end of M6). The title logo no longer
 scrambles in interpolated images (see "Title logo scrambled in the in-betweens" at the end of M6). Done on
@@ -423,7 +425,13 @@ measurements below are right but are about a different draw; kept for the record
 
 ## Blocked
 
-- Nothing blocked. The pink frames that were here were never in the game's images: see "Pink frames: the dump reader,
+- **A new game stops in its opening movie** (found 2026-12-14 while testing achievements). The movie asked for
+  `audout:u`, which the engine didn't have, and the game called Break. `engine/runtime/audout.c` now answers it (PCM16
+  to the SDL output, buffers handed back as played); the movie gets further and then a write to guest address 1 crashes
+  its audio thread inside an SDK call (`main+0xd8ccb4`, `bl` to an import stub at `main+0x10fd690`, right after
+  `[movie] Decoder(type 4, format 1, mode 1)`): the movie's audio decoder, which `movie.c` doesn't implement. Repro:
+  an empty `KOPPILE_SANDBOX`, Story, A through the menus (`build/tmp/ach_new.log`). Loading a save and Missions work.
+- The pink frames that were here were never in the game's images: see "Pink frames: the dump reader,
   not the engine" at the end of M6.
 
 ## M3 step 5: the Story area (2026-12-08)
@@ -1302,3 +1310,30 @@ pairing, **300 of 302** dumped images had a garbled logo (every in-between). The
   title the same. Launcher test mode: the row shows, New survives a restart, Play starts build\recomp\koppile_engine.exe.
 - Not done: a KoppileSetup.exe install end to end (romfs extraction on a fresh folder), and a PC without
   llvm-mingw or Python installed.
+
+## Recomp Achievements
+
+### Recomp Achievements: events for RecompLauncher (2026-12-14)
+
+- The library (Recomp Achievements License 1.0, rcheevos and cJSON MIT) is in `engine/third_party/recomp_achievements/`
+  at upstream commit 3b95f14, unmodified, built with the engine (`engine/build.py --tests` builds its tests). Credits:
+  README ("Supports Recomp Achievements"), THIRD_PARTY.md, ENGINE_LICENSE.md; the package ships its licenses. Nothing
+  in KoppileLauncher.
+- `engine/runtime/achievements.c` (events mode): start, the 30 Hz frame loop, save loads, cheats (`put()` in the menu,
+  a `[Cheats]` value off its default; no Cheats row is wired yet), presence, and 28 events from Story progress in memory
+  (SingleGameParams), cutscene and course opens, and the play reports (`prepo:u`, new). Every hook and address, and
+  what is verified, is in `docs/achievements/HOOKS.md`; the list is `docs/achievements/koppile.json`; what to send
+  RecompLauncher is `docs/achievements/SUBMIT.md`.
+- Started bare (RecompLauncher), the exe plays from its own folder when `Koppile_data\exefs` is next to it.
+- Proven:
+  - SDK tests on Windows: test_rules, test_ra, test_reconnect_win pass.
+  - `engine/tests/fake_recomplauncher.py` (the SDK's fake launcher, for the named pipe) on the day-35 Story route:
+    hello, frames (event frame numbers), 4 save_loaded (save select and load, debounced from 25 reads), the baseline
+    day 35 / 30 fruit / Pikmin types 0xec / areas 0x1f, 14 events as earlier, presence "Story: the great oak, day 35".
+  - The same route in the library's Test Mode with the list: every event maps to its title, 0 PROBLEM.
+  - Mission stage 1: presence "Mission: treasure 1"; the game's play reports reach `prepo:u` (`event_common`).
+  - Without a launcher: title pacing and draws as before (median 33.3 ms, p99 1.1x, 2,138 draws), no errors.
+  - Started from another folder with no arguments: log, ini, RomFS and save from its game folder; title; connected.
+- Not proven (needs play): an event earned live (a new Pikmin type, fruit, area), bosses / crew / ending (cutscene
+  names only), mission results and the medal numbers, 66 fruit kinds, "all missions cleared" (not done), the new game
+  route (Blocked above), casual from a cheat (no cheat exists yet in the engine).

@@ -39,6 +39,7 @@ def main():
     ap.add_argument('--gamecode', action='store_true')
     ap.add_argument('--clean', action='store_true')
     ap.add_argument('--jobs', type=int, default=0)
+    ap.add_argument('--tests', action='store_true', help="also build Recomp Achievements' own tests")
     ap.add_argument('--kit', help='also write the engine kit for engine/tools/gamebuild.py here (needs --gamecode)')
     a = ap.parse_args()
     tmp = os.path.join(REPO, 'build', 'tmp')
@@ -51,7 +52,7 @@ def main():
     cfg = ['cmake', '-S', HERE, '-B', a.out, '-G', 'Ninja', f'-DCMAKE_MAKE_PROGRAM={find_ninja()}',
            f'-DCMAKE_C_COMPILER={a.cc}', '-DCMAKE_BUILD_TYPE=Release',
            f'-DCMAKE_CXX_COMPILER={a.cc[:-len("clang.exe")]}clang++.exe' if a.cc.endswith('clang.exe') else '',
-           f'-DKOPPILE_GAMECODE={"ON" if a.gamecode else "OFF"}']
+           f'-DKOPPILE_GAMECODE={"ON" if a.gamecode else "OFF"}', f'-DRL_ACH_TESTS={"ON" if a.tests else "OFF"}']
     subprocess.check_call([c for c in cfg if c], env=env)
     build = ['cmake', '--build', a.out]
     if a.jobs:

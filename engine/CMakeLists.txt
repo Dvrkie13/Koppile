@@ -55,6 +55,10 @@ add_library(koppile_rt STATIC
 )
 target_include_directories(koppile_rt PUBLIC runtime)
 target_link_libraries(koppile_rt PUBLIC mfplat mfuuid ole32)   # movie.c: Media Foundation's H.264 decoder
+# Recomp Achievements (its own license, third_party/recomp_achievements/LICENSE): talks to RecompLauncher when it
+# started us (RL_SESSION), does nothing otherwise. RL_ACH_TESTS=ON builds its tests too.
+add_subdirectory(third_party/recomp_achievements/sdk)
+target_link_libraries(koppile_rt PUBLIC rl_achievements)
 target_compile_options(koppile_rt PRIVATE ${KOPPILE_C_FLAGS})
 
 # The window and Vulkan (runtime/gfx/): SDL3 (zlib), the static build the old build's tools make in build/deps, and

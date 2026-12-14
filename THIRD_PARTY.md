@@ -98,3 +98,14 @@ SOFTWARE.
 - Copied: `engine/third_party/imgui/` (the core, `imgui_impl_sdl3` and `imgui_impl_vulkan`), with its `LICENSE.txt`.
   Used by the F1 menu (`engine/runtime/ui/menu.cpp`).
 - Copyright (c) 2014-2025 Omar Cornut. License text: `engine/third_party/imgui/LICENSE.txt`.
+
+### Recomp Achievements
+
+- Source: [Recomp Achievements](https://github.com/elripalda/RecompAchievements) by Ripalda, commit `3b95f14`
+  (2026-12-11), used as a library under the Recomp Achievements License 1.0, which allows it in any game when its
+  license and notices stay with it. It is not used in, or for, KoppileLauncher (the license needs permission for
+  launchers). Its third-party parts keep their own MIT licenses: rcheevos (RetroAchievements) and cJSON (Dave Gamble).
+- Copied unmodified: `engine/third_party/recomp_achievements/` (`LICENSE`, `README.md`, two docs and `sdk/`);
+  `CHANGES.md` there says what was left out. Used by `engine/runtime/achievements.c`.
+- Copyright (c) 2026 Ripalda. License texts: `engine/third_party/recomp_achievements/LICENSE`,
+  `sdk/third_party/rcheevos/LICENSE`, `sdk/third_party/cjson/LICENSE`.

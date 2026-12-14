@@ -70,6 +70,7 @@ All art in this repository is original. No Pikmin characters, game logos or ripp
 - **Fredoka** and **Nunito** (SIL Open Font License 1.1, licenses in `art/fonts/`): the settings menu's and the launcher's lettering.
 - **Microsoft WebView2** shows the launcher's page. Its SDK is needed to build the launcher and is not in this repository.
 - **[SDL3](https://github.com/libsdl-org/SDL)** (zlib): windowing, input and audio.
+- **Supports Recomp Achievements.** The engine includes the [Recomp Achievements](https://github.com/elripalda/RecompAchievements) library by Ripalda (Recomp Achievements License 1.0, with rcheevos and cJSON under MIT), in `engine/third_party/recomp_achievements/` with its licenses. It only does something when RecompLauncher starts the game.
 - **[nstool](https://github.com/jakcron/nstool)** by jakcron (MIT): decrypts your dump during verification. The setup includes it; building from source, you supply it.
 - **[llvm-mingw](https://github.com/mstorsjo/llvm-mingw)** (Apache-2.0 with LLVM exceptions, plus the mingw-w64 licenses) and the small **Python** it carries (PSF license): the setup includes a trimmed copy, which compiles the game on your PC.
 - Libraries SwitchRecomp vendors in `recompiler/switchrecomp/runtime/`, each with its license file there: **libopus** (BSD), **libvpx** (BSD), **SPIRV-Cross** (Apache-2.0), **texture2ddecoder** by K0lb3 (MIT), and Cisco's **OpenH264** headers (BSD).

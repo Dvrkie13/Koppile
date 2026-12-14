@@ -126,6 +126,17 @@ To test: open with F1 (or Start+Back) on the title, in a Mission and in Story; t
 and LB/RB; use the mouse, keyboard and a real controller; try 720p, 1080p, 1440p and exclusive Fullscreen; change
 Brightness, Stretch and VSync and look at the game after closing; switch to another window and check the game waits.
 
+## Latest engine work: F7 overlay v2 (2026-12-14)
+
+The F7 overlay has the new look from `docs/settings/fps-overlay.html`: the accent frame round a navy screen,
+DotGothic16 numbers and Silkscreen labels, frame-time bars, LCD meters. Nothing it measures or saves changed.
+
+To test: F7 through Off / Compact / Detailed on the title, in Story and in a Mission; in F1 change the accent, corner,
+size and opacity and check the overlay follows; try 1080p, 1440p, 4K and Fullscreen and look at the text up close
+(it should be sharp, not blurry); with Motion smoothing on at your display's rate, check the target and colours
+(green near it, yellow below 95%, red below 75%); hold it open over a busy scene and see that the frame times don't
+move (the log line says what the overlay costs).
+
 ## Latest engine work: Recomp Achievements (2026-12-14)
 
 The engine reports achievements to RecompLauncher (https://recomplauncher.com) when RecompLauncher starts it; started

@@ -1286,6 +1286,29 @@ pairing, **300 of 302** dumped images had a garbled logo (every in-between). The
   crowd draw's pairing (how, partner, largest change).
 - Not done: the title at a real 120 / 144 Hz display (simulated only); the image check on a moving camera in the stage.
 
+### F7 performance overlay v2 (2026-12-14)
+
+- The new look from `docs/settings/fps-overlay.html` (v1 kept as `fps-overlay_v1.html`); what it measures, F7, the
+  ini keys and the F1 rows are unchanged. The page's boxes were measured in headless Edge and drawn at those
+  positions: the accent frame (the menu's frame maths, `ui_frame_colours`, now shared; `ui_overlay_shell` in menu.cpp
+  draws the frame and screen with the menu's shape helpers), the navy screen with grid, scanlines and glare, a drop
+  shadow. FPS green / yellow / red at 95% / 75% of the target (the page's 57 / 45 at 60). Detailed: lows, frame-time
+  bars against the dashed target (over 1.5x orange), 14-segment meters for Game / Graphics / GPU against the frame's
+  budget and CPU / GPU / VRAM (budget) / RAM (installed). Compact: the number and FPS.
+- Fonts: DotGothic16 (numbers) and Silkscreen (labels), SIL OFL 1.1, in `engine/runtime/ui/fonts/` with their OFL
+  texts, built in with `#embed`; each size made for the overlay's scale (window height / 720 x overlay_size), so the
+  glyphs are never scaled.
+- Cost on the renderer's thread (`overlay_draw`, the 10 s log line now says it): before, detailed 0.038 ms on
+  average, 2,840 vertices. After: detailed 0.078 ms on average, 0.22 ms at most, 14,506 vertices (1440p at 150%);
+  compact 0.02-0.03 ms. The shell's shaded shapes are drawn once and their vertices copied after that (0.196 ms
+  without the copy).
+- Proof (local shots `build/tmp/ovm_*`, `build/tmp/ov/matrix.ps1`): every run compact -> F7 detailed -> F7 off,
+  `show_fps` saved; 720p top left 100% 90% cyan; 1080p top right 150% 100% mint; 1440p bottom left 75% 40% orange;
+  4K top left pink; 720p bottom right lilac with smoothing at 60; 1080p yellow at 120; 1080p 150% 40% at 144. Next to
+  the page's own shots (same mode, corner, accent): the same layout; the glyphs sharp at 2.25x and 3x. The 120 and
+  144 runs showed 61 / 120 and 31 / 144 in red: the overlay's colours are right; reaching 144 is not part of this.
+- "Include overlay in screenshots" is still Coming soon: unchanged.
+
 ## M7 prep
 
 ### M7 prep: the engine built on the player's PC (2026-12-14)

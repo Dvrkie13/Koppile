@@ -45,6 +45,8 @@ add_library(koppile_rt STATIC
   runtime/input.c
   runtime/ini.c
   runtime/fnrec.c
+  runtime/achievements.c
+  runtime/audout.c
   runtime/nvn/formats.c
   runtime/nvn/tegra.c
   runtime/nvn/abi.c

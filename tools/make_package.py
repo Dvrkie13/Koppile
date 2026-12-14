@@ -136,6 +136,10 @@ def main():
     for n in ('Fredoka-OFL.txt', 'Nunito-OFL.txt'): p.add(os.path.join(ROOT, 'art', 'fonts', n), 'licenses/' + n)
     for n in ('LICENSE.txt', 'NOTICE.txt'): p.add(os.path.join(ROOT, REC, n), 'licenses/switchrecomp-' + n)
     p.add(os.path.join(ROOT, 'engine', 'third_party', 'imgui', 'LICENSE.txt'), 'licenses/imgui-LICENSE.txt')
+    ra = os.path.join(ROOT, 'engine', 'third_party', 'recomp_achievements')     # in the engine kit (librl_achievements.a)
+    for src, dst in (('LICENSE', 'recomp-achievements-LICENSE.txt'), ('sdk/third_party/rcheevos/LICENSE', 'rcheevos-LICENSE.txt'),
+                     ('sdk/third_party/cjson/LICENSE', 'cjson-LICENSE.txt')):
+        p.add(os.path.join(ra, *src.split('/')), 'licenses/' + dst)
     p.add(os.path.join(ROOT, 'LICENSE'), 'licenses/koppile-LICENSE.txt')
     deps = os.path.join(ROOT, REC, 'runtime', 'snxvk', 'deps')
     for d in sorted(os.listdir(deps)):

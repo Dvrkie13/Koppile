@@ -32,6 +32,7 @@
 extern "C" {
 int las_imgui_dyn_vertex = 0;   // LAS Recomp's backend patches stay off: upstream ImGui behaviour
 void rt_log(const char *fmt, ...);
+void ach_casual(const char *why);
 int ini_get(const char *key, char *out, size_t n);
 int ini_set(const char *section, const char *key, const char *value);
 int ini_set_note(const char *section, const char *key, const char *value, const char *note);
@@ -261,6 +262,7 @@ static void put(const Row &r, const char *v) {
             snprintf(b, sizeof b, "%d", h), ini_set(r.section, "window_height", b);
         }
     } else ini_set_note(r.section, k, v, r.note);
+    if (!strcmp(r.section, "Cheats") && strcmp(v, r.def)) ach_casual("cheats");   // unlocks stop counting as Ranked
     if (!strcmp(k, "fullscreen") || !strcmp(k, "window_size") || !strcmp(k, "monitor")) gfx_display_changed(-1);
     else if (!strcmp(k, "vsync")) gfx_vsync_changed();
     else if (!strcmp(k, "aspect") || !strcmp(k, "brightness")) render_display_changed();

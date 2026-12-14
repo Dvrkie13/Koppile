@@ -16,6 +16,7 @@ static volatile LONG64 g_frames;
 int rt_hook(Cpu *c, uint32_t site) {
     if (site == g_main_base + GA_FRAME_LOOP) {
         LONG64 n = InterlockedIncrement64(&g_frames);
+        ach_tick(g_main_base);
         if (n == 1) LOG("[m2] the game reached its frame loop (main+%#x)\n", GA_FRAME_LOOP);
         else if ((n & 1023) == 0) LOG("[m2] frame loop: %lld passes\n", (long long)n);
     } else if (site == g_main_base + GA_PARAM_CTOR) frames_note(c->r[0]);

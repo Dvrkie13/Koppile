@@ -33,6 +33,14 @@ int dispatch_lookup_text_any(uint32_t addr);  // 1 if addr is in a module's code
 uint32_t dispatch_host_fn(GuestFn fn);        // a guest address that runs fn when the game calls it
 GuestFn dispatch_override(uint32_t addr, GuestFn fn);   // replace what an indirect call to addr runs; returns the old
 
+// ---- Recomp Achievements (achievements.c; docs/achievements/HOOKS.md)
+#define KOPPILE_ENGINE_VERSION "0.1.0"
+void ach_start(void);                         // main.c, once
+void ach_tick(uint32_t main_base);            // the game's frame loop (hooks.c)
+void ach_romfs_file(const char *path);        // fs.c: the game opened a RomFS file
+void ach_save_open(const char *path, uint32_t mode);   // fs.c: the game opened a save file
+void ach_casual(const char *why);             // a cheat or debug path changed game state
+
 // ---- log (log.c): buffered on a background thread so a slow disk never stalls the game
 void rt_log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 void rt_log_flush(void);

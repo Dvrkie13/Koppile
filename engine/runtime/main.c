@@ -45,6 +45,18 @@ int main(int argc, char **argv) {
             game = 1;
         }
     }
+    // Started by another program (RecompLauncher, a shortcut) with neither --game nor --exefs, from any folder: when the
+    // exe sits in a game folder (Koppile_data\exefs next to it), play from that folder as --game would.
+    if (!game && !exefs) {
+        char dir[MAX_PATH], probe[MAX_PATH + 32];
+        DWORD n = GetModuleFileNameA(NULL, dir, MAX_PATH);
+        char *slash = n && n < MAX_PATH ? strrchr(dir, '\\') : NULL;
+        if (slash) {
+            *slash = 0;
+            snprintf(probe, sizeof probe, "%s\\Koppile_data\\exefs\\main", dir);
+            if (GetFileAttributesA(probe) != INVALID_FILE_ATTRIBUTES && SetCurrentDirectoryA(dir)) game = 1;
+        }
+    }
     if (mem_init()) {
         fprintf(stderr, "koppile_engine: could not reserve the guest address space\n");
         return 1;
@@ -70,6 +82,7 @@ int main(int argc, char **argv) {
         return 1;
     }
     fs_start();
+    ach_start();
     kmem_dump();
     hooks_init();
     gfx_start();                       // the window (not with KOPPILE_HEADLESS=1)

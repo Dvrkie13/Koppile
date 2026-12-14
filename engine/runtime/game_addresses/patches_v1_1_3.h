@@ -26,3 +26,6 @@ GA_ADDR(VT_FLOAT, 0x15878e4)
 GA_ADDR(VT_TYPE, 0x16c4d58)
 // GameTimerMgr (docs/research.md): the GOT slot of its instance pointer; +68 elapsed fraction, +228 length in minutes
 GA_ADDR(GAMETIMER_GOT, 0x174682c)
+// Recomp Achievements (achievements.c, docs/achievements/HOOKS.md): the game-data manager's pointer; its +0x2f0 is the
+// mode (0 Story) and +0x2f8 the progress object SingleGameParams
+GA_ADDR(GAMEDATA_MGR, 0x1ea24bc)

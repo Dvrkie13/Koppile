@@ -58,6 +58,8 @@ extern const Interface pctl_iface, aoc_iface, set_iface;       // misc.c
 extern const Interface vi_iface, nvdrv_iface;                  // vi.c
 extern const Interface hid_iface;                              // hid.c
 extern const Interface acc_iface;                              // acc.c
+extern const Interface prepo_iface;                            // achievements.c
+extern const Interface audout_iface;                           // audout.c
 extern const Interface time_iface;                             // time.c
 extern const Interface audren_iface;                           // audio.c
 extern const char *g_romfs_dir, *g_sandbox_dir, *g_user_save_dir;

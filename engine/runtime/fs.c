@@ -95,6 +95,7 @@ static void rl_read(uint64_t off, uint8_t *dst, uint32_t n) {
         const RomfsLayoutFile *f = &g_rl.files[i];
         uint64_t a = off > f->start ? off : f->start, b = end < f->start + f->size ? end : f->start + f->size;
         if (b <= a) continue;
+        if (a == f->start) ach_romfs_file(f->path);
         HANDLE h = rl_handle(i);
         if (!h || read_at(h, a - f->start, dst + (a - off), (uint32_t)(b - a)))
             LOG("[fs] RomFS read failed in %s\n", f->path);
@@ -319,6 +320,7 @@ static void fs_dispatch(IpcCtx *x) {
         if (h == INVALID_HANDLE_VALUE) { x->result = win_err(); return; }
         HostFile *f = calloc(1, sizeof *f);
         f->h = h, f->mode = mode;
+        ach_save_open(p, mode);
         ipc_out_object(x, &file_iface, f);
         return;
     }

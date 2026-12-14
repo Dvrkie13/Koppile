@@ -28,4 +28,6 @@ void services_init(void) {
     ipc_register("time:a", &time_iface);
     ipc_register("time:s", &time_iface);
     ipc_register("audren:u", &audren_iface);
+    ipc_register("prepo:u", &prepo_iface);
+    ipc_register("audout:u", &audout_iface);
 }

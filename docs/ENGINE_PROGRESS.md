@@ -3,6 +3,25 @@
 The plan is `docs/settings/KOPPILE_OWN_ENGINE_PLAN.md`; how the engine is built is `docs/ENGINE_ARCH.md`. Newest
 entries at the bottom of each milestone. Numbers are from the player's 1.1.3 exefs (main build ID d467f5ad…).
 
+**Ninth run (2026-12-15):** no row un-greyed. Text speed is now under "Blocked" (the dialogue boxes are
+MsgWindow_00's `Pa_Message_00 / 01`; no letter count in the box, its tag processor or anything they point to). The
+colour rows were looked at with uniform traces (`KOPPILE_VK_TRACE=<present>` + `KOPPILE_VK_TRACE_UBO=64`, parsed by
+`build/tmp/research/ubodraws.py`, local; day-35 area at present 4400, Mission stage 1 at 4000):
+   - The captains' lit draws (vs_817e5100 with fs_82c89400 / 82c8d100 / 82ccee00; shader names are guest addresses
+     and stay the same between runs) carry **no per-captain colour** in any uniform: the suits come from each
+     captain's own textures. Captain suit colours therefore means recolouring those textures (texpack.c already
+     hashes and replaces textures: a per-captain hash list plus a hue shift limited to the suit's pixels), not a
+     uniform.
+   - Each captain also has a flat-colour pass (vs_2ba04f00 / fs_4b765b00, output = fragment uniform slot 0, 7-8
+     meshes each, depth test on, no write): Alph (0, 0.355, 0.386), Brittany (0.593, 0.069, 0.187), Charlie (0.277,
+     0.494, -0.009), alpha 0.239. That is the see-through silhouette, not the suit.
+   - Pikmin (Mission stage 1, red only on screen): the lit draws (vs_5c1cfd00 / fs_82ca6f00, 33 draws, and
+     vs_5c1c7d00 / fs_82c79200, 20) have no red-ish uniform either, so the fifth run's "tinted by material values"
+     guess looks wrong: Pikmin colour shuffle / rainbow leaves are texture work too (needs a route with two Pikmin
+     types out to compare their textures).
+   - A draw's mesh is matched across passes by its position buffer (`attr 0 ... buffer <addr>`).
+**Next run: start with** Faster plucking (sixth-run leads), Big head mode, Draw distance, Ultrawide, then the colour
+rows as texture work (above); then step 3's full settings test (the most useful thing left if the rows stay hard).
 **Eighth run (2026-12-15):** Skip seen cutscenes done (see its entry at the end of "Coming soon rows wired"):
 Deluxe lets every cutscene be skipped, so Koppile keeps its own list of played ones and presses the game's skip for
 those. Text speed looked at, not done: no named value, no romfs parameter (lyt_text_anim.szs is the banner texts);
@@ -15,8 +34,6 @@ The 20 other `T_TextType_00` panes drawn with it have ui2d's own pane vtable (ma
 Pane::Draw), so they aren't letter objects. Next: find the code that adds the letter (the caller of that per-frame
 allocation: log lr in a heap-alloc wrapper while the box types, or xref the TextBox vtable slot main+0x175B5CC) and
 its letters-a-frame / wait values; Slow / Fast then scale those.
-**Next run: start with** Text speed (above), then Faster plucking (sixth-run leads), the colour rows (UBO trace),
-Big head mode, Draw distance, Ultrawide; then step 3's full settings test.
 **Seventh run (2026-12-15):** only the Pikmin limit tried; it stays Coming soon (slots raised to 155 and the game
 ran, but the field cap wasn't found and more than 100 out wasn't seen: see "Pikmin limit: still Coming soon" at the
 end of "Coming soon rows wired"). Nothing else changed. The overnight prompt still arrived cut at `...make every Coming`

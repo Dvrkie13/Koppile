@@ -30,6 +30,7 @@ extern volatile int g_present_interval;     // nvn/exec.c
 extern volatile int g_pace_hz;              // patch.c: 60, 120 with legacy 120 FPS
 extern volatile int g_image_hz;             // nvn/exec.c: images a second aimed at with frame_mode=interp, else 0
 extern volatile double g_pace_wait_ms;
+extern volatile uint64_t g_game_frames;      // nvn/exec.c: the game's own frames (smoothing's in-betweens not counted)
 }
 
 static double now_ms(void) {
@@ -74,7 +75,7 @@ static int cmp_desc(const void *a, const void *b) {
     return x < y ? 1 : x > y ? -1 : 0;
 }
 
-struct Stats { int fps, low1, low01, target; double game, gfx, gpu, last; float graph[240]; int ngraph; };
+struct Stats { int fps, real, low1, low01, target; double game, gfx, gpu, last; float graph[240]; int ngraph; };
 
 // the numbers shown, from the frames so far (recomputed 4 times a second so they can be read)
 static void compute(Stats &s) {
@@ -96,15 +97,23 @@ static void compute(Stats &s) {
     s.ngraph = k < s.target * 2 ? k : s.target * 2;
     if (s.ngraph > 240) s.ngraph = 240;
     for (int j = 0; j < s.ngraph; j++) s.graph[j] = (float)iv[s.ngraph - 1 - j];   // oldest first
-    s.fps = last1 + 1;                                          // (frames shown in the last second)
+    // images shown a second: the intervals ending in the last second over the time they span (not clamped to the
+    // target: a 144 Hz target the PC doesn't reach shows what it does reach)
+    double span = now - g_t[(g_n - last1 - 1) % N];
+    s.fps = last1 && span > 0 ? (int)(last1 * 1000.0 / span + 0.5) : 0;
     if (last1) s.game = (busy - rec) / last1, s.gfx = rec / last1, s.gpu = gpu / last1;
     if (s.game < 0) s.game = 0;
     qsort(iv, k, sizeof iv[0], cmp_desc);
     s.low1 = (int)(1000.0 / iv[k / 100] + 0.5);
     s.low01 = (int)(1000.0 / iv[k / 1000] + 0.5);
-    if (s.fps > s.target) s.fps = s.target;                     // (a present early by a hair doesn't count as 31)
-    if (s.low1 > s.target) s.low1 = s.target;
-    if (s.low01 > s.target) s.low01 = s.target;
+    if (s.low1 > s.fps) s.low1 = s.fps;                         // (a lone short interval isn't a better low)
+    if (s.low01 > s.low1) s.low01 = s.low1;
+    // the game's own frames a second, from its frame counter once a second (shown only when smoothing adds images)
+    static double t0;
+    static uint64_t f0;
+    uint64_t f = g_game_frames;
+    if (!t0) t0 = now, f0 = f;
+    else if (now - t0 >= 1000) s.real = (int)((f - f0) * 1000.0 / (now - t0) + 0.5), t0 = now, f0 = f;
 }
 
 // ---- this PC (sampler thread)
@@ -320,8 +329,11 @@ void overlay_draw(void) {
     unsigned st = r >= 0.95 ? 0x7fe36a : r >= 0.75 ? 0xffd257 : 0xff7a5c;
     char num[16], b[64];
     snprintf(num, sizeof num, "%d", s.fps);
+    char real[24] = "";                                        // (smoothing on: the game's own frames, after "FPS")
+    if (g_image_hz && s.real) snprintf(real, sizeof real, "real %d", s.real);
     float W, H, nw = 0;                                        // the overlay's size in design pixels
-    if (mode == 1) nw = tw(N30, num, -.01f), W = 5 + 10 + nw + 5 + tw(L11, "FPS", .04f) + 10 + 5, H = 52;
+    float rw = *real ? 6 + tw(L11, real, .04f) : 0;
+    if (mode == 1) nw = tw(N30, num, -.01f), W = 5 + 10 + nw + 5 + tw(L11, "FPS", .04f) + rw + 10 + 5, H = 52;
     else W = 300, H = 336.19f;
     float m = 16 * px;                                        // 16 px from the corner (not scaled by the overlay size)
     g_o = ImVec2(corner & 1 ? io.DisplaySize.x - m - W * g_k : m, corner & 2 ? io.DisplaySize.y - m - H * g_k : m);
@@ -332,9 +344,11 @@ void overlay_draw(void) {
     if (mode == 1) {
         glow_text(N30, 15, 24.5f, st, num);
         text(L11, 15 + nw + 5, 33, col(SOFT), "FPS", 0, .04f);
+        if (*real) text(L11, 15 + nw + 5 + tw(L11, "FPS", .04f) + 6, 33, col(SOFT), real, 0, .04f);
     } else {
         glow_text(N46, 18, 39.885f, st, num);
         text(L11, 18 + tw(N46, num, -.01f) + 6, 55.19f, col(SOFT), "FPS", 0, .04f);
+        if (*real) text(L11, 18 + tw(N46, num, -.01f) + 6, 55.19f + 13, col(SOFT), real, 0, .04f);
         // the lows: label and value on one baseline, the values right-aligned in 26 px
         const float c1 = 26.795f, c2 = c1 + 21.59f, lab = base(N16) - base(L9);
         snprintf(b, sizeof b, "%d", s.low1);
@@ -389,9 +403,9 @@ void overlay_draw(void) {
     static double logged;
     if (t - logged > 10000 && s.target) {
         logged = t;
-        rt_log("[overlay] %d FPS (target %d), lows %d / %d, frame %.1f ms: game %.1f, graphics %.1f, GPU %.1f ms; "
+        rt_log("[overlay] %d FPS (real %d, target %d), lows %d / %d, frame %.1f ms: game %.1f, graphics %.1f, GPU %.1f ms; "
                "CPU %.0f%%, GPU %.0f%%, VRAM %.2f GB, RAM %.1f GB; drawn in %.3f ms (most %.3f), %d vertices\n", s.fps,
-               s.target, s.low1, s.low01, s.last, s.game, s.gfx, s.gpu, g_cpu, g_gpu_pct, g_vram / 1073741824.0,
+               s.real, s.target, s.low1, s.low01, s.last, s.game, s.gfx, s.gpu, g_cpu, g_gpu_pct, g_vram / 1073741824.0,
                g_ram / 1073741824.0, ncost ? cost / ncost : 0, cost_max, nvtx);
         cost = cost_max = 0, ncost = 0;
     }

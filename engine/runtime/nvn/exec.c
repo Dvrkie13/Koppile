@@ -199,7 +199,7 @@ static void pace(int interval) {
 }
 
 volatile int g_present_interval = 2;   // the game's last present interval (the F7 overlay's target: 60 / it)
-static volatile uint64_t g_game_frames;   // presents the game has made (its thread), for interp_replays_allowed
+volatile uint64_t g_game_frames;   // presents the game has made (its thread): interp_replays_allowed, the F7 overlay
 
 // interp.c: the game in its 30 FPS mode (its lateness is counted against 30, not 60)
 bool pace_is_slow(void) { return g_present_interval * 60 / g_pace_hz >= 2; }
@@ -353,6 +353,7 @@ static bool interp_present(NvnTexture *tex, uint64_t frame, bool blend) {
         lag = lag < 0 ? now_lag : lag + (now_lag - lag) * 0.05;
         g_lag_ms += now_lag / 1e6, g_lag_n++;
         int n = allowed, k = 0;
+        bool even = whole;   // in-betweens evenly spaced in the frame (not on the vsync grid below)
         double needE = 0, r = rep_ns * 1.2, look = lag + 1e6;   // (smoothed: a spike makes one image a little late, not gone)
         if (whole)
             for (; n >= 1; n--) {
@@ -370,11 +371,17 @@ static bool interp_present(NvnTexture *tex, uint64_t frame, bool blend) {
                 for (int m = 1; m <= c; m++) needE = fmax(needE, look + r * m - k * 1e9 / hz * (m - 1));
                 if (needE <= D / 2) { n = c; break; }
             }
+        if (!whole && n < 1)   // no grid fits the budget (144 Hz needs 2 a frame, the budget allowed 1): spaced evenly,
+            for (n = allowed, even = true; n >= 1; n--) {   // each on the vsync after its time (60 a second, not 30)
+                needE = 0;
+                for (int m = 1; m <= n; m++) needE = fmax(needE, look + r * m - D * m / (n + 1));
+                if (needE <= D / 2) break;
+            }
         if (n >= 1) {
             if (needE > E) E = needE + 1e6, calm = 0;
             else if (needE < E - 3e6 && ++calm > 120) E = needE + 1e6, calm = 0;
         }
-        if (whole || n < 1)
+        if (even || n < 1)
             for (int m = 1; m <= n; m++) shots[m - 1] = (InterpShot){s + (uint64_t)(E + D * m / (n + 1)), (float)m / (float)(n + 1)};
         else {
             // images on a fixed grid of vsyncs (g0 + j Pk), each blended at its own place in the frame's window (a, a + D];

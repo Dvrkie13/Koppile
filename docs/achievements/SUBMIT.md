@@ -11,7 +11,7 @@ has been sent: this is for you to do.)
 
 ## What
 
-1. **The list:** `docs/achievements/koppile.json` (28 achievements, 555 points, events list, `"game": "koppile"`,
+1. **The list:** `docs/achievements/koppile.json` (28 achievements, 560 points, events list, `"game": "koppile"`,
    `"versions": ">=0.1.0"`). Our own titles and descriptions; no game text or art.
 2. **The build:** KoppileSetup.exe from `python tools\make_package.py --nstool <nstool.exe>`. After the player's
    Build, the game folder has `koppile_engine.exe`; RecompLauncher starts that exe directly, with no arguments. It

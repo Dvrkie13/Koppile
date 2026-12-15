@@ -36,7 +36,7 @@ changes it, not at the end of the day).
 
 | Event | Fires when | Verified |
 | --- | --- | --- |
-| `reach_area_1`…`_5` | a Story course `mapA`…`mapE_single.szs` opens (A first site … E the giant tree). After a save load, areas already open (OpenAreaFlag) are reported as earlier | course → area: the day-35 route lands at the last area and opened `mapE_single.szs`; baseline 0x1f → five earlier events. A new area opening live: not seen yet |
+| `reach_area_1`…`_5` | a Story course `mapA`…`mapE_single.szs` opens (A jungle, B garden, C frozen site, where a new game starts, D river, E the giant tree). After a save load, areas already open (OpenAreaFlag) are reported as earlier | course → area: the day-35 route lands at the last area and opened `mapE_single.szs`; baseline 0x1f → five earlier events. A new game: `mapC_single.szs`, OpenAreaFlag 0x04, `reach_area_3` live |
 | `pikmin_red`, `_rock`, `_yellow`, `_winged`, `_blue`, `pikmin_all` | a HasOnyon bit turns on | the bits against 34 of the owner's day saves; read live from memory on the day-35 save (0xec). A bit turning on live: not seen yet |
 | `fruit_1`, `_10`, `_25`, `_50`, `fruit_all` | FruitsTypeNumGot reaches 1, 10, 25, 50, 66 | the field against the saves and live memory (30). 66, the number of fruit kinds in Story mode, is from guides: check it |
 | `beat_boss_1`…`_5` | the cutscene `BossADie`, `BossB2Die` (B has no plain `BossBDie`), `BossCDie`, `BossDDie`, `BossEDie` opens in Story mode | names only. Entering the last area read `BossEDie_indirect.szs` but not `BossEDie.szs`; that the plain file opens only when the cutscene plays needs a boss fight |
@@ -45,8 +45,7 @@ changes it, not at the end of the day).
 | `mission_clear`, `mission_medal_<n>` | a play report with `m_` fields, `m_Clear` > 0; `m_GetMedal` = n | the game sends play reports to `prepo:u` (`event_common` seen at boot); a mission result not seen yet. The list assumes 3 = gold and 4 = platinum: check it with a real result in the log (`[ach] report …`) |
 
 Not done yet: **all missions cleared** (the mission records' layout, `main+0xdf703c` writes them, is not mapped), and
-the area/onion/fruit events firing live in a new game, which needs the opening movie to play (see ENGINE_PROGRESS,
-"Blocked").
+a Pikmin type or fruit seen turning on live (the new-game run reached the first area but didn't play).
 
 ## Presence
 

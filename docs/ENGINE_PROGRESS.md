@@ -3,8 +3,7 @@
 The plan is `docs/settings/KOPPILE_OWN_ENGINE_PLAN.md`; how the engine is built is `docs/ENGINE_ARCH.md`. Newest
 entries at the bottom of each milestone. Numbers are from the player's 1.1.3 exefs (main build ID d467f5ad…).
 
-**Next run: start with** the new game's opening movie (Blocked below: its audio decoder crashes, so a new game can't
-start on the engine), then a full KoppileSetup.exe install on a clean folder (the owner: Build, then Settings > Engine
+**Next run: start with** a full KoppileSetup.exe install on a clean folder (the owner: Build, then Settings > Engine
 > New (preview), then Play), then M7 itself. Recomp Achievements are in (2026-12-14, see "Recomp Achievements" at the
 end; docs/achievements/). M7 prep is done (2026-12-14): Build makes koppile_engine.exe on the player's
 PC and the launcher has the choice (see "M7 prep: the engine built on the player's PC" at the end). The pink frames are closed: our dump reader rotated the colours, the game's
@@ -425,13 +424,9 @@ measurements below are right but are about a different draw; kept for the record
 
 ## Blocked
 
-- **A new game stops in its opening movie** (found 2026-12-14 while testing achievements). The movie asked for
-  `audout:u`, which the engine didn't have, and the game called Break. `engine/runtime/audout.c` now answers it (PCM16
-  to the SDL output, buffers handed back as played); the movie gets further and then a write to guest address 1 crashes
-  its audio thread inside an SDK call (`main+0xd8ccb4`, `bl` to an import stub at `main+0x10fd690`, right after
-  `[movie] Decoder(type 4, format 1, mode 1)`): the movie's audio decoder, which `movie.c` doesn't implement. Repro:
-  an empty `KOPPILE_SANDBOX`, Story, A through the menus (`build/tmp/ach_new.log`). Loading a save and Missions work.
-- The pink frames that were here were never in the game's images: see "Pink frames: the dump reader,
+- Nothing blocked. (The title's idle movie crash found on 2026-12-14 is fixed: see "The title's idle movie, and a new
+  game to the first area" under Recomp Achievements.)
+- (Before:) the pink frames that were here were never in the game's images: see "Pink frames: the dump reader,
   not the engine" at the end of M6.
 
 ## M3 step 5: the Story area (2026-12-08)
@@ -1357,6 +1352,21 @@ pairing, **300 of 302** dumped images had a garbled logo (every in-between). The
   - Mission stage 1: presence "Mission: treasure 1"; the game's play reports reach `prepo:u` (`event_common`).
   - Without a launcher: title pacing and draws as before (median 33.3 ms, p99 1.1x, 2,138 draws), no errors.
   - Started from another folder with no arguments: log, ini, RomFS and save from its game folder; title; connected.
-- Not proven (needs play): an event earned live (a new Pikmin type, fruit, area), bosses / crew / ending (cutscene
-  names only), mission results and the medal numbers, 66 fruit kinds, "all missions cleared" (not done), the new game
-  route (Blocked above), casual from a cheat (no cheat exists yet in the engine).
+- Not proven (needs play): a new Pikmin type or fruit earned live, bosses / crew / ending (cutscene names only),
+  mission results and the medal numbers, 66 fruit kinds, "all missions cleared" (not done), casual from a cheat (no
+  cheat exists yet in the engine).
+
+### The title's idle movie, and a new game to the first area (2026-12-14)
+
+- What looked like "a new game stops in its opening movie" was the title screen's idle movie (it plays after a couple
+  of minutes on the title; my scripted A presses had never reached a new game). It needed `audout:u` (now
+  `engine/runtime/audout.c`), and then crashed its audio thread: the SDK's `GetReleasedAudioOutBuffer` passes an
+  8-byte array and returns entry 0 without reading the count, so with nothing released it took stack garbage as a
+  buffer. audout now zeroes the array (0 = none). The whole movie plays with sound (3,480 frames) and the title comes
+  back.
+- A new game on an empty save (demo import: Don't Import, Save data created, title, Story, One, NEW, Normal, then A):
+  the intro cutscenes, then the first area, `mapC_single.szs` (the frozen site: a new game starts in area C, not A).
+  With the fake RecompLauncher: baseline day 1 / 0 fruit / no types / areas 0x04, `reach_area_3` live (not earlier),
+  presence "Story: the tundra, day 1". The list's area titles no longer say "first site".
+- The F7 overlay v2 also checked in Mission 1 in borderless (2560x1440) and exclusive (1280x720) fullscreen: drawn,
+  0.06-0.08 ms.

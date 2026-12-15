@@ -140,7 +140,7 @@ move (the log line says what the overlay costs).
 ## Latest engine work: Recomp Achievements (2026-12-14)
 
 The engine reports achievements to RecompLauncher (https://recomplauncher.com) when RecompLauncher starts it; started
-by KoppileLauncher or by hand, nothing changes. 28 events (our own titles, 555 points): each of the five landing sites,
+by KoppileLauncher or by hand, nothing changes. 28 events (our own titles, 560 points): each of the five landing sites,
 each guardian beaten, finding the two lost crew members, the ending (and by day 30), each Pikmin type and all five,
 fruit 1 / 10 / 25 / 50 / all 66 kinds, a mission cleared, a gold and a platinum medal. Presence: "Story: the river, day
 12", "Mission: treasure 3". Details: `docs/achievements/HOOKS.md`; the list: `docs/achievements/koppile.json`; what to
@@ -150,8 +150,8 @@ To test with RecompLauncher: add `<game folder>\koppile_engine.exe` (no argument
 message log), then: load a save (one save_loaded, then what the save has as earlier unlocks, Casual), play a day and
 pick up a fruit or a new Pikmin type (a live unlock), beat a boss (the unlock must come when it falls, not when its
 arena loads), finish a mission and read `[ach] report ...` in koppile_engine.log for `m_Clear` / `m_GetMedal` (are
-gold and platinum 3 and 4?). Check the presence line on your profile. A new game can't be tested yet: its opening
-movie crashes in the engine (ENGINE_PROGRESS, Blocked).
+gold and platinum 3 and 4?). Check the presence line on your profile. Start a new game too: landing at the frozen
+site should unlock "Touchdown" at once (not as an earlier one).
 
 ## Open decisions
 

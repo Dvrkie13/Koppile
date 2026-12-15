@@ -48,7 +48,7 @@ texture).
 - Plain 2D textures the game loads (models, ground, the HUD and menus' images, the title). The hash covers the
   texture's bytes, size and format, so the same texture has the same hash everywhere and in every run.
 - Not: images the game draws itself each frame (render targets, the radar's map, shadows, movies), cube maps, 3D
-  and array textures.
+  textures and arrays of more than one layer (one-layer arrays, like font sheets, work).
 - A texture the game writes again while running (rare) keeps the pack's image.
 - With Button prompts set to anything but Nintendo, the two button-font sheets are Koppile's (ui/prompts.cpp) and
   a pack's images for them are not used.

@@ -6,9 +6,17 @@ entries at the bottom of each milestone. Numbers are from the player's 1.1.3 exe
 **Eighth run (2026-12-15):** Skip seen cutscenes done (see its entry at the end of "Coming soon rows wired"):
 Deluxe lets every cutscene be skipped, so Koppile keeps its own list of played ones and presses the game's skip for
 those. Text speed looked at, not done: no named value, no romfs parameter (lyt_text_anim.szs is the banner texts);
-the message window strings (`MsgWindow_00` main+0x147644B) only lead to name getters. Next for it: find who reads the
-dialogue TextBox each frame (wrap Pane::Draw as subtitles do, log the "Ugh..." TextBox's fields over a few frames
-on the new-game route at presents 6000-6400, where the letters appear).
+the message window strings (`MsgWindow_00` main+0x147644B) only lead to name getters. Found with a temporary trace
+in gameopts.c's Pane::Draw wrapper (taken back out): the dialogue is MsgWindow_00.bflyt's part `Pa_Message_00`
+(part layout PaTextType_14), its TextBox `T_TextType_00` (class vtable main+0x170A290); on the new-game route "Ugh..."
+types one letter a game frame (a heap near the box makes one allocation a frame, 6 for its 6 letters: the sead heap
+vtable main+0x17445E0, +0x4C / +0x84, is bookkeeping, not the timer), then waits 90 frames before "What happened?".
+The 20 other `T_TextType_00` panes drawn with it have ui2d's own pane vtable (main+0x1740434, loaded only near
+Pane::Draw), so they aren't letter objects. Next: find the code that adds the letter (the caller of that per-frame
+allocation: log lr in a heap-alloc wrapper while the box types, or xref the TextBox vtable slot main+0x175B5CC) and
+its letters-a-frame / wait values; Slow / Fast then scale those.
+**Next run: start with** Text speed (above), then Faster plucking (sixth-run leads), the colour rows (UBO trace),
+Big head mode, Draw distance, Ultrawide; then step 3's full settings test.
 **Seventh run (2026-12-15):** only the Pikmin limit tried; it stays Coming soon (slots raised to 155 and the game
 ran, but the field cap wasn't found and more than 100 out wasn't seen: see "Pikmin limit: still Coming soon" at the
 end of "Coming soon rows wired"). Nothing else changed. The overnight prompt still arrived cut at `...make every Coming`

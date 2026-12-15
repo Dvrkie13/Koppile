@@ -745,6 +745,19 @@ static uint32_t samp_hash(const NvnSamplerDesc *d) {
     for (size_t i = 0; i < offsetof(NvnSamplerDesc, backend) / 4; i++) h = (h ^ w[i]) * 16777619u;
     return h;
 }
+int ini_get(const char *key, char *out, size_t n);
+// [Graphics] tex_filter: af2 .. af16 raise mipmapped, filtered samplers to that anisotropy (read once: samplers are kept)
+static float aniso_wanted(void) {
+    static float af = -1;
+    if (af < 0) {
+        char v[16] = "";
+        ini_get("tex_filter", v, sizeof v);
+        af = !_strnicmp(v, "af", 2) ? (float)atoi(v + 2) : 1;
+        if (af > V->props.limits.maxSamplerAnisotropy) af = V->props.limits.maxSamplerAnisotropy;
+        if (af > 1) LOG("[vk] texture filtering: anisotropic %gx\n", af);
+    }
+    return af;
+}
 static VkSampler make_sampler(const NvnSamplerDesc *d) {
     uint32_t h = samp_hash(d) & (SAMP_H - 1);
     for (; g_samp_h[h]; h = (h + 1) & (SAMP_H - 1))
@@ -773,6 +786,9 @@ static VkSampler make_sampler(const NvnSamplerDesc *d) {
     if (si.maxLod < si.minLod) si.maxLod = si.minLod;
     si.mipLodBias = d->lod_bias;
     if (d->max_aniso > 1) { si.anisotropyEnable = VK_TRUE; si.maxAnisotropy = fminf(d->max_aniso, 16); }
+    float af = aniso_wanted();
+    if (af > 1 && mf >= 2 && si.minFilter == VK_FILTER_LINEAR && !d->compare_mode && af > si.maxAnisotropy)
+        si.anisotropyEnable = VK_TRUE, si.maxAnisotropy = af;
     if (d->compare_mode) { si.compareEnable = VK_TRUE; si.compareOp = compare_fn(d->compare_func); }
     if (border) {
         const float *c = d->border;

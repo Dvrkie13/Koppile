@@ -45,7 +45,19 @@ void gfx_display_changed(int fullscreen);
 void gfx_vsync_changed(void);
 void render_display_changed(void);
 extern const char *g_sandbox_dir, *g_user_save_dir;   // fs.c: where the game's saves are
+int input_remap_count(int pad);                          // input.c: the Remap buttons pages
+const char *input_remap_name(int t);
+void input_remap_text(int pad, int t, char *out, size_t n);
+const char *input_remap_key_down(void);
+void input_remap_key(int t, const char *name);
+void input_remap_pad(int t, const char *phys);
+void input_remap_reset(int pad);
 }
+
+// Remap buttons: the page shown in the Controls tab (-1 none, 0 keyboard, 1 controller), the target waiting for a
+// press (-1 none) and when it started (a press is taken for 6 s; Escape cancels)
+static volatile int g_remap = -1, g_cap = -1;
+static volatile double g_cap_at, g_reset_at;
 
 static CRITICAL_SECTION g_cs;
 static volatile LONG g_open;
@@ -191,7 +203,7 @@ static const Row CONTROL_ROWS[] = {
     Head("Gamepad"),
     Seg("Control scheme", "Gamepad", "control_scheme", "keyboard", "Controller|Keyboard + mouse", "controller|keyboard"),
     Seg("Player 1 device", "Gamepad", "player1_device", "gamepad", "Keyboard + mouse|Gamepad 1", "keyboard|gamepad"),
-    Soon(Btn("Remap buttons", "Controller\xE2\x80\xA6|Keyboard\xE2\x80\xA6|Reset to defaults")),
+    Btn("Remap buttons", "Controller...|Keyboard...|Reset to defaults"),
     Soon(Sel("Button prompts", "Controls", "button_prompts", "nintendo", "Xbox|PlayStation|Nintendo|Keyboard", "xbox|ps|nintendo|keyboard")),
     Head("Mouse aim"),
     Seg("Mouse aim", "Mouse aim", "mouse_aim", "gyro", "Gyro|Right stick|Off", "gyro|stick|off"),
@@ -222,7 +234,7 @@ static const Row CHEAT_ROWS[] = {
     Tog("Infinite sprays", "Cheats", "infinite_sprays", "0"),
     Tog("Captains can't be knocked out", "Cheats", "captains_safe", "0"),
     Head("Progress"),
-    Soon(Btn("Unlock all areas / missions", "Unlock for this file\xE2\x80\xA6")),
+    Soon(Btn("Unlock all areas / missions", "Unlock for this file...")),
 };
 static const Row SILLY_ROWS[] = {
     Head("Sizes"),
@@ -1046,7 +1058,19 @@ static void row(const Row &r, float x0, float x1, float y, bool first) {
                 ImVec4 c = over(V(0, .35f), V(0, .5f * inset(bb, px, py, 0, 1, 2)));
                 return over(c, V(g_ac, .35f * inset(bb, px, py, 0, 0, 0, 1)));
             });
-            text(body(), 13, x + 14, cy, C(0xe8f2fb), lab);
+            bool again = i == 2 && ImGui::GetTime() < g_reset_at;
+            text(body(), 13, x + 14, cy, C(0xe8f2fb), again ? "Press again" : lab);
+            if (!soon && !strcmp(r.label, "Remap buttons")) {     // Controller / Keyboard pages; Reset asks twice
+                ImGui::PushID(i);
+                ImGui::SetCursorScreenPos(S(x, cy - 17));
+                if (ImGui::InvisibleButton("b", ImVec2(w * k, 34 * k), ImGuiButtonFlags_EnableNav)) {
+                    if (i < 2) g_remap = i == 0, g_cap = -1;
+                    else if (again) input_remap_reset(0), input_remap_reset(1), g_reset_at = 0;
+                    else g_reset_at = ImGui::GetTime() + 3;
+                }
+                if (ImGui::IsItemFocused()) ring(g_dl, B(x - 2, cy - 19, x + w + 2, cy + 19, 12), 2, C(g_ac));
+                ImGui::PopID();
+            }
             x -= 8;
         }
     } else if (r.type == CAPS) {                               // the five suit colours (settings.html's)
@@ -1354,9 +1378,51 @@ static void emblem(ImDrawList *dl) {
 }
 
 // the panel's rows: settings.html's .ks-scroll (padding 10 18 16; margins collapse as CSS's do)
+// a Remap buttons page: Back, then every action with what it's bound to; choosing one waits for the press
+static float remap_page(float x0, float x1, float y) {
+    int pad = g_remap;
+    if (g_cap >= 0 && ImGui::GetTime() > g_cap_at + 6) g_cap = -1;
+    char txt[128];
+    ImGui::SetCursorScreenPos(S(x0 + 4, y));
+    float bw = tw(body(), 13, "< Back") + 28;
+    Box bb = B(x0 + 4, y, x0 + 4 + bw, y + 34, 10);
+    flat(g_dl, bb, 0, .35f);
+    text(body(), 13, x0 + 18, y + 17, C(0xe8f2fb), "< Back");
+    if (ImGui::InvisibleButton("remap_back", ImVec2(bw * g_k, 34 * g_k), ImGuiButtonFlags_EnableNav)) g_remap = -1, g_cap = -1;
+    if (ImGui::IsItemFocused()) ring(g_dl, B(x0 + 2, y - 2, x0 + 6 + bw, y + 36, 12), 2, C(g_ac));
+    text(body(), 13, x0 + 4 + bw + 16, y + 17, C(0xa9c2dc),
+         pad ? "Controller: choose an action, then press a pad button. Escape cancels."
+             : "Keyboard and mouse: choose an action, then press a key or mouse button. Escape cancels.");
+    y += 46;
+    for (int t = 0; t < input_remap_count(pad); t++) {
+        float cy = y + 19;
+        ImGui::PushID(t);
+        ImGui::SetCursorScreenPos(S(x0, y));
+        if (ImGui::InvisibleButton("t", ImVec2((x1 - x0) * g_k, 38 * g_k), ImGuiButtonFlags_EnableNav))
+            g_cap = t, g_cap_at = ImGui::GetTime();
+        bool focus = ImGui::IsItemFocused() || ImGui::IsItemHovered();
+        Box rb = B(x0, y, x1, y + 38, 10);
+        if (focus) flat(g_dl, rb, g_ac, .14f);
+        text(body(), 15, x0 + 14, cy, C(0xe8f2fb), input_remap_name(t));
+        if (g_cap == t) snprintf(txt, sizeof txt, "%s", pad ? "Press a pad button..." : "Press a key...");
+        else input_remap_text(pad, t, txt, sizeof txt);
+        text(body(), 14, x1 - 14 - tw(body(), 14, txt), cy, C(g_cap == t ? g_ac : 0xa9c2dc), txt);
+        ImGui::PopID();
+        y += 40;
+    }
+    return y;
+}
+
 static void rows(const Tab &tb, bool open) {
     ImVec2 c0 = ImGui::GetCursorScreenPos();
     float x0 = 194, x1 = 1086, y = LY(c0.y) + 10, m = 0;
+    if (tb.rows != CONTROL_ROWS || !open) g_remap = -1, g_cap = -1;
+    if (g_remap >= 0) {
+        y = remap_page(x0, x1, y);
+        ImGui::SetCursorScreenPos(S(x0, y + 16));
+        ImGui::Dummy(ImVec2(1, 1));
+        return;
+    }
     static uint64_t opened_at;                                 // just opened, or another tab: focus its first row
     static int last_tab = -1;
     bool want_first = open && (g_anim_at != opened_at || g_tab != last_tab);
@@ -1530,8 +1596,39 @@ static ImGuiKey pad_key(const SDL_Event *e, int *down) {
     }
 }
 
+// Remap buttons waiting for a press: the next key, mouse button or wheel (keyboard page) or pad button / trigger
+// (controller page) is the new binding; nothing else sees it. Escape cancels.
+static int remap_event(const SDL_Event *e) {
+    int t = g_cap;
+    if (t < 0 || !g_open) return 0;
+    const char *name = NULL;
+    if (e->type == SDL_EVENT_KEY_DOWN) {
+        if (e->key.repeat) return 1;
+        if (e->key.key == SDLK_ESCAPE) { g_cap = -1; return 1; }
+        if (g_remap == 0) name = input_remap_key_down();
+    } else if (g_remap == 0 && e->type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
+        static const char *const mb[] = {NULL, "MouseLeft", "MouseMiddle", "MouseRight", "Mouse4", "Mouse5"};
+        name = e->button.button < 6 ? mb[e->button.button] : NULL;
+    } else if (g_remap == 0 && e->type == SDL_EVENT_MOUSE_WHEEL && e->wheel.y)
+        name = e->wheel.y > 0 ? "WheelUp" : "WheelDown";
+    else if (g_remap == 1 && e->type == SDL_EVENT_GAMEPAD_BUTTON_DOWN) {
+        static const char *const pb[] = {"South", "East", "West", "North", "Back", NULL, "Start", "LStick", "RStick",
+                                         "LB", "RB", "Up", "Down", "Left", "Right"};
+        name = e->gbutton.button < 15 ? pb[e->gbutton.button] : NULL;
+    } else if (g_remap == 1 && e->type == SDL_EVENT_GAMEPAD_AXIS_MOTION && e->gaxis.value > 16000 &&
+               (e->gaxis.axis == SDL_GAMEPAD_AXIS_LEFT_TRIGGER || e->gaxis.axis == SDL_GAMEPAD_AXIS_RIGHT_TRIGGER))
+        name = e->gaxis.axis == SDL_GAMEPAD_AXIS_LEFT_TRIGGER ? "LT" : "RT";
+    else return 0;                                             // (releases go on: ImGui saw the press that chose the action)
+    if (!name) return 1;
+    if (g_remap == 1) input_remap_pad(t, name);
+    else input_remap_key(t, name);
+    g_cap = -1;
+    return 1;
+}
+
 extern "C" int ui_event(const SDL_Event *e) {
     if (!g_ctx) return 0;
+    if (remap_event(e)) return 1;
     if (e->type == SDL_EVENT_GAMEPAD_BUTTON_DOWN || e->type == SDL_EVENT_GAMEPAD_BUTTON_UP ||
         e->type == SDL_EVENT_GAMEPAD_AXIS_MOTION) {
         SDL_Gamepad *p = SDL_GetGamepadFromID(e->gbutton.which);

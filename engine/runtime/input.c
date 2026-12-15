@@ -465,6 +465,85 @@ void input_rumble(uint32_t h, const float v[4]) {
     if (send) gfx_rumble(pad_of(p), (uint16_t)(lo * s * 65535), (uint16_t)(hi * s * 65535), 200);
 }
 
+// ---- the F1 menu's Remap buttons pages (menu.cpp): pad = 0 the keyboard ([Keys], every target), 1 the gamepad
+// ([Gamepad buttons] pad_<button>, the 16 buttons). Written to Koppile.ini and applied at once.
+int ini_set(const char *section, const char *key, const char *value);
+int input_remap_count(int pad) { return pad ? 16 : T_N; }
+const char *input_remap_name(int t) { return t >= 0 && t < T_N ? t_names[t] : ""; }
+static const char *vk_name(int vk, char one[2]) {
+    for (size_t i = 0; i < sizeof k_names / sizeof k_names[0]; i++)
+        if (k_names[i].vk == vk) return k_names[i].n;
+    if ((vk >= '0' && vk <= '9') || (vk >= 'A' && vk <= 'Z')) { one[0] = (char)vk, one[1] = 0; return one; }
+    return NULL;
+}
+void input_remap_text(int pad, int t, char *out, size_t n) {
+    char one[2];
+    out[0] = 0;
+    if (pad) { snprintf(out, n, "%s", t < 16 && g_padmap[t] >= 0 ? pad_names[g_padmap[t]] : "-"); return; }
+    for (int j = 0; j < MAXK && g_bind[t][j]; j++) {
+        const char *s = vk_name(g_bind[t][j], one);
+        size_t l = strlen(out);
+        if (s) snprintf(out + l, n - l, "%s%s", j ? ", " : "", s);
+    }
+    if (!out[0]) snprintf(out, n, "-");
+}
+// a known key or mouse button down now (its Koppile.ini name), NULL if none. Generic Shift / Ctrl / Alt win over the
+// sided ones (the list's order), as the old build writes them.
+const char *input_remap_key_down(void) {
+    static char one[2];
+    for (size_t i = 0; i < sizeof k_names / sizeof k_names[0]; i++)
+        if (k_names[i].vk < 0x100 && (GetAsyncKeyState(k_names[i].vk) & 0x8000)) return k_names[i].n;
+    for (int vk = '0'; vk <= 'Z'; vk++)
+        if ((vk <= '9' || vk >= 'A') && (GetAsyncKeyState(vk) & 0x8000)) return vk_name(vk, one);
+    return NULL;
+}
+// a pad button by its physical name (pad_names) written for Switch button t; with gamepad_layout=label the face
+// buttons are swapped back, since read_pad swaps them before the map
+void input_remap_pad(int t, const char *phys) {
+    static const char *const swap[][2] = {{"East", "South"}, {"South", "East"}, {"North", "West"}, {"West", "North"}};
+    if (g_label)
+        for (int i = 0; i < 4; i++) if (!strcmp(phys, swap[i][0])) { phys = swap[i][1]; break; }
+    char key[32], v[16];
+    snprintf(key, sizeof key, "pad_%s", t_names[t]);
+    snprintf(v, sizeof v, "%s", phys);
+    ini_set("Gamepad buttons", key, v);
+    set_control(key, v);
+    LOG("[input] remap: %s = %s\n", key, v);
+}
+// a key for target t: first in its list, the others kept (the same key isn't listed twice)
+void input_remap_key(int t, const char *name) {
+    char v[128], one[2];
+    int n = snprintf(v, sizeof v, "%s", name);
+    for (int j = 0; j < MAXK && g_bind[t][j]; j++) {
+        const char *s = vk_name(g_bind[t][j], one);
+        if (s && _stricmp(s, name) && j < MAXK - 1) n += snprintf(v + n, sizeof v - (size_t)n, ", %s", s);
+    }
+    LOG("[input] remap: %s = %s\n", t_names[t], v);
+    ini_set("Keys", t_names[t], v);
+    set_control(t_names[t], v);                                // (cuts v up)
+}
+// Reset to defaults: the old build's keys, or each Switch button on its own pad button
+void input_remap_reset(int pad) {
+    if (pad) {
+        for (int t = 0; t < 16; t++) {
+            char key[32], v[16];
+            snprintf(key, sizeof key, "pad_%s", t_names[t]);
+            snprintf(v, sizeof v, "%s", pad_names[t]);
+            ini_set("Gamepad buttons", key, v);
+            set_control(key, v);
+        }
+    } else
+        for (const char *p = g_default_controls; *p; p += strcspn(p, "\n") + 1) {
+            char line[128];
+            snprintf(line, sizeof line, "%.*s", (int)strcspn(p, "\n"), p);
+            char *eq = strchr(line, '=');
+            *eq = 0;
+            ini_set("Keys", line, eq + 1);
+            set_control(line, eq + 1);
+        }
+    LOG("[input] remap: %s reset to defaults\n", pad ? "gamepad" : "keyboard");
+}
+
 // a setting changed in the F1 menu: applied now
 void input_setting(const char *key, const char *value) {
     char v[256];

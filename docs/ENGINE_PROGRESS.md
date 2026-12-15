@@ -497,8 +497,21 @@ measurements below are right but are about a different draw; kept for the record
 
 ## Blocked
 
-- Nothing blocked. (The title's idle movie crash found on 2026-12-14 is fixed: see "The title's idle movie, and a new
-  game to the first area" under Recomp Achievements.)
+- **Text speed (Gameplay; ninth run, 2026-12-15, over the 2-hour box across two runs; stays Coming soon).** The
+  dialogue ("Ugh... What happened?") is drawn by MsgWindow_00.bflyt's parts `Pa_Message_00` / `Pa_Message_01` (two
+  windows taking turns), each holding PaTextType_14's TextBox `T_TextType_00` under `N_OrimerDown_00` (game TextBox
+  class, vtable main+0x170A290). Ruled out with temporary traces in gameopts.c (taken back out): the box's SetString
+  overrides (slots +0x7C / +0x84, main+0xE6EFCC / 0xE6F004) only run when a window is loaded, not per letter; nothing
+  in the box (0x400 bytes, the length at +0xD6 too), in its tag processor (+0xAC: the game's own, its data names the
+  `WSD_MV_` letter sounds) or in any object those point to changes while the letters type, only the visible flag
+  (+0x40); PaTextType_14's animations (In / Loop / Out .bflan) have no per-character curve; the subclass's draw
+  (slot +0x4C, main+0xE6E750) only shrinks text to fit. (The `T_TextType_00` in `Pa_CourseInTitle_00` is the
+  "Exploration Day 1" banner, a different box.) So the letters-shown count is in the message window's controller,
+  not the ui2d objects. Next: find the code that draws the box (lr of slot +0x50 Pane::Draw for that box, or the
+  callers of the tag processor's vtable functions) and look for a count compared there; or watch the game heap for a
+  u16/u32 that steps by one each frame during "Ugh..." and stops at 6.
+- (Before:) nothing was blocked. (The title's idle movie crash found on 2026-12-14 is fixed: see "The title's idle
+  movie, and a new game to the first area" under Recomp Achievements.)
 - (Before:) the pink frames that were here were never in the game's images: see "Pink frames: the dump reader,
   not the engine" at the end of M6.
 

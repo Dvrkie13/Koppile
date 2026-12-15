@@ -6,7 +6,22 @@ entries at the bottom of each milestone. Numbers are from the player's 1.1.3 exe
 **Next run: start with** tools/overnight_prompt.md's Coming soon list, from where "Coming soon rows wired
 (2026-12-15)" (end of M6) stopped. Done there: Anti-aliasing, Open save manager, Remap buttons, Texture packs, Button
 prompts, Giant fruit, (third run) Unlock all areas / missions (missions proven in the game's menu; Story areas
-opening on a closed file not seen), and (fourth run) Show timer / radar / squad count. **For the owner:** `tools/overnight.ps1` passes the prompt to `claude -p`
+opening on a closed file not seen), (fourth run) Show timer / radar / squad count, and (fifth run, 2026-12-15) Bloom,
+Render scale and Shadow quality (see their entries; render scale is live from the menu and holds 30 at 4x here).
+Fifth-run leads:
+   - agl parameters are live objects (vtable, crc32 name hash, next, value): `KOPPILE_GAMEOPTS_HASH=<hex>` finds them
+     and `build/tmp/research/aamp.py <szs> <file>` names an AAMP file's hashes. Bloom used it; depth of field
+     (dof_default.bagldof) and the multifilters (*.baglmf) can be reached the same way.
+   - Draw distance: no single far value found. Fog per light set is text (romfs aglparam.szs
+     default_game_light_setting*.txt FogParam mStartDist / mEndDist, also per map in CMCmn/map/<map>_text.szs
+     game_light_setting_00.txt); map pieces cull by spheres (cull_info_*.txt: name, x, y, radius). Pushing fog out is
+     not draw distance; leave the row Coming soon unless a cull or LOD distance turns up.
+   - Colour rows (suit colours, colour shuffle, rainbow leaves): a Mission 1 texture dump (`[Graphics]
+     texture_dump=1`, 573 textures) holds no per-type Pikmin colours: the 3D Pikmin are tinted by material values, so
+     these rows need the material's constant buffer (find a Pikmin draw's uniform that differs red vs yellow with
+     `KOPPILE_VK_TRACE_UBO`), not a texture swap. The coloured Pikmin in the dump are 2D icons.
+   - Ultrawide: render scale's machinery can make wider targets, but the game's projection (camera aspect) and the
+     ui2d layout's 1280x720 space would both have to follow; not started. **For the owner:** `tools/overnight.ps1` passes the prompt to `claude -p`
 unquoted, so Windows PowerShell 5.1 cuts it at the first `"` (runs only saw `...make every Coming`); passing it
 through a file or with `$prompt -replace '"', '\"'` would fix it (not changed here: tools/ is the owner's). Next, in this order:
 1. Text speed, Pikmin limit, Faster plucking (HUD rows done 2026-12-15, fourth run: see their entry). Leads from that

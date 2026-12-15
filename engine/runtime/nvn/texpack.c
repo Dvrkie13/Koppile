@@ -15,12 +15,18 @@
 
 int ini_get(const char *key, char *out, size_t n);
 const char *ini_path(void);
+int prompts_style(void);                                    // ui/prompts.cpp: Button prompts
+int prompts_paint(int big, uint8_t *rgba, int w, int h);
+// the game's two picture fonts' sheets (romfs system/font.szs: picture_font_S.bffnt 512x1024, picture_font.bffnt
+// 1024x1024, BC3; the same in every language), by this file's hash: Button prompts repaint them
+#define FONT_S 0xd7cc6783b92582b8ull
+#define FONT_L 0x7976da65eae535d4ull
 int gfx_save_png_rgba(const char *path, const void *px, int w, int h);
 void *gfx_load_png_rgba(const char *path, uint32_t *w, uint32_t *h);
 
 typedef struct { uint64_t hash; char *path; void *bk; int bad; } Ent;
 static Ent *g_ent;
-static int g_n, g_cap, g_on, g_dump;
+static int g_n, g_cap, g_on, g_dump, g_prompts;
 static char g_dir[MAX_PATH];   // Koppile.ini's folder, with its slash (empty: the current folder)
 
 static int hexval(char ch) {
@@ -70,6 +76,7 @@ void texpack_init(void) {
     char d[MAX_PATH];
     snprintf(d, sizeof d, "%stexture_dump", g_dir);
     if (g_dump) CreateDirectoryA(d, NULL);
+    g_prompts = prompts_style() != 0;
     if (!g_on) return;
     snprintf(d, sizeof d, "%stexture_packs", g_dir);
     scan(d);
@@ -81,7 +88,7 @@ void texpack_init(void) {
     g_n = k;
     LOG("[texpack] texture packs on: %d textures in %s\n", g_n, d);
 }
-int texpack_active(void) { return (g_on && g_n) || g_dump; }
+int texpack_active(void) { return (g_on && g_n) || g_dump || g_prompts; }
 
 uint64_t texpack_hash(const NvnTexture *t) {
     uint64_t n = tegra_total_size(&t->layout), h = 0x9E3779B97F4A7C15ull ^ ((uint64_t)t->width << 40 | (uint64_t)t->height << 16 | t->format);
@@ -180,13 +187,35 @@ static void dump(const NvnTexture *t, uint64_t hash) {
     uint8_t *px = t->width && t->height && t->width <= 16384 && t->height <= 16384 ? calloc((size_t)t->width * t->height, 4) : NULL;
     int ok = px && decode(t, px) && gfx_save_png_rgba(path, px, (int)t->width, (int)t->height);
     free(px);
-    LOG("[texpack] dump %016llx %ux%u fmt %#x levels %u%s\n", (unsigned long long)hash, t->width, t->height, t->format, t->levels,
+    if (getenv("KOPPILE_TEX_RAW")) {   // (research: the guest bytes the hash covers, as <hash>.bin)
+        snprintf(path, sizeof path, "%stexture_dump\\%016llx.bin", g_dir, (unsigned long long)hash);
+        FILE *f = fopen(path, "wb");
+        if (f) fwrite(rt_mem + t->addr, 1, (size_t)tegra_total_size(&t->layout), f), fclose(f);
+    }
+    LOG("[texpack] dump %016llx %ux%u fmt %#x levels %u target %u, %llu bytes at %08x%s\n", (unsigned long long)hash, t->width,
+        t->height, t->format, t->levels, t->target, (unsigned long long)tegra_total_size(&t->layout), t->addr,
         ok ? "" : " (no png: format not decoded)");
 }
 
 void **texpack_find(const NvnTexture *t, void **rgba, uint32_t *w, uint32_t *h) {
     uint64_t hs = texpack_hash(t);
     if (g_dump) dump(t, hs);
+    if (g_prompts && (hs == FONT_S || hs == FONT_L) && t->width * t->height) {   // (before packs: the menu's choice wins)
+        static void *bk[2];
+        void **slot = &bk[hs == FONT_L];
+        *rgba = NULL;
+        if (*slot) return slot;
+        uint8_t *px = calloc((size_t)t->width * t->height, 4);
+        if (!px || !decode(t, px)) { free(px); return NULL; }
+        prompts_paint(hs == FONT_L, px, (int)t->width, (int)t->height);
+        if (g_dump) {   // (the repainted sheet beside the game's: tests)
+            char path[MAX_PATH];
+            snprintf(path, sizeof path, "%stexture_dump\\%016llx_prompts.png", g_dir, (unsigned long long)hs);
+            gfx_save_png_rgba(path, px, (int)t->width, (int)t->height);
+        }
+        *rgba = px, *w = t->width, *h = t->height;
+        return slot;
+    }
     int lo = 0, hi = g_n - 1;
     while (lo <= hi) {
         int m = (lo + hi) / 2;

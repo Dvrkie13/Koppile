@@ -66,6 +66,8 @@ static ImFont *g_head;
 ImFont *ui_font_head(void) { return g_head; }
 
 // ImGui sizes a font by its ascent to descent; CSS by its em: the ratio, from the font's head and hhea tables
+// the heading font (Fredoka, OFL), for the button prompts' glyphs (prompts.cpp)
+const unsigned char *ui_font_head_ttf(void) { return menu_font_head; }
 float ui_em_ratio(const unsigned char *t) {
     auto u16 = [&](const unsigned char *p) { return (unsigned)(p[0] << 8 | p[1]); };
     auto u32 = [&](const unsigned char *p) { return (unsigned)p[0] << 24 | (unsigned)p[1] << 16 | (unsigned)p[2] << 8 | p[3]; };
@@ -205,7 +207,8 @@ static const Row CONTROL_ROWS[] = {
     Seg("Control scheme", "Gamepad", "control_scheme", "keyboard", "Controller|Keyboard + mouse", "controller|keyboard"),
     Seg("Player 1 device", "Gamepad", "player1_device", "gamepad", "Keyboard + mouse|Gamepad 1", "keyboard|gamepad"),
     Btn("Remap buttons", "Controller...|Keyboard...|Reset to defaults"),
-    Soon(Sel("Button prompts", "Controls", "button_prompts", "nintendo", "Xbox|PlayStation|Nintendo|Keyboard", "xbox|ps|nintendo|keyboard")),
+    Sel("Button prompts", "Controls", "button_prompts", "nintendo", "Xbox|PlayStation|Nintendo|Keyboard", "xbox|ps|nintendo|keyboard",
+        "the game's button icons: xbox, ps, nintendo (the game's own) or keyboard (the keys from [Keys])"),
     Head("Mouse aim"),
     Seg("Mouse aim", "Mouse aim", "mouse_aim", "gyro", "Gyro|Right stick|Off", "gyro|stick|off"),
     Sld("Mouse aim sensitivity", "Mouse aim", "mouse_aim_sensitivity", "1.00", 1, 20, 10, NULL),
@@ -768,7 +771,8 @@ static const Tab TABS[] = {
      "F11 or Alt+Enter switches the window mode for this run. F7 cycles the overlay. F3 saves a screenshot."},
     {"Graphics", IC_GRAPHICS, ROWS(GRAPHICS_ROWS), "Texture filtering and Texture packs apply the next time the game starts."},
     {"Gameplay", IC_GAMEPLAY, ROWS(GAMEPLAY_ROWS), "Language applies the next time the game starts."},
-    {"Controls", IC_CONTROLS, ROWS(CONTROL_ROWS), "Keys and buttons: [Keys] and [Gamepad buttons] in Koppile.ini."},
+    {"Controls", IC_CONTROLS, ROWS(CONTROL_ROWS), "Keys and buttons: [Keys] and [Gamepad buttons] in Koppile.ini.\n"
+     "Button prompts apply the next time the game starts."},
     {"Cheats", IC_CHEATS, ROWS(CHEAT_ROWS), NULL},
     {"Silly", IC_SILLY, ROWS(SILLY_ROWS), NULL},
     {"Extras", IC_EXTRAS, NULL, 0, NULL},

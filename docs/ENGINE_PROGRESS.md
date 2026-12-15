@@ -1382,6 +1382,7 @@ The engine-side rows first (no game research needed). Wired now:
 | Cheats | Open save manager (the warning's button) | - | now |
 | Controls | Remap buttons: Controller... / Keyboard... / Reset to defaults | [Keys], [Gamepad buttons] pad_* | now |
 | Graphics | Texture packs | [Graphics] texture_packs = 0 / 1 (dumps: texture_dump = 1) | next start |
+| Controls | Button prompts: Xbox / PlayStation / Nintendo / Keyboard | [Controls] button_prompts = xbox / ps / nintendo / keyboard | next start |
 
 - **Anti-aliasing** (`vk.c` bright_pass, now "the present pass"): with aa=fxaa the game's image goes through a small
   FXAA (luma contrast, edge direction, a short search along the edge; written here from Lottes' idea, no copied code)
@@ -1421,6 +1422,23 @@ The engine-side rows first (no game research needed). Wired now:
   Proof (scratch ini `build/tmp/tp`, local): the dumped fern leaf `595d1a17c1df31a8` (512x659 BC3 sRGB), recoloured
   and at 1024x1318, replaced it on the title in an F3 shot at present 1000 (the right-hand ferns magenta, nothing
   else changed); the same hash in a second run; title pacing as without (median 33.4 ms). Ships no packs.
+
+- **Button prompts** (`ui/prompts.cpp`, called from texpack.c): the game draws every button glyph (menus, HUD, text)
+  from two picture fonts in romfs `system/font.szs` (`picture_font_S.bffnt` 512x1024 and `picture_font.bffnt`
+  1024x1024, one BC3 sheet each, the same in every language; texture hashes d7cc6783b92582b8 / 7976da65eae535d4,
+  reproduced in Python from the file's BRTD data). When the game first draws with one, its texels are decoded and the
+  cells of A B X Y, L R ZL ZR, + and - (and on Keyboard the sticks) are cleared and painted with our glyphs: shapes
+  from signed distances and Fredoka letters (the menu's OFL font, through ImGui's stb_truetype), nothing from any
+  pad maker's art. Pads follow the Switch button's own pad button (`input_prompt_name`: [Gamepad buttons] and
+  gamepad_layout, so with the default position layout Switch A shows Xbox B / PS circle); Keyboard shows the first
+  key of each [Keys] target (WASD / IJKL for the sticks when they are letters). D-pad, the face-button diamonds,
+  sticks on pads, HOME and SL / SR stay the game's. Sheet facts: cells of (w+1) x (h+1) from the top of the upright
+  sheet, stored upside down, so in memory the grid starts h - rows * (ch + 1) + 1 down (17 / 24 px; the first try
+  without it showed the next row's glyph edge). Proof (scratch inis `build/tmp/bp_*`, local): the small sheet
+  repainted (11 glyphs on pads, 13 on keyboard; the painted sheets saved beside the dumps) and the mission menu's
+  "Title / Options" prompts in F3 shots: Xbox A + menu bars, PS cross + bars, RMB + Esc key caps; the Controls tab
+  shows the row live (menutest window shot). **Not seen in the game:** the large sheet (not drawn on the title-to-
+  Mission route; the same code and a checked grid) and the HUD's prompts in an area.
 
 Not done tonight and why: the rest of the list needs game research (HUD objects, text speed, Pikmin slots, fruit /
 heads / colours, voice pitch at the sound's source rather than all audio) or new render work (bloom / shadow /

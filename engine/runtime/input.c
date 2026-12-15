@@ -487,6 +487,20 @@ void input_remap_text(int pad, int t, char *out, size_t n) {
     }
     if (!out[0]) snprintf(out, n, "-");
 }
+// Button prompts (ui/prompts.cpp): pad = 1 the pad button (pad_names) Switch button t answers to, as printed on the
+// pad (gamepad_layout applied); pad = 0 the first key of target t. "" when none.
+void input_prompt_name(int pad, int t, char *out, size_t n) {
+    char one[2];
+    out[0] = 0;
+    if (pad) {
+        int p = t >= 0 && t < 16 ? g_padmap[t] : -1;
+        if (p >= 0 && p < 4 && g_label) p ^= 1;   // (read_pad's swap: East <-> South, North <-> West)
+        if (p >= 0) snprintf(out, n, "%s", pad_names[p]);
+        return;
+    }
+    const char *s = t >= 0 && t < T_N && g_bind[t][0] ? vk_name(g_bind[t][0], one) : NULL;
+    if (s) snprintf(out, n, "%s", s);
+}
 // a known key or mouse button down now (its Koppile.ini name), NULL if none. Generic Shift / Ctrl / Alt win over the
 // sided ones (the list's order), as the old build writes them.
 const char *input_remap_key_down(void) {

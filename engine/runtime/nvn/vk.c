@@ -583,12 +583,12 @@ static TexBk *tex_bk(NvnTexture *t) {
 }
 
 static int srgb_fmt(uint32_t f) { return f == 0x37 || f == 0x38 || (f >= 0x45 && f <= 0x48) || f == 0x4E || (f >= 0x87 && f <= 0x94) || f == 0x9A || f == 0x9B; }
-// A texture pack's image for t (texpack.c), or NULL: plain 2D textures the CPU filled, first used by a draw and not
+// A texture pack's image for t (texpack.c), or NULL: 2D textures (or one-layer arrays: font sheets) the CPU filled, first used by a draw and not
 // sharing memory with a render target. RGBA8 at the PNG's size (sRGB if the game's is), mipmaps made by blits when the
 // game's texture has them. Not in the alias table: guest writes never reach it, and one image serves every texture
 // with that hash. shortcut: the PNG loads on the render thread at first use (a hitch); a loader thread if packs grow.
 static TexBk *pack_bk(NvnTexture *t) {
-    if (!texpack_active() || !t->addr || !t->layout.fmt || (t->target != 1 && t->target != 7) || t->layout.layers > 1 ||
+    if (!texpack_active() || !t->addr || !t->layout.fmt || (t->target != 1 && t->target != 4 && t->target != 7) || t->layout.layers > 1 ||
         t->samples > 1 || aspect_of(t->format) != VK_IMAGE_ASPECT_COLOR_BIT)
         return NULL;
     for (Alias *a = g_alias[alias_hash(t->addr)]; a; a = a->next) if (a->addr == t->addr) return NULL;

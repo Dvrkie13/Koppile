@@ -50,6 +50,8 @@ texture).
 - Not: images the game draws itself each frame (render targets, the radar's map, shadows, movies), cube maps, 3D
   and array textures.
 - A texture the game writes again while running (rare) keeps the pack's image.
+- With Button prompts set to anything but Nintendo, the two button-font sheets are Koppile's (ui/prompts.cpp) and
+  a pack's images for them are not used.
 - Each image loads when it is first drawn: a very large pack can stutter the first time an area is seen.
 
 How it works: `engine/runtime/nvn/texpack.c` (hash, index, dumps) and `pack_bk` in `engine/runtime/nvn/vk.c`.

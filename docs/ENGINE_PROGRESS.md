@@ -3,8 +3,13 @@
 The plan is `docs/settings/KOPPILE_OWN_ENGINE_PLAN.md`; how the engine is built is `docs/ENGINE_ARCH.md`. Newest
 entries at the bottom of each milestone. Numbers are from the player's 1.1.3 exefs (main build ID d467f5ad…).
 
-**Next run: start with** a full KoppileSetup.exe install on a clean folder (the owner: Build, then Settings > Engine
-> New (preview), then Play), then M7 itself. Recomp Achievements are in (2026-12-14, see "Recomp Achievements" at the
+**Next run: start with** tools/overnight_prompt.md's Coming soon list, from where "Coming soon rows wired
+(2026-12-15)" (end of M6) stopped: Anti-aliasing (FXAA), Open save manager and Remap buttons are done; next are the
+Gameplay HUD rows (Show timer / radar / squad count: find the HUD layout objects, as gameopts.c found the movers),
+then Text speed, Pikmin limit, the Cheats and Silly rows, then Bloom / Shadows / Draw distance / Render scale in the
+NVN translation, Texture packs, Button prompts. Each of these needs research in the game first; budget it.
+After the whole list (and step 3's testing): a full KoppileSetup.exe install on a clean folder (the owner: Build,
+then Settings > Engine > New (preview), then Play), then M7 itself. Recomp Achievements are in (2026-12-14, see "Recomp Achievements" at the
 end; docs/achievements/). M7 prep is done (2026-12-14): Build makes koppile_engine.exe on the player's
 PC and the launcher has the choice (see "M7 prep: the engine built on the player's PC" at the end). The pink frames are closed: our dump reader rotated the colours, the game's
 images never were (see "Pink frames: the dump reader, not the engine" at the end of M6). The title logo no longer
@@ -1365,7 +1370,52 @@ Still Coming soon: Render scale, Anti-aliasing, Shadow quality, Draw distance, B
 Ultrawide; Text speed, Subtitles, Skip seen cutscenes, Show timer / radar / squad count, Pikmin limit; Remap buttons,
 Button prompts; Faster plucking, Unlock all, Open save manager; Captain suit colours, Pikmin colour shuffle, Rainbow
 leaves, Giant fruit, Big head mode, Squeaky voices. Each needs research in the game (or, for the graphics ones, the
-NVN translation).
+NVN translation). (2026-12-15: Anti-aliasing, Open save manager and Remap buttons done, see the next entry.)
+
+### Coming soon rows wired (2026-12-15)
+
+The engine-side rows first (no game research needed). Wired now:
+
+| Tab | Row | Key | Applies |
+| --- | --- | --- | --- |
+| Graphics | Anti-aliasing: Off / FXAA | [Graphics] aa = off / fxaa | now |
+| Cheats | Open save manager (the warning's button) | - | now |
+| Controls | Remap buttons: Controller... / Keyboard... / Reset to defaults | [Keys], [Gamepad buttons] pad_* | now |
+
+- **Anti-aliasing** (`vk.c` bright_pass, now "the present pass"): with aa=fxaa the game's image goes through a small
+  FXAA (luma contrast, edge direction, a short search along the edge; written here from Lottes' idea, no copied code)
+  instead of the blit, together with Brightness. It sees the finished image, so the game's HUD is smoothed too.
+  SMAA and MSAA are no longer listed: no pass exists for them and the game's targets aren't multisampled; the select
+  can't grey single options, and showing them would fake a setting. Proof: Story day-35 save copies, F3 shots at
+  present 5000 with aa=off and aa=fxaa (local): the Onion's yellow legs and the white beam lose their stair steps,
+  the ground texture stays sharp; `[vk] anti-aliasing: FXAA` in the log. Also checked on the demo-save dialog text.
+- **Open save manager**: the launcher registers nothing new; it answers the registered window message
+  `KoppileShowSaves` (`launcher/src/main.cpp` wnd_proc: restore, come forward, send the saves list, the page's
+  `on.open` shows Saves). The engine (`menu.cpp` open_saves) finds the `KoppileLauncher` window, allows it the
+  foreground and posts the message; with no launcher, the warning shows the saves folder's full path for 8 s
+  (`Koppile_data\save\user` with --game, else the sandbox's `save`). Proof: launcher test mode answered
+  `Saves|false` (title, board shown) after the engine's button was pressed with Up + Enter, and after a message posted
+  from Python; without a launcher the shot shows `No launcher open. Saves: D:\Koppile\build\sandbox\aa0\save`.
+  The page is the old build's game folder's saves (the ones the engine plays with --game); a sandboxed test run's
+  saves aren't on it.
+- **Remap buttons** (`input.c` input_remap_*, `menu.cpp` remap_page / remap_event): Keyboard... lists the 25 targets
+  (A..Minus, the D-pad, MoveUp.., CamUp.., AimCenter) with their keys; choosing one waits for a key, mouse button or
+  wheel (the new key goes first, the others stay); Controller... lists the 16 buttons and waits for a pad button or
+  trigger (with gamepad_layout=label the face buttons are swapped back, since read_pad swaps before the map). Escape
+  or 6 s cancels; key releases still reach ImGui (else Enter would stick). Reset to defaults asks twice ("Press
+  again") and writes the old build's [Keys] defaults and pad_<button> = the same button. Proof (`menutest.ps1`,
+  scratch `build/tmp/remap.ini`): A became `G, MouseLeft, Enter` in the file and on the page; Escape left B as it
+  was with the menu open; Back returned; Reset wrote all 25 + 16 keys. **Not proven:** the Controller page with a
+  real pad (none on this PC; SDL pad events can't be faked by KOPPILE_TEST_PAD); the owner should try it once.
+- Fixed on the way: "Controller..." / "Keyboard..." / "Unlock for this file..." drew "?" (the menu font has no
+  U+2026); they use three dots now.
+
+Not done tonight and why: the rest of the list needs game research (HUD objects, text speed, Pikmin slots, fruit /
+heads / colours, voice pitch at the sound's source rather than all audio) or new render work (bloom / shadow /
+draw-distance passes found in the NVN stream, render targets at a scale). Squeaky voices was not done as a pitch of
+all audio in audout.c: that would raise music and effects too, not the voices, so it would be a different setting.
+Step 3's full settings test and the two "Visual check" items (title blur flicker, the Formidable Oak patch) are
+still open.
 
 ## M7 prep
 

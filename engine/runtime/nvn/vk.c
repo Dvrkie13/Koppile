@@ -138,6 +138,24 @@ static void image_barrier(VkImage img, VkImageAspectFlags aspect, VkImageLayout 
 static void dedupe_reset(void);
 static int g_dyn_ok;
 
+// Images replaced by fit_scale, destroyed once every command buffer that could use them has finished (FRAMES + 1
+// command buffers later)
+typedef struct TexView { struct TexView *next; uint32_t key[6]; VkImageView v; } TexView;
+typedef struct { VkImage img; VkDeviceMemory mem; TexView *views; uint64_t at; } Grave;
+static Grave g_grave[256];
+static int g_ngrave;
+static uint64_t g_opens;
+static void grave_sweep(void) {
+    g_opens++;
+    for (int i = 0; i < g_ngrave; i++) {
+        if (g_opens < g_grave[i].at + FRAMES + 1) continue;
+        for (TexView *v = g_grave[i].views, *n; v; v = n) n = v->next, vkDestroyImageView(V->dev, v->v, NULL), free(v);
+        vkDestroyImage(V->dev, g_grave[i].img, NULL);
+        vkFreeMemory(V->dev, g_grave[i].mem, NULL);
+        g_grave[i--] = g_grave[--g_ngrave];
+    }
+}
+
 // the frame's command buffer, begun on first use (waits for the frame that last used these resources)
 static VkCommandBuffer cmd(void) {
     Frame *f = &fr[cur];
@@ -147,6 +165,7 @@ static VkCommandBuffer cmd(void) {
         g_fence_ms += now_ms() - t0;
         g_wait_total_ms += now_ms() - t0;
         VKC(vkResetFences(V->dev, 1, &f->fence));
+        grave_sweep();
         if (g_tsq && f->timed) {                               // (the fence is signalled: both timestamps are written)
             uint64_t ts[2];
             if (vkGetQueryPoolResults(V->dev, g_tsq, (uint32_t)(f - fr) * 2, 2, sizeof ts, ts, 8, VK_QUERY_RESULT_64_BIT) == VK_SUCCESS) {
@@ -452,7 +471,6 @@ static VkStencilOp stencil_op(uint32_t o) {
 }
 
 // ================================================================== textures
-typedef struct TexView { struct TexView *next; uint32_t key[6]; VkImageView v; } TexView;
 typedef struct {
     VkImage img;
     VkDeviceMemory mem;
@@ -461,6 +479,7 @@ typedef struct {
     uint32_t w, h, d, layers, levels, samples;
     int is3d, cube, uploaded, gpu;   // gpu: the GPU wrote it (never uploaded from guest memory again)
     int pack;                        // a texture pack's PNG (texpack.c): never uploaded from guest memory
+    float sc;                        // render scale: the image is the game's size times sc (fit_scale)
     TexView *views;
 } TexBk;
 
@@ -475,6 +494,7 @@ static TexBk *make_image(uint32_t nvnfmt, VkFormat vf, uint32_t target, uint32_t
     b->w = w ? w : 1; b->h = h ? h : 1; b->d = d ? d : 1; b->layers = layers ? layers : 1;
     b->levels = levels ? levels : 1; b->samples = samples > 1 ? samples : 1;
     b->is3d = target == 2;
+    b->sc = 1;
     b->cube = (target == 8 || target == 9) && b->layers % 6 == 0 && b->w == b->h;
     VkFormatFeatureFlags ff = fmt_features(vf);
     VkImageUsageFlags usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
@@ -892,6 +912,58 @@ static void state_defaults(void) {
     st.st_wmask[0] = st.st_wmask[1] = st.st_vmask[0] = st.st_vmask[1] = 0xFF;
 }
 
+// ================================================================== render scale
+// [Graphics] render_scale (1, 1.5, 2, 3, 4 or window: the window's height / 720) draws the game's screen-shaped render
+// targets (2D, 16:9 within 4%: 1280x720 down to its 20x11 luminance chain) that many times larger; shadows=high draws
+// the sun's shadow map (the only 1024x2048 DEPTH16 target in the Story area and Mission 1) twice as large. An image
+// becomes scaled when the game first renders into it (fit_scale; it starts at the game's size). The translated
+// shaders read fragment positions, texel fetches and size queries in the game's units through the rscale table
+// (rscale_table). shortcut: constant texel offsets (textureOffset) stay in the larger image's texels, so a blur or PCF
+// tap reaches 1/sc as far; scaling the offsets needs integer scales; upgrade if a scaled blur looks too sharp.
+static float g_rs = 1, g_shadow_sc = 1;
+static int g_rs_window;
+static uint32_t g_win_h = 720;
+static float rs_now(void) {
+    if (!g_rs_window) return g_rs;
+    float s = (float)g_win_h / 720.0f;
+    return s < 1 ? 1 : s > 4 ? 4 : s;
+}
+static float want_scale(const NvnTexture *t) {
+    if ((t->target != 1 && t->target != 4) || t->samples > 1) return 1;
+    if (g_shadow_sc > 1 && t->format == 0x32 && t->width == 1024 && t->height == 2048) return g_shadow_sc;
+    float s = rs_now();
+    long d = (long)t->width * 9 - (long)t->height * 16;
+    if (s > 1 && t->width >= 16 && labs(d) <= (long)t->width * 9 / 25) return s;
+    return 1;
+}
+static uint32_t scaled(uint32_t n, float s) { return s == 1 ? n : (uint32_t)ceilf((float)n * s); }
+// a render target's image at the wanted scale: a new image (the old one's colour blitted in, so a setting change
+// keeps the picture), the old one destroyed when no frame uses it
+static void fit_scale(NvnTexture *t) {
+    TexBk *b = tex_bk(t);
+    if (!b || b->pack) return;
+    float s = want_scale(t);
+    if (b->sc == s || g_ngrave == 256) return;
+    TexBk *n = make_image(t->format, b->fmt, t->target, scaled(t->width, s), scaled(t->height, s), t->layout.depth,
+                          t->layout.layers, b->levels, t->samples);
+    if (!n) return;
+    if (b->aspect == VK_IMAGE_ASPECT_COLOR_BIT && b->samples == 1) {
+        if (!b->uploaded && !b->gpu && t->pool && t->pool->storage) upload(t, b);   // (as target_view would)
+        for (uint32_t l = 0; l < b->levels && l < n->levels; l++) {
+            int32_t sw = (int32_t)(b->w >> l), sh = (int32_t)(b->h >> l), dw = (int32_t)(n->w >> l), dh = (int32_t)(n->h >> l);
+            VkImageBlit bl = {{b->aspect, l, 0, b->layers}, {{0, 0, 0}, {sw ? sw : 1, sh ? sh : 1, 1}},
+                              {b->aspect, l, 0, b->layers}, {{0, 0, 0}, {dw ? dw : 1, dh ? dh : 1, 1}}};
+            vkCmdBlitImage(cmd(), b->img, VK_IMAGE_LAYOUT_GENERAL, n->img, VK_IMAGE_LAYOUT_GENERAL, 1, &bl, VK_FILTER_LINEAR);
+        }
+        barrier_all();
+    }
+    g_grave[g_ngrave++] = (Grave){b->img, b->mem, b->views, g_opens};
+    b->img = n->img, b->mem = n->mem, b->w = n->w, b->h = n->h, b->views = NULL, b->sc = s, b->gpu = b->uploaded = 1;
+    free(n);
+    static int nlog;
+    if (nlog++ < 64) LOG("[vk] render target %ux%u fmt %#x drawn at %gx: %ux%u\n", t->width, t->height, t->format, s, b->w, b->h);
+}
+
 // ================================================================== render passes
 static struct {
     int active;
@@ -899,6 +971,7 @@ static struct {
     VkFormat color[8], depth, stencil;
     uint32_t ncolor, samples;
     TexBk *cb[8], *db;
+    float sc;                  // the attachments' render scale
 } pass;
 static uint64_t g_passes;
 
@@ -921,6 +994,7 @@ static int pass_begin(void) {
         ca[i].sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
         if (!st.color_t[i]) continue;
         TexBk *b;
+        fit_scale(st.color_t[i]);
         VkImageView v = target_view(st.color_t[i], st.has_cview[i] ? &st.cview[i] : NULL, &b);
         if (!v) continue;
         uint32_t lv = st.has_cview[i] && (st.cview[i].setmask & 1) ? st.cview[i].base_level : 0;
@@ -939,8 +1013,11 @@ static int pass_begin(void) {
         if (bh < h) h = bh ? bh : 1;
         any = 1;
     }
+    pass.sc = 0;
+    for (int i = 0; i < st.ncolor; i++) if (pass.cb[i] && st.color_t[i] && st.color_t[i]->backend == pass.cb[i]) { pass.sc = pass.cb[i]->sc; break; }
     if (st.depth_t) {
         TexBk *b;
+        fit_scale(st.depth_t);
         VkImageView v = target_view(st.depth_t, st.has_dview ? &st.dview : NULL, &b);
         if (v) {
             uint32_t lv = st.has_dview && (st.dview.setmask & 1) ? st.dview.base_level : 0;
@@ -951,12 +1028,18 @@ static int pass_begin(void) {
             if (b->aspect & VK_IMAGE_ASPECT_STENCIL_BIT) { sa = a; pass.stencil = b->fmt; }
             pass.db = b;
             pass.samples = b->samples;
+            if (!pass.sc) pass.sc = b->sc;
+            else if (b->sc != pass.sc) {
+                static int nlog;
+                if (nlog++ < 8) LOG("[vk] a pass's targets at different scales (%g, %g)\n", pass.sc, b->sc);
+            }
             if ((b->w >> lv) < w) w = (b->w >> lv) ? b->w >> lv : 1;
             if ((b->h >> lv) < h) h = (b->h >> lv) ? b->h >> lv : 1;
             any = 1;
         }
     }
     if (!any) return 0;
+    if (!pass.sc) pass.sc = 1;
     pass.ext = (VkExtent2D){w, h};
     pass.ncolor = (uint32_t)st.ncolor;
     VkRenderingInfo ri = {.sType = VK_STRUCTURE_TYPE_RENDERING_INFO, .renderArea = {{0, 0}, {w, h}}, .layerCount = 1,
@@ -971,6 +1054,11 @@ static int pass_begin(void) {
 // the scissor rectangle inside the pass
 static VkRect2D scissor_rect(void) {
     int64_t x0 = st.sc[0], y0 = st.sc[1], x1 = x0 + (int64_t)st.sc[2], y1 = y0 + (int64_t)st.sc[3];
+    if (pass.sc != 1 && pass.sc > 0) {   // (render scale: the game's pixels -> the image's)
+        float k = pass.sc;
+        x0 = (int64_t)floorf((float)x0 * k), y0 = (int64_t)floorf((float)y0 * k);
+        x1 = x1 >= 0x7FFFFFFF ? x1 : (int64_t)ceilf((float)x1 * k), y1 = y1 >= 0x7FFFFFFF ? y1 : (int64_t)ceilf((float)y1 * k);
+    }
     if (x0 < 0) x0 = 0;
     if (y0 < 0) y0 = 0;
     if (x1 > pass.ext.width) x1 = pass.ext.width;
@@ -1464,11 +1552,8 @@ static VkDescriptorSet stage_set(Prog *pr, int stage, ShMod *m) {
         w[nw++] = (VkWriteDescriptorSet){.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = set, .dstBinding = GMEM_BUFFER_INDEX,
                                          .descriptorCount = 1, .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .pBufferInfo = &bi[nb++]};
     }
-    if (si->uses_rscale) {
-        bi[nb] = (VkDescriptorBufferInfo){g_rscale.buf, 0, VK_WHOLE_SIZE};
-        w[nw++] = (VkWriteDescriptorSet){.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = set, .dstBinding = 18,
-                                         .descriptorCount = 1, .descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, .pBufferInfo = &bi[nb++]};
-    }
+    float tscale[64];   // each texture's render scale (the rscale table, after the textures)
+    for (int i = 0; i < 64; i++) tscale[i] = 1;
     for (int i = 0; i < si->ntex && ni < 64; i++) {
         const ShaderTexture *t = &si->tex[i];
         int slot = ((int)t->handle_offset - 0x20) / 8;
@@ -1479,6 +1564,7 @@ static VkDescriptorSet stage_set(Prog *pr, int stage, ShMod *m) {
         if (h && st.tpool && tic < (uint32_t)st.tpool->count) {
             NvnTexEntry *e = &((NvnTexEntry *)st.tpool->entries)[tic];
             if (e->tex) view = sample_view(e->tex, e->has_view ? &e->view : NULL, t->type);
+            if (view && e->tex->backend) tscale[i] = ((TexBk *)e->tex->backend)->sc;
             static int log3d = -1;                             // KOPPILE_VK_LOG_3D=1: every 3D lookup's texture, once a present
             if (log3d < 0) log3d = getenv("KOPPILE_VK_LOG_3D") != NULL;
             static uint64_t said_frame, said_addr;
@@ -1522,6 +1608,25 @@ static VkDescriptorSet stage_set(Prog *pr, int stage, ShMod *m) {
         ii[ni] = (VkDescriptorImageInfo){smp, view, VK_IMAGE_LAYOUT_GENERAL};
         w[nw++] = (VkWriteDescriptorSet){.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = set, .dstBinding = 32u + (uint32_t)i,
                                          .descriptorCount = 1, .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .pImageInfo = &ii[ni++]};
+    }
+    if (si->uses_rscale) {
+        // all ones unless a target or a sampled texture is drawn larger (render scale): then this draw's own table,
+        // rscale[0] the target (fragment positions), rscale[1 + i] texture i (texel fetches, size queries)
+        int any = pass.sc != 1 && pass.sc > 0;
+        for (int i = 0; i < si->ntex && i < 64 && !any; i++) any = tscale[i] != 1;
+        bi[nb] = (VkDescriptorBufferInfo){g_rscale.buf, 0, VK_WHOLE_SIZE};
+        float *tb;
+        VkDeviceSize o = any ? ring_alloc(66 * 16, 256, (void **)&tb) : UINT64_MAX;
+        if (o != UINT64_MAX) {
+            float k = pass.sc > 0 ? pass.sc : 1;
+            for (int i = 0; i < 66; i++) tb[i * 4] = tb[i * 4 + 1] = 1, tb[i * 4 + 2] = tb[i * 4 + 3] = i ? 1 : 0;
+            tb[0] = tb[1] = k;
+            for (int i = 0; i < si->ntex && i < 64; i++) tb[(1 + i) * 4] = tb[(1 + i) * 4 + 1] = tscale[i];
+            tb[65 * 4] = tb[65 * 4 + 1] = tb[65 * 4 + 2] = tb[65 * 4 + 3] = 0;
+            bi[nb] = (VkDescriptorBufferInfo){fr[cur].ring.buf, o, 66 * 16};
+        }
+        w[nw++] = (VkWriteDescriptorSet){.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = set, .dstBinding = 18,
+                                         .descriptorCount = 1, .descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, .pBufferInfo = &bi[nb++]};
     }
     vkUpdateDescriptorSets(V->dev, nw, w, 0, NULL);
     return set;
@@ -1757,7 +1862,8 @@ static void draw(uint32_t mode, int itype, uint32_t first, uint32_t count, uint6
     VkDeviceSize zoff = 0;
     if (!g_dyn_ok) vkCmdBindVertexBuffers(cb, ZERO_BINDING, 1, &g_zero.buf, &zoff);   // (the same for every draw)
     // dynamic state
-    float vx = st.vp[0], vy = st.vp[1], vw = st.vp[2], vh = st.vp[3];
+    float ks = pass.sc > 0 ? pass.sc : 1;
+    float vx = st.vp[0] * ks, vy = st.vp[1] * ks, vw = st.vp[2] * ks, vh = st.vp[3] * ks;
     if (vw <= 0) vw = (float)pass.ext.width;
     if (vh == 0) vh = (float)pass.ext.height;
     VkViewport vpt = {vx, vy + vh, vw, -vh, fminf(fmaxf(st.dr[0], 0), 1), fminf(fmaxf(st.dr[1], 0), 1)};
@@ -1994,6 +2100,8 @@ static void copy_tex_tex(const TexRef *s, const TexRef *d, uint32_t flags, int d
     ref_sub(d, db, &dlv, &dly);
     int32_t sx = s->region[0], sy = s->region[1], sw = s->region[3], sh = s->region[4];
     int32_t dx = d->region[0], dy = d->region[1], dw = d->region[3], dh = d->region[4];
+    if (sb->sc != 1) sx = (int32_t)(sx * sb->sc), sy = (int32_t)(sy * sb->sc), sw = (int32_t)ceilf(sw * sb->sc), sh = (int32_t)ceilf(sh * sb->sc);
+    if (db->sc != 1) dx = (int32_t)(dx * db->sc), dy = (int32_t)(dy * db->sc), dw = (int32_t)ceilf(dw * db->sc), dh = (int32_t)ceilf(dh * db->sc);
     if (downsample || (!sw && !sh)) { sx = sy = 0; sw = (int32_t)(sb->w >> slv); sh = (int32_t)(sb->h >> slv); }
     if (downsample || (!dw && !dh)) { dx = dy = 0; dw = (int32_t)(db->w >> dlv); dh = (int32_t)(db->h >> dlv); }
     VkImageAspectFlags sa = sb->aspect, da = db->aspect;
@@ -2028,6 +2136,11 @@ static void copy_buf_tex(const CmdRec *r) {
     ref_sub(d, b, &lv, &ly);
     uint32_t w = (uint32_t)d->region[3], h = (uint32_t)d->region[4], dd = d->region[5] > 0 ? (uint32_t)d->region[5] : 1;
     if (!w || !h) return;
+    if (b->sc != 1) {   // shortcut: CPU texels into a render-scaled image are dropped; blit from a staging image if one shows up
+        static int nlog;
+        if (nlog++ < 4) LOG("[vk] a copy into a render-scaled %ux%u image skipped\n", t->width, t->height);
+        return;
+    }
     uint32_t wb = (w + fi->bw - 1) / fi->bw, hb = (h + fi->bh - 1) / fi->bh;
     uint32_t row = g_copy_stride[0] ? g_copy_stride[0] : wb * fi->bpb;
     uint32_t img = g_copy_stride[1] ? g_copy_stride[1] : row * hb;
@@ -2501,6 +2614,11 @@ static void display_settings(void) {
     g_bright = g_bright < 0 ? 0 : g_bright > 100 ? 100 : g_bright;
     int was = g_fxaa;
     g_fxaa = ini_get("aa", v, sizeof v) && !_stricmp(v, "fxaa");
+    if (!ini_get("render_scale", v, sizeof v)) v[0] = 0;
+    float rs = v[0] ? (float)atof(v) : 1;
+    g_rs_window = !_stricmp(v, "window");
+    g_rs = rs < 1 ? 1 : rs > 4 ? 4 : rs;
+    g_shadow_sc = ini_get("shadows", v, sizeof v) && !_stricmp(v, "high") ? 2 : 1;
     if (was != g_fxaa) LOG("[vk] anti-aliasing: %s\n", g_fxaa ? "FXAA" : "off");
 }
 
@@ -2686,6 +2804,7 @@ void render_present(NvnTexture *tex) {
     GfxTarget tg;
     double ta0 = now_ms();
     int idx = gfx_acquire(f->acquired, &tg), shot = 0, shot_ui = 0;
+    if (idx >= 0 && tg.height) g_win_h = tg.height;
     GfxTarget shot_tg = {0};
     g_acquire_ms += now_ms() - ta0;
     g_wait_total_ms += now_ms() - ta0;

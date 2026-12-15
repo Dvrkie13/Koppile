@@ -173,13 +173,15 @@ static const Row DISPLAY_ROWS[] = {
 };
 static const Row GRAPHICS_ROWS[] = {
     Head("Resolution"),
-    Soon(Seg("Render scale", "Graphics", "render_scale", "1", "1x|1.5x|2x|3x|4x|Window", "1|1.5|2|3|4|window")),
+    Seg("Render scale", "Graphics", "render_scale", "1", "1x|1.5x|2x|3x|4x|Window", "1|1.5|2|3|4|window",
+        "the 3D and HUD drawn this many times larger, then fitted to the window; window = the window's height / 720"),
     // (SMAA / MSAA not offered: no such pass yet, and the game's own render targets aren't multisampled)
     Sel("Anti-aliasing", "Graphics", "aa", "off", "Off|FXAA", "off|fxaa", "off, or fxaa: edges smoothed in the finished image"),
     Sel("Texture filtering", "Graphics", "tex_filter", "default",
              "Default|Anisotropic 2x|Anisotropic 4x|Anisotropic 8x|Anisotropic 16x", "default|af2|af4|af8|af16"),
     Head("Quality"),
-    Soon(Seg("Shadow quality", "Graphics", "shadows", "default", "Default|High", "default|high")),
+    Seg("Shadow quality", "Graphics", "shadows", "default", "Default|High", "default|high",
+        "high = the sun's shadow map drawn at twice the size"),
     Soon(Seg("Draw distance", "Graphics", "draw_distance", "default", "Default|Extended", "default|extended")),
     Tog("Depth of field", "Picture", "depth_of_field", "1"),
     Tog("Bloom", "Graphics", "bloom", "1", "0 = no glow around bright light (the game's bloom pass is skipped)"),
@@ -288,7 +290,8 @@ static void put(const Row &r, const char *v) {
     if (!strcmp(r.section, "Cheats") && strcmp(v, r.def)) ach_casual("cheats");   // unlocks stop counting as Ranked
     if (!strcmp(k, "fullscreen") || !strcmp(k, "window_size") || !strcmp(k, "monitor")) gfx_display_changed(-1);
     else if (!strcmp(k, "vsync")) gfx_vsync_changed();
-    else if (!strcmp(k, "aspect") || !strcmp(k, "brightness") || !strcmp(k, "aa")) render_display_changed();
+    else if (!strcmp(k, "aspect") || !strcmp(k, "brightness") || !strcmp(k, "aa") || !strcmp(k, "render_scale") ||
+             !strcmp(k, "shadows")) render_display_changed();
     else input_setting(k, v), gameopts_setting(k, v);
     rt_log("[menu] %s=%s\n", k, v);
 }

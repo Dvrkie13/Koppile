@@ -1408,6 +1408,8 @@ The engine-side rows first (no game research needed). Wired now:
 | Cheats | Unlock all areas / missions (asks twice, backs up the saves) | - (game memory; saved by the game) | now |
 | Gameplay | Show timer / Show radar / Show squad count | [Gameplay] show_timer / show_radar / show_squad = 1 / 0 | now |
 | Graphics | Bloom | [Graphics] bloom = 1 / 0 | now |
+| Graphics | Render scale: 1x / 1.5x / 2x / 3x / 4x / Window | [Graphics] render_scale = 1 / 1.5 / 2 / 3 / 4 / window | now |
+| Graphics | Shadow quality: Default / High | [Graphics] shadows = default / high | now |
 
 - **Anti-aliasing** (`vk.c` bright_pass, now "the present pass"): with aa=fxaa the game's image goes through a small
   FXAA (luma contrast, edge direction, a short search along the edge; written here from Lottes' idea, no copied code)
@@ -1517,6 +1519,32 @@ The engine-side rows first (no game research needed). Wired now:
   soft glow and end sharply (`build/tmp/blm_crop.png`, local). Research aid added: `KOPPILE_GAMEOPTS_HASH=<hex>` logs
   every word equal to it in writable memory (skipping AAMP file entries) with 8 words each side, every 10 s with
   `KOPPILE_GAMEOPTS_LOG=1`; the same trick can reach depth of field's or other filters' agl parameters.
+
+- **Render scale and Shadow quality** (`vk.c` "render scale": want_scale, fit_scale, the rscale table in stage_set):
+  the translator from LAS Recomp already reads fragment positions (`rscale[0]`), texel fetches and size queries
+  (`rscale[1 + slot]`) through a scale table that was all ones. Now: a render target is drawn `sc` times larger
+  (`TexBk.sc`) when the game first renders into it at a setting that wants it (images start at the game's size; a
+  setting change re-makes them on the next pass, the old colour blitted in, the old image destroyed FRAMES + 1
+  command buffers later: the engine's first image destruction). Which: render_scale scales 2D targets that are 16:9
+  within 4% (1280x720, 854x480 (the Story area's 3D), 640x360 ... the 20x11 luminance chain; found by logging every
+  target in the Story area: the 512x512 / 256x256 / cube / 1x1 targets stay); shadows=high scales the 1024x2048
+  DEPTH16 target (the sun's shadow map, the only one of that shape) to 2048x4096. Viewports and scissors are scaled
+  by the pass's scale, copies' explicit regions by each image's; a draw whose target or textures are scaled gets its
+  own table from the frame ring (rscale[0] = (sc, sc, 0, 0)). `window` = the window's height / 720.
+  Proof (day-35 Story sandbox copies, scratch inis `build/tmp/rs2.ini`, `rs4.ini`, `shh.ini`, `rs15.ini`, shots local):
+  2x: the targets log `drawn at 2x` (1280x720 -> 2560x1440, 854x480 -> 1708x960, ...), no pass with mixed scales, the
+  F3 shot at present 4500 matches 1x in layout, HUD, bloom and lighting, and the ship's outline and panel lines lose
+  their stair steps (`build/tmp/rs_crop.png`); 4x (5120x2880) still 30 a second here, no GPU waiting; Mission 1 at
+  1.5x with Motion smoothing at 60: right picture and HUD, 601 images in 10 s; the title menu's blurred background
+  right at 1.5x. Live through the F1 menu (`menutest.ps1`: F1, E, Down, Up, Right, Right): `[menu] render_scale=1.5`,
+  `=2`, the ini written, and after closing the targets re-made at 2x mid-game with the picture right (`rsm_2.png`).
+  Shadows high: the map made at 2048x4096; shadows sit where they did, same shapes; the gain is small in shots (the
+  game softens its shadows), so it isn't proven to look better, only to work. **Not done:** constant texel offsets
+  (textureOffset) stay in the larger image's texels (blurs reach 1/sc as far: no visible harm seen); CPU copies into
+  a scaled image are skipped with a log line (none seen); `window` not tried on a window taller than 720.
+  Checked on the way: the all-ones table puts 1 in `rscale[0].zw`, which the shaders subtract from fragment positions
+  (a pixel up-left by the formula); alternating it 1 / 0 every present in one run moved nothing (best alignment 0,0
+  between neighbouring shots), so it was left as is.
 
 Not done tonight and why: the rest of the list needs game research (text speed, Pikmin slots, fruit /
 heads / colours, voice pitch at the sound's source rather than all audio) or new render work (bloom / shadow /

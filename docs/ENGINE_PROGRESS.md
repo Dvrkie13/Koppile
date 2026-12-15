@@ -1304,6 +1304,27 @@ pairing, **300 of 302** dumped images had a garbled logo (every in-between). The
   144 runs showed 61 / 120 and 31 / 144 in red: the overlay's colours are right; reaching 144 is not part of this.
 - "Include overlay in screenshots" is still Coming soon: unchanged.
 
+### Visual check (2026-12-14)
+
+The engine's own images (`KOPPILE_VK_DUMP`, local in `build/tmp/vis/`; no screen capture): the title (300 presents
+at 30 FPS, 300 with smoothing at 60), the menus and mission select, Mission 1 walking and turning (30 and 60), the
+Story day-35 save at the Formidable Oak, the mission's start animation (200 presents at 60).
+
+- **Bug: near-camera blur flickers on the title.** Foreground objects (the fern at the right edge, a winged Pikmin
+  flying past the logo) are sharp in most frames and blurred in single ones, then sharp again: presents 910, 967, 988,
+  1024, 1066, 1086, 1113, 1176 at 30 FPS with smoothing off (every 1 to 2 s), and 2013 with smoothing at 60. In 1086
+  the Pikmin is a washed-out green blur with a hard edge, between two sharp frames. It looks like depth of field
+  applied in some frames and not others; which of the two is the game's intended look needs a reference (the classic
+  build or hardware). The blurred objects sit where their motion puts them, so it is that frame's picture, not an
+  old one; but it was seen in dumps, not yet on screen (the pink frames were a dump-reader fault once).
+- **Suspect: a blue-purple patch on the ground** near the Onion at the Formidable Oak (day-35 save, presents 4500 and
+  5000, not in 4560): soft-edged and tinted where a shadow would be grey. It may be the game's own (rain, the Onion's
+  light); compare with the classic build at the same spot.
+- Re-checked, fine: the title logo (0 scrambled frames in 300 with smoothing at 60), the green flash (0 in 300 at 30),
+  Mission 1 and the Story area (no missing or broken objects, HUD right, no skipped draws or failed shaders in the
+  logs), the "Ready..." letters (they fly in on purpose), the Onion turning blue (it is multi-coloured and turns).
+- Not covered: the F1 menu (opening it needs a key press, and the screen was in use), the new game's first area.
+
 ## M7 prep
 
 ### M7 prep: the engine built on the player's PC (2026-12-14)

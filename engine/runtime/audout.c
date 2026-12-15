@@ -90,6 +90,7 @@ static void out_dispatch(IpcCtx *x) {
     case 5: case 8: {                                        // GetReleasedAudioOutBuffers(Auto) -> count
         IpcBuf *b = out_buf(x);
         uint32_t cap = b ? b->size / 8 : 0, n = 0;
+        if (b) memset(rt_mem + b->addr, 0, b->size);         // (the SDK takes entry 0 without the count: 0 = none)
         AcquireSRWLockExclusive(&o->lock);
         while (n < cap && n < (uint32_t)o->nrel) { memcpy(rt_mem + b->addr + n * 8, &o->released[n], 8); n++; }
         memmove(o->released, o->released + n, sizeof o->released[0] * (size_t)(o->nrel - (int)n));

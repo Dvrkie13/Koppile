@@ -1426,6 +1426,7 @@ The engine-side rows first (no game research needed). Wired now:
 | Graphics | Render scale: 1x / 1.5x / 2x / 3x / 4x / Window | [Graphics] render_scale = 1 / 1.5 / 2 / 3 / 4 / window | now |
 | Graphics | Shadow quality: Default / High | [Graphics] shadows = default / high | now |
 | Silly | Squeaky voices | [Silly] squeaky = 0 / 1 | now |
+| Gameplay | Subtitles | [Gameplay] subtitles = 1 / 0 | now |
 
 - **Anti-aliasing** (`vk.c` bright_pass, now "the present pass"): with aa=fxaa the game's image goes through a small
   FXAA (luma contrast, edge direction, a short search along the edge; written here from Lottes' idea, no copied code)
@@ -1580,6 +1581,19 @@ The engine-side rows first (no game research needed). Wired now:
   **Not proven:** how it sounds (the music hides the lines in a spectrogram; needs the owner's ears), Pikmin and
   captain voices in play (this route has none: no whistle or throw scripted), and the menu toggle (the same live
   path as the other Silly rows).
+
+- **Subtitles** (`gameopts.c` HUD table, bit 3 of the same Pane::Draw wrapper): movie captions are GameMovie.bflyt
+  `TextBox_00 / 01` under `Null_00`, cutscene lines MessageDemo_01.bflyt `Pa_Text_00..02` under `N_Text_00` (romfs
+  lyt/common.szs). The holders can't be used: `N_Text_00` / `Null_00` under RootPane are also the fruit-collect,
+  captain-down, Bingo chance-time and staff-roll text (`build/tmp/research/allpanes.py` lists every layout's pane
+  and parent in romfs lyt/; a first try with the holders was caught by it). The draw filter now also looks at panes
+  starting with T. Live. Proof (new game on copies of the `ach_new` save, `sub0` / `sub1`, scratch inis
+  `build/tmp/sub0.ini` / `sub1.ini`, F3 shots every 60 presents over the opening, local): on, the opening movie
+  carries its lines ("Galactic date: 20XX.", "The planet's name: Koppai.", ... "which they name PNF-404."); off,
+  the same frames have none and are otherwise the same (`[gameopts] HUD parts shown 7, 7390 pane draws skipped`).
+  Left alone on purpose: the story's dialogue window ("Ugh... What happened?", waits for A) is the game's message
+  box, not a subtitle. **Not seen:** a MessageDemo_01 line (none on this route), the epilogue's CaptionWindow_00
+  (not covered: its TextBox_00 under RootPane is the staff roll's too) and the side-story movies.
 
 Not done tonight and why: the rest of the list needs game research (text speed, Pikmin slots, fruit /
 heads / colours, voice pitch at the sound's source rather than all audio) or new render work (bloom / shadow /

@@ -193,7 +193,7 @@ static const Row GRAPHICS_ROWS[] = {
 static const Row GAMEPLAY_ROWS[] = {
     Head("Text and language"),
     Soon(Seg("Text speed", "Gameplay", "text_speed", "normal", "Slow|Normal|Fast", "slow|normal|fast")),
-    Soon(Tog("Subtitles", "Gameplay", "subtitles", "1")),
+    Tog("Subtitles", "Gameplay", "subtitles", "1", "0 = no text under cutscenes and movies (their lines and captions)"),
     Sel("Language", "Gameplay", "language", "1",
         "English|Fran\xC3\xA7" "ais|Espa\xC3\xB1" "ol|Deutsch|Italiano|Nederlands|Japanese", "1|2|5|3|4|8|0",
         "the game's language, an index in the console's list (1 English); read at start"),

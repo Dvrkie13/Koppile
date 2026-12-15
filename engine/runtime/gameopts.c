@@ -24,7 +24,7 @@ static uint32_t g_base;
 static volatile float g_day = 1, g_walk = 1, g_pik = 1, g_cap = 1, g_enemy = 1, g_fruit = 1;
 static volatile int g_safe, g_lowg, g_dof = 1, g_carry, g_immortal, g_sprays, g_juice;
 static volatile int g_bloom = 1, g_squeaky;
-static volatile int g_hud = 7;   // HUD parts shown: bit 0 timer, 1 radar, 2 squad count
+static volatile int g_hud = 15;   // HUD parts shown: bit 0 timer, 1 radar, 2 squad count, 3 subtitles
 
 static uint32_t rd(uint32_t a) { uint32_t v; memcpy(&v, rt_mem + a, 4); return v; }
 static float rf(uint32_t a) { float f; memcpy(&f, rt_mem + a, 4); return f; }
@@ -59,6 +59,7 @@ void gameopts_setting(const char *k, const char *v) {
     else if (!strcmp(k, "show_timer")) g_hud = on(v) ? g_hud | 1 : g_hud & ~1;
     else if (!strcmp(k, "show_radar")) g_hud = on(v) ? g_hud | 2 : g_hud & ~2;
     else if (!strcmp(k, "show_squad")) g_hud = on(v) ? g_hud | 4 : g_hud & ~4;
+    else if (!strcmp(k, "subtitles")) g_hud = on(v) ? g_hud | 8 : g_hud & ~8;
     else if (!strcmp(k, "bloom")) g_bloom = on(v);
     else if (!strcmp(k, "squeaky")) g_squeaky = on(v);
 }
@@ -383,25 +384,33 @@ static void kills_hook(void) {
     }
 }
 
-// ---- HUD parts (Gameplay > Show timer / radar / squad count): the layouts' Pane::Draw (main+0xFDC708, virtual: slot
-// +0x50) wrapped; a pane named below, under the parent named, isn't drawn (its children neither). Pane: parent +0x0C,
-// flags +0x40 (bit 0 visible), name +0x88. Panes from romfs lyt/common.szs HUDCommon / HUD.bflyt, parts.szs PaPikChange.
+// ---- HUD parts (Gameplay > Show timer / radar / squad count, Subtitles): the layouts' Pane::Draw (main+0xFDC708,
+// virtual: slot +0x50) wrapped; a pane named below, under the parent named, isn't drawn (its children neither). Pane:
+// parent +0x0C, flags +0x40 (bit 0 visible), name +0x88. Panes from romfs lyt/common.szs HUDCommon / HUD /
+// MessageDemo_01 / GameMovie.bflyt, parts.szs PaPikChange.
 static const struct { const char *pane, *parent; int bit; } HUD[] = {
     {"Pa_SunMeter_00", "N_T_00", 1},      // Story: the sun's path across the day
     {"Pa_Timer_00", "N_RT_00", 1},        // Mission / Bingo: the time left (DRCmenu has one too: a parent of its own)
     {"Pa_MiniMap_00", "N_RDSplit_01", 2},
-    {"N_pikAll_00", "N_Born_01", 4}};     // squad / field counts (the Pikmin type to throw stays)
+    {"N_pikAll_00", "N_Born_01", 4},      // squad / field counts (the Pikmin type to throw stays)
+    // Subtitles: the parts, not their holders (N_Text_00 / Null_00 under RootPane are also fruit, captain-down,
+    // Bingo and staff roll text); these pairs are only in MessageDemo_01 (cutscene lines) and GameMovie (movie
+    // captions) of every layout in romfs lyt/ (and the unused MessageTest). The epilogue's CaptionWindow_00 isn't
+    // covered: its TextBox_00 under RootPane is the staff roll's too.
+    {"Pa_Text_00", "N_Text_00", 8}, {"Pa_Text_01", "N_Text_00", 8}, {"Pa_Text_02", "N_Text_00", 8},
+    {"TextBox_00", "Null_00", 8}, {"TextBox_01", "Null_00", 8}};
 static GuestFn g_draw;
+static volatile long g_hidden;   // (panes not drawn: the report)
 static int pane_is(uint32_t p, const char *n) { size_t l = strlen(n) + 1; return ok(p, 0xA0) && !memcmp(rt_mem + p + 0x88, n, l); }
 static void draw_wrap(Cpu *c) {
     uint32_t p = c->r[0];
-    if (g_hud != 7 && ok(p, 0xA0) && (rt_mem[p + 0x88] == 'P' || rt_mem[p + 0x88] == 'N'))
+    if (g_hud != 15 && ok(p, 0xA0) && (rt_mem[p + 0x88] == 'P' || rt_mem[p + 0x88] == 'N' || rt_mem[p + 0x88] == 'T'))
         for (size_t i = 0; i < sizeof HUD / sizeof *HUD; i++)
-            if (!(g_hud & HUD[i].bit) && pane_is(p, HUD[i].pane) && pane_is(rd(p + 0x0C), HUD[i].parent)) return;
+            if (!(g_hud & HUD[i].bit) && pane_is(p, HUD[i].pane) && pane_is(rd(p + 0x0C), HUD[i].parent)) { g_hidden++; return; }
     g_draw(c);
 }
 static void hud_hook(void) {
-    if (g_hud == 7 || g_draw) return;
+    if (g_hud == 15 || g_draw) return;
     uint32_t f = g_base + 0xFDC708u;
     if (!(g_draw = dispatch_lookup(f))) return;   // (set before the wrapper can run)
     dispatch_override(f, draw_wrap);
@@ -586,7 +595,7 @@ static DWORD WINAPI opts_thread(void *p) {
 
 static const char *const KEYS[] = {"day_length", "walk_speed", "pikmin_size", "captain_size", "enemy_size",
     "captains_safe", "fast_carry", "immortal_pikmin", "infinite_sprays", "infinite_juice", "low_gravity", "depth_of_field",
-    "giant_fruit", "show_timer", "show_radar", "show_squad", "bloom", "squeaky"};
+    "giant_fruit", "show_timer", "show_radar", "show_squad", "bloom", "squeaky", "subtitles"};
 void gameopts_start(uint32_t main_base) {
     g_base = main_base;
     g_classes = getenv("KOPPILE_GAMEOPTS_CLASSES") != NULL;
@@ -611,6 +620,7 @@ void gameopts_report(void) {
             (int)rd(m + 0x2F0), rt_mem[m + 0x2F8 + 0x8F9], rt_mem[m + 0x2F8 + 0x8FA], rt_mem[m + 0x38A0], rd(m + 0x38A4),
             rd(m + 0x38A8), rd(m + 0x38AC));
     extern volatile long g_sq_frames;
+    if (g_hud != 15) LOG("[gameopts] HUD parts shown %x, %ld pane draws skipped\n", g_hud, g_hidden);
     if (g_squeaky) LOG("[gameopts] squeaky voices: archive %08x, %ld voice frames pitched up\n", g_warc, g_sq_frames);
     for (int i = 0; i < g_nother; i++)
         LOG("[gameopts] other movers: class main+%#x x%d, scale %g\n", g_other[i].vt - g_base, g_other[i].n, g_other[i].scale);

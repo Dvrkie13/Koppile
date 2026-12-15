@@ -250,7 +250,7 @@ static const Row SILLY_ROWS[] = {
     Soon(Tog("Pikmin color shuffle", "Silly", "color_shuffle", "0")),
     Soon(Tog("Rainbow leaves", "Silly", "rainbow_leaves", "0")),
     Head("Just for fun"),
-    Soon(Tog("Giant fruit", "Silly", "giant_fruit", "0")),
+    Tog("Giant fruit", "Silly", "giant_fruit", "0", "1 = fruit drawn twice the size"),
     Soon(Tog("Big head mode", "Silly", "big_heads", "0")),
     Soon(Tog("Squeaky voices", "Silly", "squeaky", "0")),
     Tog("Low gravity throws", "Silly", "low_gravity", "0"),

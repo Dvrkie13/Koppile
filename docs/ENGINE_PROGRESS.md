@@ -1383,6 +1383,7 @@ The engine-side rows first (no game research needed). Wired now:
 | Controls | Remap buttons: Controller... / Keyboard... / Reset to defaults | [Keys], [Gamepad buttons] pad_* | now |
 | Graphics | Texture packs | [Graphics] texture_packs = 0 / 1 (dumps: texture_dump = 1) | next start |
 | Controls | Button prompts: Xbox / PlayStation / Nintendo / Keyboard | [Controls] button_prompts = xbox / ps / nintendo / keyboard | next start |
+| Silly | Giant fruit | [Silly] giant_fruit = 0 / 1 | now |
 
 - **Anti-aliasing** (`vk.c` bright_pass, now "the present pass"): with aa=fxaa the game's image goes through a small
   FXAA (luma contrast, edge direction, a short search along the edge; written here from Lottes' idea, no copied code)
@@ -1439,6 +1440,15 @@ The engine-side rows first (no game research needed). Wired now:
   "Title / Options" prompts in F3 shots: Xbox A + menu bars, PS cross + bars, RMB + Esc key caps; the Controls tab
   shows the row live (menutest window shot). **Not seen in the game:** the large sheet (not drawn on the title-to-
   Mission route; the same code and a checked grid) and the HUD's prompts in an area.
+
+- **Giant fruit** (`gameopts.c` is_fruit, the size rules' mover path): fruit have movers like creatures; their
+  owners are 24 sibling classes main+0x163DE58 .. 0x1648718, 0x6C0 apart. Found with `KOPPILE_GAMEOPTS_CLASSES=1`
+  (the report lists the owner classes of the other movers: 35 in Mission 1), then scaling halves of them in Mission 1
+  until the cherries' class (0x163DE58, 24 movers) was alone, then its siblings in the binary (117 of the first 120
+  virtual functions the same; nothing else above 116). Scale 2 (2.5 clipped more). Proof: Mission 1 F3 shots at
+  present 4200, off and on: the cherries and the lemon twice the size, Pikmin, captain, ship and plants unchanged;
+  28-86 fruit movers in the reports (the scan window varies). **Not seen:** Story (the day-35 area has no fruit left:
+  0 found) and Pikmin carrying a giant one (they hold the fruit's unscaled carry points, so they may stand inside it).
 
 Not done tonight and why: the rest of the list needs game research (HUD objects, text speed, Pikmin slots, fruit /
 heads / colours, voice pitch at the sound's source rather than all audio) or new render work (bloom / shadow /

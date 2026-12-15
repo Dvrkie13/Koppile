@@ -7,7 +7,7 @@
 // - Day clock: GameTimerMgr +228 minutes, +232 step a frame; only in Story (game data mode 0).
 // - Movers (class table main+0x16D7C44): scale +0x64/+0x68/+0x6C, speed +0x70, 0.3 at +0x7C and the frame step at
 //   +0x80; body +0x98, owner body+0x160. Pikmin and captains share the owner class main+0x16E3160 (captains walk at
-//   testPlayerSpeed); an enemy class's first function reads main+0x17473B4. Captain health owner+0x3A8, most +0x3AC.
+//   testPlayerSpeed); an enemy class's first function reads main+0x17473B4; fruit are 24 sibling classes (is_fruit). Captain health owner+0x3A8, most +0x3AC.
 // - Throws: the four path step constants halved. Pikmin deaths: the removal (manager +0x370, its function +0x34)
 //   wrapped; a removal asked by a deadly state is skipped and the Pikmin put back in its everyday state (main+0xC4E158).
 // - Game data (main+0x1EA24BC): +0x2F0 mode; spray counts; the juice fridge in SingleGameParams (+0x2F8 +0x15E8).
@@ -21,7 +21,7 @@
 int ui_open(void);
 
 static uint32_t g_base;
-static volatile float g_day = 1, g_walk = 1, g_pik = 1, g_cap = 1, g_enemy = 1;
+static volatile float g_day = 1, g_walk = 1, g_pik = 1, g_cap = 1, g_enemy = 1, g_fruit = 1;
 static volatile int g_safe, g_lowg, g_dof = 1, g_carry, g_immortal, g_sprays, g_juice;
 
 static uint32_t rd(uint32_t a) { uint32_t v; memcpy(&v, rt_mem + a, 4); return v; }
@@ -53,6 +53,7 @@ void gameopts_setting(const char *k, const char *v) {
     else if (!strcmp(k, "infinite_juice")) g_juice = on(v);
     else if (!strcmp(k, "low_gravity")) g_lowg = on(v);
     else if (!strcmp(k, "depth_of_field")) g_dof = on(v);
+    else if (!strcmp(k, "giant_fruit")) g_fruit = on(v) ? 2 : 1;
 }
 
 // ---- named values
@@ -173,7 +174,7 @@ static void day_scan(void) {
 }
 
 // ---- movers: sizes, captains' health, and the Pikmin for the removal wrapper
-enum { C_NONE, C_PIK, C_CAP, C_ENEMY };
+enum { C_NONE, C_PIK, C_CAP, C_ENEMY, C_FRUIT };
 typedef struct { uint32_t m, owner; int cls; float base, wrote; } Mov;
 #define MOVN 4096
 static Mov g_m[MOVN];
@@ -203,6 +204,12 @@ static int is_enemy(uint32_t vt) {
     if (n < 256) c[n].vt = vt, c[n].e = e, n++;
     return e;
 }
+// fruit: 24 sibling owner classes main+0x163DE58 .. 0x1648718, 0x6C0 apart (117 of their first 120 virtual functions
+// the same; found by scaling mover classes in Mission 1: the cherries' class, then its siblings in the binary)
+static int is_fruit(uint32_t vt) {
+    uint32_t o = vt - g_base - 0x163DE58u;
+    return o <= 23 * 0x6C0u && o % 0x6C0u == 0;
+}
 static int classify(uint32_t m, uint32_t *owner) {
     uint32_t b = rd(m + 0x98);
     if (!ok(b, 0x170)) return C_NONE;
@@ -212,6 +219,7 @@ static int classify(uint32_t m, uint32_t *owner) {
     if (!ok(vt, 16)) return C_NONE;
     *owner = ow;
     if (vt == g_base + 0x16E3160u) return is_cap(m) ? C_CAP : C_PIK;
+    if (is_fruit(vt)) return C_FRUIT;
     return is_enemy(vt) ? C_ENEMY : C_NONE;
 }
 static int mover_at(uint32_t m) {
@@ -219,12 +227,24 @@ static int mover_at(uint32_t m) {
     uint32_t dt = rd(m + 0x80);
     return dt == 0x3D088889u || dt == 0x3C888889u || dt == 0x3C088889u;          // (1/30, 1/60, 1/120)
 }
+// KOPPILE_GAMEOPTS_CLASSES=1 (research): the owner classes of movers that are none of the above, with a count and a
+// scale, in the report
+static struct { uint32_t vt; int n; float scale; } g_other[64];
+static int g_nother, g_classes = -1;
+static void other_note(uint32_t m) {
+    uint32_t b = rd(m + 0x98), ow = ok(b, 0x170) ? rd(b + 0x160) : 0, vt = ok(ow, 4) ? rd(ow) : 0;
+    int i = 0;
+    while (i < g_nother && g_other[i].vt != vt) i++;
+    if (i == g_nother) { if (g_nother == 64) return; g_other[g_nother++] = (typeof(g_other[0])){vt, 0, rf(m + 0x64)}; }
+    g_other[i].n++;
+}
 // every mover, in the writable memory where they were last time (the whole space when none)
 static double g_scan_ms;
 static void movers_find(void) {
     static Mov nw[MOVN];
     static int pass;
     int n = 0;
+    g_nother = 0;
     if (++pass % 10 == 0) g_lo = g_hi = 0;   // (now and then everywhere: creatures made away from the others)
     ULONGLONG t0 = GetTickCount64();
     uint32_t lo = g_lo ? g_lo : 0x10000000u, hi = g_hi ? g_hi : 0xF0000000u, l2 = ~0u, h2 = 0;
@@ -240,7 +260,7 @@ static void movers_find(void) {
                 int k = 0;
                 while (k < g_nm && g_m[k].m != m) k++;
                 int c = k < g_nm ? g_m[k].cls : classify(m, &ow);
-                if (c == C_NONE) continue;
+                if (c == C_NONE) { if (g_classes > 0) other_note(m); continue; }
                 nw[n++] = k < g_nm ? g_m[k] : (Mov){m, ow, c, 0, 0};
                 if (m < l2) l2 = m;
                 if (m > h2) h2 = m;
@@ -264,7 +284,7 @@ static void sizes_apply(void) {
             if (v->cls == C_PIK && is_cap(v->m)) v->cls = C_CAP;
             else if (v->cls == C_CAP && !is_cap(v->m)) v->cls = C_PIK;
         }
-        float k = v->cls == C_PIK ? g_pik : v->cls == C_CAP ? g_cap : g_enemy, want = v->base * k;
+        float k = v->cls == C_PIK ? g_pik : v->cls == C_CAP ? g_cap : v->cls == C_FRUIT ? g_fruit : g_enemy, want = v->base * k;
         if (k == 1 && v->wrote == 0) continue;
         if (cur != want) wf(v->m + 0x64, want), wf(v->m + 0x68, want), wf(v->m + 0x6C, want);
         v->wrote = k == 1 ? 0 : want;
@@ -408,7 +428,7 @@ static DWORD WINAPI opts_thread(void *p) {
         throws_scan();
         kills_hook();
         data_scan();
-        int sized = g_pik != 1 || g_cap != 1 || g_enemy != 1 || g_safe;
+        int sized = g_pik != 1 || g_cap != 1 || g_enemy != 1 || g_fruit != 1 || g_safe || g_classes > 0;
         if (sized || was) {
             if (GetTickCount64() - t > 1500) t = GetTickCount64(), movers_find();
             sizes_apply();
@@ -421,9 +441,11 @@ static DWORD WINAPI opts_thread(void *p) {
 }
 
 static const char *const KEYS[] = {"day_length", "walk_speed", "pikmin_size", "captain_size", "enemy_size",
-    "captains_safe", "fast_carry", "immortal_pikmin", "infinite_sprays", "infinite_juice", "low_gravity", "depth_of_field"};
+    "captains_safe", "fast_carry", "immortal_pikmin", "infinite_sprays", "infinite_juice", "low_gravity", "depth_of_field",
+    "giant_fruit"};
 void gameopts_start(uint32_t main_base) {
     g_base = main_base;
+    g_classes = getenv("KOPPILE_GAMEOPTS_CLASSES") != NULL;
     char v[32];
     for (size_t i = 0; i < sizeof KEYS / sizeof *KEYS; i++)
         if (ini_get(KEYS[i], v, sizeof v)) gameopts_setting(KEYS[i], v);
@@ -433,11 +455,13 @@ void gameopts_start(uint32_t main_base) {
 }
 // (KOPPILE_GAMEOPTS_LOG=1, every 10 s from the frame loop's thread: for tests)
 void gameopts_report(void) {
-    int c[4] = {0}, held = 0;
+    int c[5] = {0}, held = 0;
     for (int i = 0; i < g_nm; i++) c[g_m[i].cls]++;
     for (int i = 0; i < g_nv; i++) held += g_v[i].held;
     uint32_t t = timer_mgr(), m = rd(g_base + 0x1EA24BCu);
-    LOG("[gameopts] %d named values, %d changed; movers %d Pikmin, %d captains, %d enemies; day %g min, step %g; "
-        "sprays %d, Pikmin saved %ld; day check %d, a whole scan %.0f ms\n", g_nv, held, c[C_PIK], c[C_CAP], c[C_ENEMY], t ? rf(t + 228) : 0,
+    LOG("[gameopts] %d named values, %d changed; movers %d Pikmin, %d captains, %d enemies, %d fruit; day %g min, step %g; "
+        "sprays %d, Pikmin saved %ld; day check %d, a whole scan %.0f ms\n", g_nv, held, c[C_PIK], c[C_CAP], c[C_ENEMY], c[C_FRUIT], t ? rf(t + 228) : 0,
         t ? rf(t + 232) : 0, ok(m, 0x900) ? (int)rd(m + 0x880) : -1, g_saved, g_day_seen, g_scan_ms);
+    for (int i = 0; i < g_nother; i++)
+        LOG("[gameopts] other movers: class main+%#x x%d, scale %g\n", g_other[i].vt - g_base, g_other[i].n, g_other[i].scale);
 }

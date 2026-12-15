@@ -2436,11 +2436,11 @@ static void dump_write(const Ring *r, uint64_t no, uint32_t w, uint32_t h, int b
     free(px);
 }
 
-// Koppile.ini aspect (16:9: the game's shape with black bars; stretch: fills the window) and brightness (0..100, 50 =
-// as the game made it; the old build's keys), read again when the F1 menu changes one
+// Koppile.ini aspect (16:9: the game's shape with black bars; stretch: fills the window), brightness (0..100, 50 =
+// as the game made it; the old build's keys) and [Graphics] aa (off / fxaa), read again when the F1 menu changes one
 int ini_get(const char *key, char *out, size_t n);
 static volatile LONG g_disp_dirty = 1;
-static int g_stretch, g_bright = 50;
+static int g_stretch, g_bright = 50, g_fxaa;
 void render_display_changed(void) { g_disp_dirty = 1; }
 static void display_settings(void) {
     if (!InterlockedExchange(&g_disp_dirty, 0)) return;
@@ -2448,10 +2448,15 @@ static void display_settings(void) {
     g_stretch = ini_get("aspect", v, sizeof v) && !_stricmp(v, "stretch");
     g_bright = ini_get("brightness", v, sizeof v) ? atoi(v) : 50;
     g_bright = g_bright < 0 ? 0 : g_bright > 100 ? 100 : g_bright;
+    int was = g_fxaa;
+    g_fxaa = ini_get("aa", v, sizeof v) && !_stricmp(v, "fxaa");
+    if (was != g_fxaa) LOG("[vk] anti-aliasing: %s\n", g_fxaa ? "FXAA" : "off");
 }
 
-// Brightness other than 50: the game's image drawn into the window by a small pass instead of the blit, through the
-// old build's curve (hdr_out.frag: c^(2^(-0.8 b)), b = -1 darker .. 1 brighter; black and white stay where they are).
+// Brightness other than 50, or FXAA: the game's image drawn into the window by a small pass instead of the blit,
+// through the old build's curve (hdr_out.frag: c^(2^(-0.8 b)), b = -1 darker .. 1 brighter; black and white stay where
+// they are). FXAA: edges found by luma contrast in the game's image, blended across them (Lottes' FXAA idea, a short
+// edge search; written here). It sees the finished image, so the game's HUD is smoothed too (as every FXAA injector).
 // 0 = it couldn't be made (no shader compiler): the plain blit, as before.
 static int bright_pass(VkCommandBuffer cb, const TexBk *b, const GfxTarget *tg, int32_t ox, int32_t oy, int32_t ow, int32_t oh) {
     static VkPipeline pipe;
@@ -2466,12 +2471,37 @@ static int bright_pass(VkCommandBuffer cb, const TexBk *b, const GfxTarget *tg, 
     if (!pipe || made_for != tg->format) {
         static const char *vs = "#version 450\nlayout(location=0) out vec2 uv;\n"
                                 "void main(){ uv = vec2((gl_VertexIndex << 1) & 2, gl_VertexIndex & 2); gl_Position = vec4(uv * 2.0 - 1.0, 0.0, 1.0); }\n";
-        static const char *fs = "#version 450\nlayout(location=0) in vec2 uv; layout(location=0) out vec4 o;\n"
-                                "layout(set=0, binding=0) uniform sampler2D img; layout(push_constant) uniform P { float e; } p;\n"
-                                "void main(){ vec4 c = texture(img, uv); o = vec4(pow(max(c.rgb, vec3(0.0)), vec3(p.e)), 1.0); }\n";
+        static const char *fs =
+            "#version 450\nlayout(location=0) in vec2 uv; layout(location=0) out vec4 o;\n"
+            "layout(set=0, binding=0) uniform sampler2D img; layout(push_constant) uniform P { float e, aa; vec2 px; } p;\n"
+            "float L(vec3 c){ return dot(c, vec3(0.299, 0.587, 0.114)); }\n"
+            "vec3 T(vec2 d){ return textureLod(img, uv + d * p.px, 0.0).rgb; }\n"
+            "vec3 fxaa(){\n"
+            "  vec3 cm = T(vec2(0)); float m = L(cm), n = L(T(vec2(0,-1))), s = L(T(vec2(0,1))), w = L(T(vec2(-1,0))), e = L(T(vec2(1,0)));\n"
+            "  float lo = min(m, min(min(n, s), min(w, e))), hi = max(m, max(max(n, s), max(w, e))), r = hi - lo;\n"
+            "  if (r < max(0.0312, hi * 0.125)) return cm;\n"
+            "  float nw = L(T(vec2(-1,-1))), ne = L(T(vec2(1,-1))), sw = L(T(vec2(-1,1))), se = L(T(vec2(1,1)));\n"
+            "  float sub = clamp(abs((2.0*(n+s+w+e) + nw+ne+sw+se) / 12.0 - m) / r, 0.0, 1.0); sub = sub * sub * (3.0 - 2.0 * sub);\n"
+            "  bool hor = abs(n + s - 2.0*m) * 2.0 + abs(ne + se - 2.0*e) + abs(nw + sw - 2.0*w) >=\n"
+            "             abs(w + e - 2.0*m) * 2.0 + abs(ne + nw - 2.0*n) + abs(se + sw - 2.0*s);\n"
+            "  float a = hor ? n : w, b = hor ? s : e; bool neg = abs(a - m) >= abs(b - m);\n"
+            "  float side = neg ? a : b, grad = abs(side - m), le = (m + side) * 0.5;\n"
+            "  vec2 stp = hor ? vec2(0, neg ? -1 : 1) : vec2(neg ? -1 : 1, 0), along = hor ? vec2(1, 0) : vec2(0, 1);\n"
+            "  vec2 c0 = stp * 0.5; float d1 = 0.0, d2 = 0.0, e1 = 0.0, e2 = 0.0; bool f1 = false, f2 = false;\n"
+            "  for (int i = 1; i <= 8; i++) {\n"
+            "    float q = i < 6 ? float(i) : float(i) * 1.5 - 3.0;\n"
+            "    if (!f1) { e1 = L(T(c0 - along * q)) - le; f1 = abs(e1) >= grad * 0.25; d1 = q; }\n"
+            "    if (!f2) { e2 = L(T(c0 + along * q)) - le; f2 = abs(e2) >= grad * 0.25; d2 = q; }\n"
+            "    if (f1 && f2) break;\n"
+            "  }\n"
+            "  float dn = min(d1, d2), en = d1 < d2 ? e1 : e2;\n"
+            "  float off = ((m - le < 0.0) != (en < 0.0)) ? 0.5 - dn / (d1 + d2) : 0.0;\n"
+            "  return T(stp * max(off, sub * sub * 0.75));\n"
+            "}\n"
+            "void main(){ vec3 c = p.aa > 0.5 ? fxaa() : texture(img, uv).rgb; o = vec4(pow(max(c, vec3(0.0)), vec3(p.e)), 1.0); }\n";
         size_t nv = 0, nf = 0;
         uint32_t *sv = vkshader_compile(vs, 0, "bright.vert", &nv), *sf = vkshader_compile(fs, 1, "bright.frag", &nf);
-        if (!sv || !sf) { free(sv), free(sf), failed = 1; LOG("[vk] brightness: no shader compiler, left at 50\n"); return 0; }
+        if (!sv || !sf) { free(sv), free(sf), failed = 1; LOG("[vk] brightness / FXAA: no shader compiler, the plain image\n"); return 0; }
         VkShaderModule mv, mf;
         VkShaderModuleCreateInfo mi = {.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, .codeSize = nv * 4, .pCode = sv};
         VKC(vkCreateShaderModule(V->dev, &mi, NULL, &mv));
@@ -2482,7 +2512,7 @@ static int bright_pass(VkCommandBuffer cb, const TexBk *b, const GfxTarget *tg, 
             VkDescriptorSetLayoutBinding bd = {0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, NULL};
             VkDescriptorSetLayoutCreateInfo dci = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO, .bindingCount = 1, .pBindings = &bd};
             VKC(vkCreateDescriptorSetLayout(V->dev, &dci, NULL, &dsl));
-            VkPushConstantRange pc = {VK_SHADER_STAGE_FRAGMENT_BIT, 0, 4};
+            VkPushConstantRange pc = {VK_SHADER_STAGE_FRAGMENT_BIT, 0, 16};
             VkPipelineLayoutCreateInfo lci = {.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO, .setLayoutCount = 1, .pSetLayouts = &dsl,
                                               .pushConstantRangeCount = 1, .pPushConstantRanges = &pc};
             VKC(vkCreatePipelineLayout(V->dev, &lci, NULL, &lay));
@@ -2547,8 +2577,8 @@ static int bright_pass(VkCommandBuffer cb, const TexBk *b, const GfxTarget *tg, 
     VkRect2D sc = {{ox, oy}, {(uint32_t)ow, (uint32_t)oh}};
     vkCmdSetViewport(cb, 0, 1, &vw);
     vkCmdSetScissor(cb, 0, 1, &sc);
-    float e = exp2f(-0.8f * (g_bright - 50) / 50.0f);
-    vkCmdPushConstants(cb, lay, VK_SHADER_STAGE_FRAGMENT_BIT, 0, 4, &e);
+    float pc[4] = {exp2f(-0.8f * (g_bright - 50) / 50.0f), (float)g_fxaa, 1.0f / b->w, 1.0f / b->h};
+    vkCmdPushConstants(cb, lay, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof pc, pc);
     vkCmdDraw(cb, 3, 1, 0, 0);
     vkCmdEndRendering(cb);
     image_barrier(tg->image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
@@ -2622,7 +2652,7 @@ void render_present(NvnTexture *tex) {
             image_barrier(tg.image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
             VkImageBlit bl = {{VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {{0, 0, 0}, {(int32_t)b->w, (int32_t)b->h, 1}},
                               {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {{ox, oy, 0}, {ox + ow, oy + oh, 1}}};
-            if (g_bright == 50 || b->samples != 1 || !tg.view || !bright_pass(cb, b, &tg, ox, oy, ow, oh))
+            if ((g_bright == 50 && !g_fxaa) || b->samples != 1 || !tg.view || !bright_pass(cb, b, &tg, ox, oy, ow, oh))
                 vkCmdBlitImage(cb, b->img, VK_IMAGE_LAYOUT_GENERAL, tg.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &bl, VK_FILTER_LINEAR);
         }
         ui_frame_times(g_walk_ms, g_gpu_ms);

@@ -3,6 +3,10 @@
 The plan is `docs/settings/KOPPILE_OWN_ENGINE_PLAN.md`; how the engine is built is `docs/ENGINE_ARCH.md`. Newest
 entries at the bottom of each milestone. Numbers are from the player's 1.1.3 exefs (main build ID d467f5ad…).
 
+**Seventh run (2026-12-15):** only the Pikmin limit tried; it stays Coming soon (slots raised to 155 and the game
+ran, but the field cap wasn't found and more than 100 out wasn't seen: see "Pikmin limit: still Coming soon" at the
+end of "Coming soon rows wired"). Nothing else changed. The overnight prompt still arrived cut at `...make every Coming`
+(the quoting issue below); this run read the whole of `tools/overnight_prompt.md` itself.
 **Sixth run (2026-12-15):** Squeaky voices and Subtitles done (see their entries at the end of "Coming soon rows
 wired"). Still Coming soon: Text speed, Skip seen cutscenes, Pikmin limit, Faster plucking, Captain suit colours,
 Pikmin colour shuffle, Rainbow leaves, Big head mode, Draw distance, Aspect Ultrawide. Sixth-run leads:
@@ -1609,6 +1613,26 @@ The engine-side rows first (no game research needed). Wired now:
   Left alone on purpose: the story's dialogue window ("Ugh... What happened?", waits for A) is the game's message
   box, not a subtitle. **Not seen:** a MessageDemo_01 line (none on this route), the epilogue's CaptionWindow_00
   (not covered: its TextBox_00 under RootPane is the staff roll's too) and the side-story movies.
+
+- **Pikmin limit: still Coming soon (seventh run, 2026-12-15; tried for the 2-hour box).** Found: the Pikmin and
+  captains share one slot array of 0xE30-byte objects made by `main+0xC163E0(pool, heap, count)` (header (0xE30,
+  count) just before the first slot; the only constructor main+0xBF6418 is called from its loop; main+0xC0CF9C returns
+  slot i). It is reached by a tail jump from the virtual `main+0xC0CF58(manager, heap, count)` (pool = manager+0xBC;
+  in the vtables at main+0x16E36E0 / 0x16E4014), so `dispatch_override` must wrap 0xC0CF58, not 0xC163E0 (wrapping
+  0xC163E0 never fired: the tail jump calls it directly). Story asks 105 (100 Pikmin + 5 captains). Wrapping
+  0xC0CF58 and adding 50 made 155 slots (`slot array at 66780880: 155 slots` in the day-35 area, the area ran on at 30).
+  **Not found:** the field cap. `mMaxPikminNumEasy / Normal / Hard` (strings main+0x142674B / 0x146DCCA / 0x143AD81) have
+  no code or data reference in main, and they are not among the 5,596 named values made on the Story route, so they
+  can't be raised the named-value way (research.md's 100 / 100 / 60 came from the old build). **Not proven:** whether
+  more than 100 can come out with the extra slots: the Onion menu wasn't reached by script (below). The code was
+  taken back out; the row stays Coming soon. Next: open the Onion menu by hand or by a working route, raise the
+  slots as above, and see whether the menu stops at 100 (then look for the constant near the menu's Field number,
+  layout `OnyonWindow`) or at the slots.
+  Route notes for the day-35 area (`build/tmp/plroute.ps1 -Keys ... -Shots ...`, a fresh sandbox copy per run): the
+  captain can walk from about 128 s (`lstick=-32767/-15000` for 1.0 s ends just behind the Onion's beam); the first A
+  in the area opens the Hints window (a Rock Pikmin page), which ignores B for several seconds: B held
+  1 s about 10 s after it opened closed it, B 3 s after did not; + opens the pause menu. `$Input` can't be a
+  PowerShell script parameter (it is the pipeline variable; the first route script lost its presses that way).
 
 Not done tonight and why: the rest of the list needs game research (text speed, Pikmin slots, fruit /
 heads / colours, voice pitch at the sound's source rather than all audio) or new render work (bloom / shadow /

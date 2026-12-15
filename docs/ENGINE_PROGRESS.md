@@ -4,10 +4,24 @@ The plan is `docs/settings/KOPPILE_OWN_ENGINE_PLAN.md`; how the engine is built 
 entries at the bottom of each milestone. Numbers are from the player's 1.1.3 exefs (main build ID d467f5ad…).
 
 **Next run: start with** tools/overnight_prompt.md's Coming soon list, from where "Coming soon rows wired
-(2026-12-15)" (end of M6) stopped: Anti-aliasing (FXAA), Open save manager and Remap buttons are done; next are the
-Gameplay HUD rows (Show timer / radar / squad count: find the HUD layout objects, as gameopts.c found the movers),
-then Text speed, Pikmin limit, the Cheats and Silly rows, then Bloom / Shadows / Draw distance / Render scale in the
-NVN translation, Texture packs, Button prompts. Each of these needs research in the game first; budget it.
+(2026-12-15)" (end of M6) stopped. Done there: Anti-aliasing, Open save manager, Remap buttons, then (second run that
+night) Texture packs, Button prompts and Giant fruit. Next, in this order:
+1. **Unlock all areas / missions** (Cheats > Progress, a Btn row): Story areas are OpenAreaFlag, SingleGameParams
+   +0x8F9 (game data `main+0x1EA24BC` +0x2F8; bit per area, 0x1F all); write it in memory when a Story file is loaded
+   (game data +0x2F0 == 0), after "Press again" (as Reset to defaults) and a copy of the save folder (the sandbox's
+   `save\`, or `Koppile_data\save\user` with --game) to a dated backup; the game writes it at its next save; mark the
+   session casual. Missions: no known field yet (diff two saves before / after unlocking a mission stage). If
+   missions stay unknown, rename the row "Unlock all Story areas" and say why. Proof needs a save with areas closed
+   (the new-game save from "The title's idle movie, and a new game..." in `build/sandbox/ach_new`?) and the KopPad
+   map after a day.
+2. Gameplay HUD rows (Show timer / radar / squad count), Text speed, Pikmin limit, Faster plucking: no research yet.
+   Tools that help: `KOPPILE_GAMEOPTS_CLASSES=1` (owner classes of every other mover), `KOPPILE_GAMEOPTS_NAMES=1`
+   (named values), texture dumps (`[Graphics] texture_dump=1`, `KOPPILE_TEX_RAW=1` for the raw bytes), the vtable
+   sibling trick (compare first 120 entries in `build/dump/exefs/main` with engine/tools/nso.py; how fruit was found).
+3. The rest of Silly (suit colours, colour shuffle, rainbow leaves, big heads, squeaky voices) and Bloom / Shadows /
+   Draw distance / Render scale in the NVN translation; Aspect Ultrawide.
+Research scratch (local, never commit): `build/tmp/research/` (szs.py reads SZS / SARC, sheet.py decodes the picture
+font sheets, fonthash.py reproduces texture hashes from files).
 After the whole list (and step 3's testing): a full KoppileSetup.exe install on a clean folder (the owner: Build,
 then Settings > Engine > New (preview), then Play), then M7 itself. Recomp Achievements are in (2026-12-14, see "Recomp Achievements" at the
 end; docs/achievements/). M7 prep is done (2026-12-14): Build makes koppile_engine.exe on the player's
@@ -1370,7 +1384,8 @@ Still Coming soon: Render scale, Anti-aliasing, Shadow quality, Draw distance, B
 Ultrawide; Text speed, Subtitles, Skip seen cutscenes, Show timer / radar / squad count, Pikmin limit; Remap buttons,
 Button prompts; Faster plucking, Unlock all, Open save manager; Captain suit colours, Pikmin colour shuffle, Rainbow
 leaves, Giant fruit, Big head mode, Squeaky voices. Each needs research in the game (or, for the graphics ones, the
-NVN translation). (2026-12-15: Anti-aliasing, Open save manager and Remap buttons done, see the next entry.)
+NVN translation). (2026-12-15: Anti-aliasing, Open save manager, Remap buttons, Texture packs, Button prompts and
+Giant fruit done, see the next entry.)
 
 ### Coming soon rows wired (2026-12-15)
 
@@ -1448,7 +1463,7 @@ The engine-side rows first (no game research needed). Wired now:
   virtual functions the same; nothing else above 116). Scale 2 (2.5 clipped more). Proof: Mission 1 F3 shots at
   present 4200, off and on: the cherries and the lemon twice the size, Pikmin, captain, ship and plants unchanged;
   28-86 fruit movers in the reports (the scan window varies). **Not seen:** Story (the day-35 area has no fruit left:
-  0 found) and Pikmin carrying a giant one (they hold the fruit's unscaled carry points, so they may stand inside it).
+  0 found) and Pikmin carrying a giant one (whether their carry points follow the scale is not checked).
 
 Not done tonight and why: the rest of the list needs game research (HUD objects, text speed, Pikmin slots, fruit /
 heads / colours, voice pitch at the sound's source rather than all audio) or new render work (bloom / shadow /

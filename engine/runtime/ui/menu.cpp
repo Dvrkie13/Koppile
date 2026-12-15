@@ -182,7 +182,7 @@ static const Row GRAPHICS_ROWS[] = {
     Soon(Seg("Shadow quality", "Graphics", "shadows", "default", "Default|High", "default|high")),
     Soon(Seg("Draw distance", "Graphics", "draw_distance", "default", "Default|Extended", "default|extended")),
     Tog("Depth of field", "Picture", "depth_of_field", "1"),
-    Soon(Tog("Bloom", "Graphics", "bloom", "1")),
+    Tog("Bloom", "Graphics", "bloom", "1", "0 = no glow around bright light (the game's bloom pass is skipped)"),
     Head("Advanced"),
     Sel("Graphics backend", "Graphics", "backend", "vulkan", "Vulkan", "vulkan", "the engine draws with Vulkan (the only one)"),
     Tog("Texture packs", "Graphics", "texture_packs", "0",

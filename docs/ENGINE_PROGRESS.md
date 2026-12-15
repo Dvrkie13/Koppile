@@ -1407,6 +1407,7 @@ The engine-side rows first (no game research needed). Wired now:
 | Silly | Giant fruit | [Silly] giant_fruit = 0 / 1 | now |
 | Cheats | Unlock all areas / missions (asks twice, backs up the saves) | - (game memory; saved by the game) | now |
 | Gameplay | Show timer / Show radar / Show squad count | [Gameplay] show_timer / show_radar / show_squad = 1 / 0 | now |
+| Graphics | Bloom | [Graphics] bloom = 1 / 0 | now |
 
 - **Anti-aliasing** (`vk.c` bright_pass, now "the present pass"): with aa=fxaa the game's image goes through a small
   FXAA (luma contrast, edge direction, a short search along the edge; written here from Lottes' idea, no copied code)
@@ -1503,6 +1504,19 @@ The engine-side rows first (no game research needed). Wired now:
   stage 1 at present 4300: no 06:31 timer and no Squad / Field (the score bar stays; missions have no radar).
   **Not done:** toggling them through the F1 menu (the rows use the same live path as the other Gameplay rows) and
   the 2-player / Bingo HUD (`Pa_GrabNum_00_2P`, HUD_VS layouts: not covered).
+
+- **Bloom** (`gameopts.c` bloom_find / bloom_apply): agl keeps each bloom object's AAMP parameters (romfs
+  `CMCmn/system/aglparam.szs` blm_default.baglblm, names matched by crc32 against main's strings with
+  `build/tmp/research/aamp.py`) live as Parameter objects: vtable, name hash, next, value (+0xC). A bloom object is
+  found by its `ex_iteration` (cf0276b7) followed by `enable_depth_clamp` (fcbbdd44, giving the bool vtable); its
+  `enable` (f3a0c832) lies within 0x400 and is held at 0 while the row is off (the game's value put back when on).
+  Rescanned every 3 s while off (an area makes new ones): 2 objects on the title, 8 in the Story area. Live.
+  Proof (day-35 Story sandbox copies `blms0` / `blms1`, scratch inis `build/tmp/blm0.ini` / `blm1.ini`): with bloom off
+  the area draws 214 render-target sets a present instead of 232, steady over presents 4200-5400 (the bloom chain no
+  longer runs), ~30 fewer draws; in F3 shots at present 4500 the Onion's beam, the landing ring and the "2" lose their
+  soft glow and end sharply (`build/tmp/blm_crop.png`, local). Research aid added: `KOPPILE_GAMEOPTS_HASH=<hex>` logs
+  every word equal to it in writable memory (skipping AAMP file entries) with 8 words each side, every 10 s with
+  `KOPPILE_GAMEOPTS_LOG=1`; the same trick can reach depth of field's or other filters' agl parameters.
 
 Not done tonight and why: the rest of the list needs game research (text speed, Pikmin slots, fruit /
 heads / colours, voice pitch at the sound's source rather than all audio) or new render work (bloom / shadow /

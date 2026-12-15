@@ -23,6 +23,7 @@ int ui_open(void);
 static uint32_t g_base;
 static volatile float g_day = 1, g_walk = 1, g_pik = 1, g_cap = 1, g_enemy = 1, g_fruit = 1;
 static volatile int g_safe, g_lowg, g_dof = 1, g_carry, g_immortal, g_sprays, g_juice;
+static volatile int g_bloom = 1;
 static volatile int g_hud = 7;   // HUD parts shown: bit 0 timer, 1 radar, 2 squad count
 
 static uint32_t rd(uint32_t a) { uint32_t v; memcpy(&v, rt_mem + a, 4); return v; }
@@ -58,6 +59,7 @@ void gameopts_setting(const char *k, const char *v) {
     else if (!strcmp(k, "show_timer")) g_hud = on(v) ? g_hud | 1 : g_hud & ~1;
     else if (!strcmp(k, "show_radar")) g_hud = on(v) ? g_hud | 2 : g_hud & ~2;
     else if (!strcmp(k, "show_squad")) g_hud = on(v) ? g_hud | 4 : g_hud & ~4;
+    else if (!strcmp(k, "bloom")) g_bloom = on(v);
 }
 
 // ---- named values
@@ -445,6 +447,51 @@ static void data_scan(void) {
     }
 }
 
+// ---- Bloom (Graphics): agl's bloom objects keep their AAMP parameters (romfs aglparam.szs blm_default.baglblm) live
+// as Parameter objects: vtable, name hash (crc32), next, value. A bloom object is found by its ex_iteration (hash
+// cf0276b7, followed by enable_depth_clamp fcbbdd44: the bool vtable); its enable (f3a0c832) is within 0x400 of it
+// and is held at 0 while the row is off. Two live on the title (found with KOPPILE_GAMEOPTS_HASH).
+static struct { uint32_t at, base; } g_blm[8];
+static int g_nblm;
+static int blm_valid(uint32_t e) { return ok(e - 4, 16) && rd(e) == 0xF3A0C832u && rd(e + 8) <= 1; }
+static void bloom_find(void) {
+    int n = 0;
+    for (uint64_t a = 0x10000000u; a < 0xF0000000u && n < 8;) {
+        MemRegion r;
+        kmem_query((uint32_t)a, &r);
+        if (!r.size) break;
+        if (r.state != MS_FREE && r.state != MS_IO && r.state != MS_INACCESSIBLE && (r.perm & PERM_W))
+            for (uint64_t p = r.addr + 0x400; p + 0x400 <= (uint64_t)r.addr + r.size && n < 8; p += 4) {
+                if (rd((uint32_t)p) != 0xCF0276B7u || rd((uint32_t)p + 0x10) != 0xFCBBDD44u) continue;
+                uint32_t vt = rd((uint32_t)p + 0x0C);
+                for (uint32_t e = (uint32_t)p - 0x400; e < (uint32_t)p + 0x400; e += 4)
+                    if (rd(e) == 0xF3A0C832u && rd(e - 4) == vt && blm_valid(e)) {
+                        int k = 0;
+                        while (k < g_nblm && g_blm[k].at != e) k++;
+                        uint32_t base = k < g_nblm ? g_blm[k].base : rd(e + 8);
+                        g_blm[n].at = e, g_blm[n].base = base, n++;
+                        break;
+                    }
+            }
+        a = (uint64_t)r.addr + r.size;
+    }
+    if (n != g_nblm) LOG("[gameopts] bloom: %d objects\n", n);
+    g_nblm = n;
+}
+static void bloom_apply(void) {
+    static ULONGLONG t;
+    static int held;
+    if (g_bloom && !held) return;
+    if (!g_bloom && GetTickCount64() - t > 3000) t = GetTickCount64(), bloom_find();   // (areas make new ones)
+    for (int i = 0; i < g_nblm; i++) {
+        uint32_t e = g_blm[i].at;
+        if (!blm_valid(e)) continue;
+        if (!g_bloom) { if (rd(e + 8)) g_blm[i].base = 1; wr(e + 8, 0); }
+        else wr(e + 8, g_blm[i].base);
+    }
+    held = !g_bloom;
+}
+
 // ---- Unlock all (Cheats > Progress): ORs in what a finished save has. The owner's day-35 save: OpenAreaFlag 1f; in
 // MissionParams (game data +0x31D4; main+0xDF703C names its fields) rule flags +0x6CC 58, Poko / Teki / Boss stage bits
 // +0x6D0 / +0x6D4 / +0x6D8 7fff / 7fff / 3f. A new save has 01 and 18 / 1f / 1f / 0. Missions are shared (mission.sav),
@@ -476,6 +523,7 @@ static DWORD WINAPI opts_thread(void *p) {
         kills_hook();
         hud_hook();
         data_scan();
+        bloom_apply();
         int sized = g_pik != 1 || g_cap != 1 || g_enemy != 1 || g_fruit != 1 || g_safe || g_classes > 0;
         if (sized || was) {
             if (GetTickCount64() - t > 1500) t = GetTickCount64(), movers_find();
@@ -490,7 +538,7 @@ static DWORD WINAPI opts_thread(void *p) {
 
 static const char *const KEYS[] = {"day_length", "walk_speed", "pikmin_size", "captain_size", "enemy_size",
     "captains_safe", "fast_carry", "immortal_pikmin", "infinite_sprays", "infinite_juice", "low_gravity", "depth_of_field",
-    "giant_fruit", "show_timer", "show_radar", "show_squad"};
+    "giant_fruit", "show_timer", "show_radar", "show_squad", "bloom"};
 void gameopts_start(uint32_t main_base) {
     g_base = main_base;
     g_classes = getenv("KOPPILE_GAMEOPTS_CLASSES") != NULL;
@@ -516,4 +564,24 @@ void gameopts_report(void) {
             rd(m + 0x38A8), rd(m + 0x38AC));
     for (int i = 0; i < g_nother; i++)
         LOG("[gameopts] other movers: class main+%#x x%d, scale %g\n", g_other[i].vt - g_base, g_other[i].n, g_other[i].scale);
+    const char *hs = getenv("KOPPILE_GAMEOPTS_HASH");   // research: every word equal to this hex value, with 8 words each side
+    if (hs) {
+        uint32_t h = (uint32_t)strtoul(hs, NULL, 16);
+        int found = 0;
+        for (uint64_t a = 0x08000000u; a < 0xF0000000u && found < 40;) {
+            MemRegion r;
+            kmem_query((uint32_t)a, &r);
+            if (!r.size) break;
+            if (r.state != MS_FREE && r.state != MS_IO && r.state != MS_INACCESSIBLE && (r.perm & PERM_W))
+                for (uint64_t p = r.addr + 32; p + 36 <= (uint64_t)r.addr + r.size && found < 40; p += 4)
+                    if (rd((uint32_t)p) == h && rd((uint32_t)p + 4) >> 24 > 0x0B) {   // (not an AAMP file's entry: type byte <= 11)
+                        char line[400];
+                        int o = 0;
+                        for (int k = -8; k <= 8; k++) o += snprintf(line + o, sizeof line - o, " %08x", rd((uint32_t)p + k * 4));
+                        LOG("[hash] %08x:%s\n", (uint32_t)p, line);
+                        found++;
+                    }
+            a = (uint64_t)r.addr + r.size;
+        }
+    }
 }

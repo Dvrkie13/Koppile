@@ -257,7 +257,7 @@ static const Row SILLY_ROWS[] = {
     Head("Just for fun"),
     Tog("Giant fruit", "Silly", "giant_fruit", "0", "1 = fruit drawn twice the size"),
     Soon(Tog("Big head mode", "Silly", "big_heads", "0")),
-    Soon(Tog("Squeaky voices", "Silly", "squeaky", "0")),
+    Tog("Squeaky voices", "Silly", "squeaky", "0", "1 = Pikmin and captains speak higher (their voice sounds only)"),
     Tog("Low gravity throws", "Silly", "low_gravity", "0"),
 };
 

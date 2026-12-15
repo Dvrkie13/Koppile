@@ -97,6 +97,23 @@ typedef struct {
 
 static float clampf(float v, float lo, float hi) { return v < lo ? lo : v > hi ? hi : v; }
 
+// Squeaky voices (F1 > Silly): a voice playing wave data in one of these guest ranges (lo, hi pairs: the game's voice
+// waves, found by gameopts.c) is pitched up k times. Written by the options thread; a stale read only lasts a frame.
+static uint32_t g_sq[2 * 64];
+static volatile LONG g_nsq;
+static volatile float g_sqk = 1;
+volatile long g_sq_frames;   // (voice frames pitched up: the gameopts report)
+void audio_squeaky(const uint32_t *ranges, int n, float k) {
+    if (n > 64) n = 64;
+    if (n < 0) n = 0;
+    g_nsq = 0;
+    MemoryBarrier();
+    if (n > 0) memcpy(g_sq, ranges, sizeof *ranges * 2 * (size_t)n);
+    g_sqk = k;
+    MemoryBarrier();
+    g_nsq = n;
+}
+
 // a guest range is mapped (so the mixer can read it from its own thread without faulting)
 static int guest_ok(uint64_t a, uint64_t n) {
     if (!a || a + n > 0x100000000ull) return 0;
@@ -337,6 +354,9 @@ static void render_frame(Renderer *r, float *out) {
         Mix *dst = find_mix(r, v->mix_id);
         float ratio = (float)v->rate / r->sample_rate * v->pitch;
         if (!(ratio > 0) || ratio > 8) ratio = 1;
+        for (int i = 0, n = g_nsq; n && i < WB_COUNT; i++)   // (squeaky: any of its buffers in a voice range)
+            for (int q = 0; q < n && v->wb[i].addr; q++)
+                if (v->wb[i].addr >= g_sq[2 * q] && v->wb[i].addr < g_sq[2 * q + 1]) { ratio *= g_sqk, i = WB_COUNT, g_sq_frames++; break; }
         int nch = v->chans > 6 ? 6 : v->chans;
         for (int c = 0; c < nch; c++) {
             uint32_t rid = v->chan_ids[c] % r->voices;

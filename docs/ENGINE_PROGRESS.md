@@ -1425,6 +1425,7 @@ The engine-side rows first (no game research needed). Wired now:
 | Graphics | Bloom | [Graphics] bloom = 1 / 0 | now |
 | Graphics | Render scale: 1x / 1.5x / 2x / 3x / 4x / Window | [Graphics] render_scale = 1 / 1.5 / 2 / 3 / 4 / window | now |
 | Graphics | Shadow quality: Default / High | [Graphics] shadows = default / high | now |
+| Silly | Squeaky voices | [Silly] squeaky = 0 / 1 | now |
 
 - **Anti-aliasing** (`vk.c` bright_pass, now "the present pass"): with aa=fxaa the game's image goes through a small
   FXAA (luma contrast, edge direction, a short search along the edge; written here from Lottes' idea, no copied code)
@@ -1560,6 +1561,25 @@ The engine-side rows first (no game research needed). Wired now:
   Checked on the way: the all-ones table puts 1 in `rscale[0].zw`, which the shaders subtract from fragment positions
   (a pixel up-left by the formula); alternating it 1 / 0 every present in one run moved nothing (best alignment 0,0
   between neighbouring shots), so it was left as is.
+
+- **Squeaky voices** (`gameopts.c` squeaky_apply, `audio.c` audio_squeaky): the voices are waves in the sound
+  archive's wave archive 0 (romfs `CMCmn/audio/audiores/CarrotAudio.bfsar` file 349, inside `GROUP_STATIC.bfgrp`,
+  3,897 waves, loaded whole). `build/tmp/research/bfsar.py` (local) reads the bfsar's string tree, sound / bank /
+  wave archive / file tables, the groups' file lists, each bfwsd's note -> wave table and each bfbnk's wave table:
+  a wave counts as a voice when only voices play it (sounds on PLAYER_PKVOICE* / PLVOICE* / MESSAGE_VOICE, or named
+  Player[A-E]Vo / Pikmin*Vo / *MessageVoice, since cutscene lines play on PLAYER_DEMO_SE; plus the voice banks);
+  enemies' voices are left out. 1,456 waves in 21 index ranges (numbers in gameopts.c, nothing from the files). At
+  run time the archive is found in writable memory by its header and wave count, the ranges become guest addresses
+  through its INFO table, and the mixer plays a voice 1.5 times higher while one of its buffers lies in them (on
+  top of the game's own pitch). Live. Proof (day-35 Story sandbox copies `sq0` / `sq1`, scratch inis
+  `build/tmp/sq0.ini` / `sq1.ini`, WAV dumps local): first try by player only pitched nothing (the route's only
+  voices were the landing cutscene's `WSD_Demo_Player[A-C]VoRocketOut`, on the demo player: found by logging every
+  wave buffer in the archive and mapping it back to its sound); with the names added, `[gameopts] squeaky voices:
+  archive 546d1600, 265 voice frames pitched up` (1.3 s: the three lines), music, the ship and the effects
+  untouched (their waves logged outside the ranges), pacing as before; off: no ranges, nothing pitched.
+  **Not proven:** how it sounds (the music hides the lines in a spectrogram; needs the owner's ears), Pikmin and
+  captain voices in play (this route has none: no whistle or throw scripted), and the menu toggle (the same live
+  path as the other Silly rows).
 
 Not done tonight and why: the rest of the list needs game research (text speed, Pikmin slots, fruit /
 heads / colours, voice pitch at the sound's source rather than all audio) or new render work (bloom / shadow /

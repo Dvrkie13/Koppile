@@ -23,7 +23,7 @@ int ui_open(void);
 static uint32_t g_base;
 static volatile float g_day = 1, g_walk = 1, g_pik = 1, g_cap = 1, g_enemy = 1, g_fruit = 1;
 static volatile int g_safe, g_lowg, g_dof = 1, g_carry, g_immortal, g_sprays, g_juice;
-static volatile int g_bloom = 1;
+static volatile int g_bloom = 1, g_squeaky;
 static volatile int g_hud = 7;   // HUD parts shown: bit 0 timer, 1 radar, 2 squad count
 
 static uint32_t rd(uint32_t a) { uint32_t v; memcpy(&v, rt_mem + a, 4); return v; }
@@ -60,6 +60,7 @@ void gameopts_setting(const char *k, const char *v) {
     else if (!strcmp(k, "show_radar")) g_hud = on(v) ? g_hud | 2 : g_hud & ~2;
     else if (!strcmp(k, "show_squad")) g_hud = on(v) ? g_hud | 4 : g_hud & ~4;
     else if (!strcmp(k, "bloom")) g_bloom = on(v);
+    else if (!strcmp(k, "squeaky")) g_squeaky = on(v);
 }
 
 // ---- named values
@@ -492,6 +493,52 @@ static void bloom_apply(void) {
     held = !g_bloom;
 }
 
+// ---- Squeaky voices (Silly): the voices are waves in the sound archive's wave archive 0 (romfs
+// CMCmn/audio/audiores: CarrotAudio.bfsar's file 349, in GROUP_STATIC.bfgrp, loaded whole into memory). Its waves
+// below are the ones only voices play: sounds on PLAYER_PKVOICE* / PLAYER_PLVOICE* / PLAYER_MESSAGE_VOICE, or named
+// as a captain's or Pikmin's voice (Player[A-E]Vo, Pikmin*Vo, *MessageVoice: cutscene lines play on PLAYER_DEMO_SE),
+// through their bfwsd note tables, and the voice banks (BANK_PikminVoice, BANK_*MessageVoice*); a wave any other
+// sound plays is left out, and so are enemies' voices. Found with build/tmp/research/bfsar.py (local). The
+// archive is found in memory by its header and wave count; audio.c pitches a voice up while one of its buffers is in
+// these waves.
+static const uint16_t VOICE_WAVES[][2] = {{18, 21}, {33, 44}, {46, 128}, {130, 132}, {135, 353}, {355, 613}, {621, 653}, {714, 1134}, {1684, 1684}, {1686, 1686}, {1689, 1689}, {1691, 1691}, {1694, 1697}, {1706, 1707}, {1709, 1713}, {1715, 1718}, {1722, 1722}, {1724, 1731}, {1734, 1762}, {1796, 1913}, {3113, 3359}};
+#define NVW (int)(sizeof VOICE_WAVES / sizeof *VOICE_WAVES)
+static uint32_t g_warc;
+static int warc_at(uint32_t p) {   // FWAR, BOM fffe, header 0x40, two sections (INFO, FILE); INFO's wave count 3897
+    if (!ok(p, 0x40) || rd(p) != 0x52415746u || rd(p + 4) != 0x0040FEFFu || (rd(p + 0x10) & 0xFFFF) != 2) return 0;
+    uint32_t info = p + rd(p + 0x18), file = p + rd(p + 0x24), size = rd(p + 0x0C);
+    return (rd(p + 0x14) & 0xFFFF) == 0x6800 && (rd(p + 0x20) & 0xFFFF) == 0x6801 && ok(p, size) &&
+           ok(info, 12 + 3897 * 12) && rd(info + 8) == 3897 && file > info && file < p + size;
+}
+void audio_squeaky(const uint32_t *ranges, int n, float k);
+static void squeaky_apply(void) {
+    static ULONGLONG t;
+    static int held;
+    if (!g_squeaky) { if (held) audio_squeaky(NULL, 0, 1), held = 0; return; }
+    if (held && warc_at(g_warc)) return;
+    if (t && GetTickCount64() - t < 5000) return;   // (the sound data loads once, early in the boot)
+    t = GetTickCount64();
+    g_warc = 0;
+    for (uint64_t a = 0x10000000u; a < 0xF0000000u && !g_warc;) {
+        MemRegion r;
+        kmem_query((uint32_t)a, &r);
+        if (!r.size) break;
+        if (r.state != MS_FREE && r.state != MS_IO && r.state != MS_INACCESSIBLE && (r.perm & PERM_W))
+            for (uint64_t p = r.addr; p + 0x40 <= (uint64_t)r.addr + r.size; p += 4)
+                if (rd((uint32_t)p) == 0x52415746u && warc_at((uint32_t)p)) { g_warc = (uint32_t)p; break; }
+        a = (uint64_t)r.addr + r.size;
+    }
+    if (!g_warc) { if (held) audio_squeaky(NULL, 0, 1), held = 0; return; }
+    uint32_t info = g_warc + rd(g_warc + 0x18) + 8, file = g_warc + rd(g_warc + 0x24) + 8, rg[2 * NVW];
+    for (int i = 0; i < NVW; i++) {   // (entry k at info + 4 + 12k: type, offset from the FILE body, size; in order)
+        uint32_t lo = info + 4 + VOICE_WAVES[i][0] * 12, hi = info + 4 + VOICE_WAVES[i][1] * 12;
+        rg[2 * i] = file + rd(lo + 4), rg[2 * i + 1] = file + rd(hi + 4) + rd(hi + 8);
+    }
+    audio_squeaky(rg, NVW, 1.5f);
+    held = 1;
+    LOG("[gameopts] squeaky voices: wave archive at %08x, %d voice ranges (%08x..%08x)\n", g_warc, NVW, rg[0], rg[2 * NVW - 1]);
+}
+
 // ---- Unlock all (Cheats > Progress): ORs in what a finished save has. The owner's day-35 save: OpenAreaFlag 1f; in
 // MissionParams (game data +0x31D4; main+0xDF703C names its fields) rule flags +0x6CC 58, Poko / Teki / Boss stage bits
 // +0x6D0 / +0x6D4 / +0x6D8 7fff / 7fff / 3f. A new save has 01 and 18 / 1f / 1f / 0. Missions are shared (mission.sav),
@@ -524,6 +571,7 @@ static DWORD WINAPI opts_thread(void *p) {
         hud_hook();
         data_scan();
         bloom_apply();
+        squeaky_apply();
         int sized = g_pik != 1 || g_cap != 1 || g_enemy != 1 || g_fruit != 1 || g_safe || g_classes > 0;
         if (sized || was) {
             if (GetTickCount64() - t > 1500) t = GetTickCount64(), movers_find();
@@ -538,7 +586,7 @@ static DWORD WINAPI opts_thread(void *p) {
 
 static const char *const KEYS[] = {"day_length", "walk_speed", "pikmin_size", "captain_size", "enemy_size",
     "captains_safe", "fast_carry", "immortal_pikmin", "infinite_sprays", "infinite_juice", "low_gravity", "depth_of_field",
-    "giant_fruit", "show_timer", "show_radar", "show_squad", "bloom"};
+    "giant_fruit", "show_timer", "show_radar", "show_squad", "bloom", "squeaky"};
 void gameopts_start(uint32_t main_base) {
     g_base = main_base;
     g_classes = getenv("KOPPILE_GAMEOPTS_CLASSES") != NULL;
@@ -562,6 +610,8 @@ void gameopts_report(void) {
         LOG("[gameopts] progress: mode %d, areas open %02x seen %02x; missions rule %02x, treasure %08x, enemies %08x, bosses %08x\n",
             (int)rd(m + 0x2F0), rt_mem[m + 0x2F8 + 0x8F9], rt_mem[m + 0x2F8 + 0x8FA], rt_mem[m + 0x38A0], rd(m + 0x38A4),
             rd(m + 0x38A8), rd(m + 0x38AC));
+    extern volatile long g_sq_frames;
+    if (g_squeaky) LOG("[gameopts] squeaky voices: archive %08x, %ld voice frames pitched up\n", g_warc, g_sq_frames);
     for (int i = 0; i < g_nother; i++)
         LOG("[gameopts] other movers: class main+%#x x%d, scale %g\n", g_other[i].vt - g_base, g_other[i].n, g_other[i].scale);
     const char *hs = getenv("KOPPILE_GAMEOPTS_HASH");   // research: every word equal to this hex value, with 8 words each side

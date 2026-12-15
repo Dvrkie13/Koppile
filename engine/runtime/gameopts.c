@@ -108,6 +108,10 @@ static void params_scan(void) {
         wait = 0;
         uint32_t nm = rd(o + 0x34);
         if (rd(o + 0x3C) != nm) continue;
+        static int names = -1;   // KOPPILE_GAMEOPTS_NAMES=1: every value's name and value as made (research)
+        if (names < 0) names = getenv("KOPPILE_GAMEOPTS_NAMES") != NULL;
+        if (names && nm >= g_base && ok(nm, 64) && memchr(rt_mem + nm, 0, 64))
+            LOG("[names] %s = %08x (%g)\n", (const char *)(rt_mem + nm), rd(o + 0x54), rf(o + 0x54));
         int k = 0;
         while (k < NWANT && !named(nm, WANT[k].name)) k++;
         if (k == NWANT) continue;

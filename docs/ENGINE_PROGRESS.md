@@ -1325,6 +1325,48 @@ Story day-35 save at the Formidable Oak, the mission's start animation (200 pres
   logs), the "Ready..." letters (they fly in on purpose), the Onion turning blue (it is multi-coloured and turns).
 - Not covered: the F1 menu (opening it needs a key press, and the screen was in use), the new game's first area.
 
+### The F7 counter, and Coming soon rows that work now (2026-12-14)
+
+- **F7 counts what is really shown.** The big number was the frames in the last second plus one, clamped to the
+  target (so 30 could never read 31, and a missed target hid behind the clamp). Now: images shown a second, from the
+  span of the intervals in that second, not clamped (1% / 0.1% lows no higher than the average). With Motion smoothing
+  on, "real 30" (the game's own frames, `g_game_frames` once a second) stands after "FPS". Matches the `[pace]` lines:
+  30 / 30 smoothing off, 60 (real 30) at 60, 120 and 75 Hz.
+- **Smoothing at 144 Hz gave 30, not 60.** On a display that isn't a whole multiple of 30 the in-betweens sit on a
+  grid of vsyncs that needs 2 or more a frame; when the render-thread budget allowed 1 (it does, at about 5.5 ms a
+  replay) no grid fitted and none were made. Now the in-betweens are then spaced evenly (each on the vsync after its
+  time): 60 images a second at 144 (`[pace]` 633 in 10 s).
+- **Settings check.** Every wired row's key is read where it acts (`gfx.c`, `vk.c`, `input.c`, `interp.c`,
+  `patch.c`, `overlay.cpp`); the menu applies display, vsync, picture and controls at once, Motion smoothing /
+  Legacy frame rate / Language / Texture filtering at the next start (the tabs say so). Brightness 80, Stretch and
+  16:9 in a 1024x768 window checked in F3 screenshots. The menu's key paths were last driven on 12-08 (no key
+  presses this time: the PC was in use).
+- **Cheats, Silly, depth of field** (`runtime/gameopts.c`, written from docs/research.md "What the settings menu
+  changes"): day length (Story only: game data mode 0; the mMinutesPerDay values are freed once an area is loaded),
+  walk speed, immortal Pikmin, faster carrying, infinite juice / sprays, captains can't be knocked out, Pikmin /
+  captain / enemy size, low gravity throws, depth of field off. A cheat on in the ini at start marks the session
+  casual for Recomp Achievements, as the menu does. Proof (`KOPPILE_GAMEOPTS_LOG=1`, dumps): Mission 1 with Pikmin
+  huge, captain big and depth of field off (the Pikmin twice the size and sharp, local dumps `vis/omis`); Story:
+  sprays held at 1, the day step 3.09e-05 -> 1.54e-05 at 2x, a mission's timer untouched; 102 Pikmin, 3 captains,
+  7 enemies found (a whole-memory pass every 10th time, about 0.3 s on the options thread every 15 s, found the
+  enemies the narrow window missed); the Pikmin removal wrapped. Not seen happen: a Pikmin saved, juice put back,
+  a captain's health held (nothing hurt them in the scripted runs).
+- **Language** (`[Gameplay] language`, the console list's index, read at start by GetLanguageCode and am
+  GetDesiredLanguage): French shows "Histoire / Missions / Duel bingo" on the title. The menu had Deutsch and
+  Italiano swapped (4 is Italian in the list); fixed to 3 / 4.
+- **F3 screenshots** (the old build's key) to `captures/screenshot_<date>_<time>.png`, written on a thread;
+  `overlay_in_shots=1` includes the F7 overlay (never the F1 menu). `KOPPILE_SHOT=n` takes one at present n (tests).
+- **Texture filtering** `[Graphics] tex_filter` af2..af16: mipmapped, filtered samplers raised to that anisotropy
+  (`[vk] texture filtering: anisotropic 16x`).
+- `KOPPILE_GAMEOPTS_NAMES=1` logs every named tuning value as it is made (research): 375 names in the Story area, none
+  for bloom, shadows or draw distance, so those rows need render-side work.
+
+Still Coming soon: Render scale, Anti-aliasing, Shadow quality, Draw distance, Bloom, Texture packs, Aspect
+Ultrawide; Text speed, Subtitles, Skip seen cutscenes, Show timer / radar / squad count, Pikmin limit; Remap buttons,
+Button prompts; Faster plucking, Unlock all, Open save manager; Captain suit colours, Pikmin colour shuffle, Rainbow
+leaves, Giant fruit, Big head mode, Squeaky voices. Each needs research in the game (or, for the graphics ones, the
+NVN translation).
+
 ## M7 prep
 
 ### M7 prep: the engine built on the player's PC (2026-12-14)

@@ -5,12 +5,21 @@ entries at the bottom of each milestone. Numbers are from the player's 1.1.3 exe
 
 **Next run: start with** tools/overnight_prompt.md's Coming soon list, from where "Coming soon rows wired
 (2026-12-15)" (end of M6) stopped. Done there: Anti-aliasing, Open save manager, Remap buttons, Texture packs, Button
-prompts, Giant fruit, and (third run) Unlock all areas / missions (missions proven in the game's menu; Story areas
-opening on a closed file not seen). **For the owner:** `tools/overnight.ps1` passes the prompt to `claude -p`
+prompts, Giant fruit, (third run) Unlock all areas / missions (missions proven in the game's menu; Story areas
+opening on a closed file not seen), and (fourth run) Show timer / radar / squad count. **For the owner:** `tools/overnight.ps1` passes the prompt to `claude -p`
 unquoted, so Windows PowerShell 5.1 cuts it at the first `"` (runs only saw `...make every Coming`); passing it
 through a file or with `$prompt -replace '"', '\"'` would fix it (not changed here: tools/ is the owner's). Next, in this order:
-1. Text speed, Pikmin limit, Faster plucking (HUD rows done 2026-12-15, fourth run: see their entry). Plucking isn't a
-   named value (none of the 5,596 names in a Story run is about it); `PluckAI` / `NukuAI` / `DoNuku` strings in main are the leads.
+1. Text speed, Pikmin limit, Faster plucking (HUD rows done 2026-12-15, fourth run: see their entry). Leads from that
+   run (`KOPPILE_GAMEOPTS_NAMES=1` in the Story area: 5,596 values noted, none for these or for bloom):
+   - Plucking: strings `PluckAI` (main+0x14629DA), `NukuAI` (0x1447E81), `DoNuku` (0x14257D5): xref.py them to the
+     captain's pluck state, then its animation rate or wait frames.
+   - Text speed: `MsgWindow_00` (0x147644B), `MsgWindow_00_Message00_TextType00` (0x14286AC): xref to the message
+     window class and its per-frame letter count.
+   - Bloom: programs `bloom_reduce` / `bloom_gaussian` / `bloom_compose` (0x143AB74 / 0x14603DA / 0x146DADC) and
+     romfs `CMCmn/system/aglparam.szs` blm_default.baglblm (AAMP, hashed names): xref to the bloom pass and its
+     enable flag; vk.c names shaders only by guest code address, so the pass has to be found from the game's side.
+   - HUD panes by name (ui2d Pane: name +0x88, parent +0x0C, flags +0x40; Pane::Draw main+0xFDC708 wrapped in
+     gameopts.c) may also serve other 2D rows.
    Tools that help: `KOPPILE_GAMEOPTS_CLASSES=1` (owner classes of every other mover), `KOPPILE_GAMEOPTS_NAMES=1`
    (named values), texture dumps (`[Graphics] texture_dump=1`, `KOPPILE_TEX_RAW=1` for the raw bytes), the vtable
    sibling trick (compare first 120 entries in `build/dump/exefs/main` with engine/tools/nso.py; how fruit was found).

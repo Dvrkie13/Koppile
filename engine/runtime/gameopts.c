@@ -12,18 +12,22 @@
 //   wrapped; a removal asked by a deadly state is skipped and the Pikmin put back in its everyday state (main+0xC4E158).
 // - Game data (main+0x1EA24BC): +0x2F0 mode; spray counts; the juice fridge in SingleGameParams (+0x2F8 +0x15E8).
 // Nothing runs while every option is at its default. Its thread waits while the F1 menu is open.
+#include <ctype.h>
 #include <math.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <windows.h>
 #include "kernel.h"
 
 int ui_open(void);
+const char *ini_path(void);   // ini.c
 
 static uint32_t g_base;
 static volatile float g_day = 1, g_walk = 1, g_pik = 1, g_cap = 1, g_enemy = 1, g_fruit = 1;
 static volatile int g_safe, g_lowg, g_dof = 1, g_carry, g_immortal, g_sprays, g_juice;
-static volatile int g_bloom = 1, g_squeaky;
+static volatile int g_bloom = 1, g_squeaky, g_skipcut;
+static volatile long g_skips;   // (cutscenes skipped: the report)
 static volatile int g_hud = 15;   // HUD parts shown: bit 0 timer, 1 radar, 2 squad count, 3 subtitles
 
 static uint32_t rd(uint32_t a) { uint32_t v; memcpy(&v, rt_mem + a, 4); return v; }
@@ -62,6 +66,52 @@ void gameopts_setting(const char *k, const char *v) {
     else if (!strcmp(k, "subtitles")) g_hud = on(v) ? g_hud | 8 : g_hud & ~8;
     else if (!strcmp(k, "bloom")) g_bloom = on(v);
     else if (!strcmp(k, "squeaky")) g_squeaky = on(v);
+    else if (!strcmp(k, "skip_cutscenes")) g_skipcut = on(v);
+}
+// Skip seen cutscenes. The game lets any demo be skipped with + (its DemoSkipFlags set is all ones on every file,
+// so it keeps no "seen" record), so Koppile keeps one: the names of the demos that have played (3 letters, such as
+// z00 the day's landing), one a line in koppile_seen_cutscenes.txt next to Koppile.ini, noted when each one ends,
+// whether the option is on or not. hooks.c calls this every frame of the demo player with the current name ("" when
+// none plays); for a name on the list the skip button is reported pressed, and the game skips as for the player's
+// press. Movies (the opening) don't go through the demo player and are left as they are.
+static char g_seen[2048] = "\n", g_cur[8];
+static int g_seen_read, g_pressed;
+static void seen_path(char *out, size_t n) {
+    const char *ini = ini_path(), *sl = strrchr(ini, '\\'), *fs = strrchr(ini, '/');
+    if (fs > sl) sl = fs;
+    snprintf(out, n, "%.*skoppile_seen_cutscenes.txt", sl ? (int)(sl - ini + 1) : 0, ini);
+}
+static int seen(const char *nm) {
+    char k[12];
+    snprintf(k, sizeof k, "\n%s\n", nm);
+    return strstr(g_seen, k) != NULL;
+}
+static void seen_add(const char *nm) { if (!seen(nm) && strlen(g_seen) + 10 < sizeof g_seen) strcat(strcat(g_seen, nm), "\n"); }
+int gameopts_demo(const char *nm) {
+    for (const char *p = nm; *p; p++) if (!isalnum((unsigned char)*p)) return 0;   // (not a demo name)
+    char path[MAX_PATH];
+    if (!g_seen_read) {
+        g_seen_read = 1, seen_path(path, sizeof path);
+        FILE *f = fopen(path, "r");
+        char line[16];
+        while (f && fgets(line, sizeof line, f)) {
+            line[strcspn(line, "\r\n")] = 0;
+            if (*line && strlen(line) < 8) seen_add(line);
+        }
+        if (f) fclose(f);
+    }
+    if (strcmp(nm, g_cur)) {
+        if (*g_cur && !seen(g_cur)) {
+            seen_add(g_cur), seen_path(path, sizeof path);
+            FILE *f = fopen(path, "a");
+            if (f) fprintf(f, "%s\n", g_cur), fclose(f);
+            LOG("[gameopts] cutscene %s played: noted as seen\n", g_cur);
+        }
+        strcpy(g_cur, nm), g_pressed = 0;
+    }
+    if (!g_skipcut || !*nm || !seen(nm)) return 0;
+    if (!g_pressed) g_pressed = 1, g_skips++, LOG("[gameopts] skip seen cutscenes: %s seen before, skipped\n", nm);
+    return 1;
 }
 
 // ---- named values
@@ -595,7 +645,7 @@ static DWORD WINAPI opts_thread(void *p) {
 
 static const char *const KEYS[] = {"day_length", "walk_speed", "pikmin_size", "captain_size", "enemy_size",
     "captains_safe", "fast_carry", "immortal_pikmin", "infinite_sprays", "infinite_juice", "low_gravity", "depth_of_field",
-    "giant_fruit", "show_timer", "show_radar", "show_squad", "bloom", "squeaky", "subtitles"};
+    "giant_fruit", "show_timer", "show_radar", "show_squad", "bloom", "squeaky", "subtitles", "skip_cutscenes"};
 void gameopts_start(uint32_t main_base) {
     g_base = main_base;
     g_classes = getenv("KOPPILE_GAMEOPTS_CLASSES") != NULL;
@@ -621,6 +671,7 @@ void gameopts_report(void) {
             rd(m + 0x38A8), rd(m + 0x38AC));
     extern volatile long g_sq_frames;
     if (g_hud != 15) LOG("[gameopts] HUD parts shown %x, %ld pane draws skipped\n", g_hud, g_hidden);
+    if (g_skipcut) LOG("[gameopts] skip seen cutscenes: %ld skipped\n", g_skips);
     if (g_squeaky) LOG("[gameopts] squeaky voices: archive %08x, %ld voice frames pitched up\n", g_warc, g_sq_frames);
     for (int i = 0; i < g_nother; i++)
         LOG("[gameopts] other movers: class main+%#x x%d, scale %g\n", g_other[i].vt - g_base, g_other[i].n, g_other[i].scale);

@@ -29,3 +29,6 @@ GA_ADDR(GAMETIMER_GOT, 0x174682c)
 // Recomp Achievements (achievements.c, docs/achievements/HOOKS.md): the game-data manager's pointer; its +0x2f0 is the
 // mode (0 Story) and +0x2f8 the progress object SingleGameParams
 GA_ADDR(GAMEDATA_MGR, 0x1ea24bc)
+// Skip seen cutscenes (hooks.c, gameopts.c): in the demo player, `mov r5, r0` right after its skip button read
+// (bl 0xda9968, mask 0x400); the demo's name is a string at *(r4 + 0xc0)
+GA_ADDR(DEMO_SKIP_BTN, 0xa591c8)

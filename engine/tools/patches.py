@@ -24,6 +24,8 @@ def _define():
         GA.FRAME_LOOP: (0xE59F015C, []),
         # the named tuning value constructor (push {r4-r8, lr}): frames.c notes each object (60 FPS)
         GA.PARAM_CTOR: (0xE92D41F0, []),
+        # the demo player's skip button read (mov r5, r0): Skip seen cutscenes reports it pressed (hooks.c)
+        GA.DEMO_SKIP_BTN: (0xE1A05000, []),
     }
     patches = {
         # the graphics lock (push {r4, lr}): our version re-checks the lock mode once it holds the lock (hooks.c)

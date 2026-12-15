@@ -90,6 +90,7 @@ void frames_note(uint32_t obj);               // frames.c: a named tuning value 
 void gameopts_note(uint32_t obj);             // gameopts.c: the same, for the Cheats / Silly options
 void gameopts_start(uint32_t main_base);      // gameopts.c: the options from Koppile.ini, and their thread
 void gameopts_report(void);
+int gameopts_demo(const char *name);         // gameopts.c: the demo playing (hooks.c, each frame); 1 = report skip pressed
 
 // ---- IPC (ipc.c)
 uint32_t ipc_connect_port(const char *name, uint32_t *out_handle);

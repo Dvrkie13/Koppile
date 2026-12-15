@@ -3,12 +3,18 @@
 The plan is `docs/settings/KOPPILE_OWN_ENGINE_PLAN.md`; how the engine is built is `docs/ENGINE_ARCH.md`. Newest
 entries at the bottom of each milestone. Numbers are from the player's 1.1.3 exefs (main build ID d467f5ad…).
 
+**Eighth run (2026-12-15):** Skip seen cutscenes done (see its entry at the end of "Coming soon rows wired"):
+Deluxe lets every cutscene be skipped, so Koppile keeps its own list of played ones and presses the game's skip for
+those. Text speed looked at, not done: no named value, no romfs parameter (lyt_text_anim.szs is the banner texts);
+the message window strings (`MsgWindow_00` main+0x147644B) only lead to name getters. Next for it: find who reads the
+dialogue TextBox each frame (wrap Pane::Draw as subtitles do, log the "Ugh..." TextBox's fields over a few frames
+on the new-game route at presents 6000-6400, where the letters appear).
 **Seventh run (2026-12-15):** only the Pikmin limit tried; it stays Coming soon (slots raised to 155 and the game
 ran, but the field cap wasn't found and more than 100 out wasn't seen: see "Pikmin limit: still Coming soon" at the
 end of "Coming soon rows wired"). Nothing else changed. The overnight prompt still arrived cut at `...make every Coming`
 (the quoting issue below); this run read the whole of `tools/overnight_prompt.md` itself.
 **Sixth run (2026-12-15):** Squeaky voices and Subtitles done (see their entries at the end of "Coming soon rows
-wired"). Still Coming soon: Text speed, Skip seen cutscenes, Pikmin limit, Faster plucking, Captain suit colours,
+wired"). Still Coming soon: Text speed, Pikmin limit, Faster plucking, Captain suit colours,
 Pikmin colour shuffle, Rainbow leaves, Big head mode, Draw distance, Aspect Ultrawide. Sixth-run leads:
    - Faster plucking: `DoNuku` (main+0x14257D5) is the name getter (slot +0x1C) of a Pikmin AI action class, vtable
      main+0x16EAF54 (slot +0x4C main+0xC3CD04 reads its actor at +0x5C); `NukuAI` / `PluckAI` getters sit at
@@ -1633,6 +1639,26 @@ The engine-side rows first (no game research needed). Wired now:
   in the area opens the Hints window (a Rock Pikmin page), which ignores B for several seconds: B held
   1 s about 10 s after it opened closed it, B 3 s after did not; + opens the pause menu. `$Input` can't be a
   PowerShell script parameter (it is the pipeline variable; the first route script lost its presses that way).
+
+- **Skip seen cutscenes** (eighth run, 2026-12-15; `[Gameplay] skip_cutscenes`, hooks.c + gameopts.c `gameopts_demo`,
+  live). The demo player (one big state function, state at +0x7B8) reads the skip button with `bl main+0xDA9968`
+  (mask 0x400, +) and keeps the result in r5 (`mov r5, r0` at main+0xA591C8); with it pressed it fades (10 frames)
+  and skips, unless the game-data manager's `DemoSkipFlags` (main+0x1EA24BC -> +0x9C30, a 12 x 256-bit set; +0x34
+  looks the demo's 3-letter name up, 0 = skippable) says no. That set is all ones on every file seen (day-35 and new
+  game, 3,072 bits) and the name isn't in its table, so Deluxe lets every cutscene be skipped (the "+ Skip" prompt is
+  there on a new game's first scene too): the game keeps no "seen" record. So Koppile keeps one: a checked hook site
+  at main+0xA591C8 (patches.py `DEMO_SKIP_BTN`, word E1A05000; needs the game code regenerated) passes the demo's
+  name (`*(r4 + 0xC0)`, "" when none plays: `z00` the day's landing, `c00` the new game's first scene) to
+  gameopts.c, which notes each name in `koppile_seen_cutscenes.txt` next to Koppile.ini when it ends (option on or
+  off) and, with the option on, reports the button pressed for a noted name; the game then skips as for a press.
+  Movies (the opening) don't go through the demo player: untouched. Proof (sandbox copies, scratch folders
+  `build/tmp/nA`, `sB`, `sC` with their own ini and list, F3 shots local in `build/tmp/sk/`): skip off, the landing
+  plays with the game's "+ Skip" prompt at present 3480 (`sk0b_3480`); new game with the option on and an empty list:
+  "Ugh... What happened?" still plays (`nA_6400`, nothing skipped); Story with it off noted `z00`; Story with it on
+  and that list: `[gameopts] skip seen cutscenes: z00 seen before, skipped`, a black frame at 3465 and the area
+  playing at 3480 (`sC_3480`). **Not proven:** the menu toggle driven by keys (same live path as the other rows),
+  other demos than z00 (c00's end wasn't reached by script), a skip mid-demo after the option is turned on.
+  Limit: only cutscenes played with Koppile count (a fresh install skips nothing until each has played once).
 
 Not done tonight and why: the rest of the list needs game research (text speed, Pikmin slots, fruit /
 heads / colours, voice pitch at the sound's source rather than all audio) or new render work (bloom / shadow /

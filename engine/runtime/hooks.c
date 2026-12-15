@@ -23,6 +23,13 @@ int rt_hook(Cpu *c, uint32_t site) {
         if (n == 1) LOG("[m2] the game reached its frame loop (main+%#x)\n", GA_FRAME_LOOP);
         else if ((n & 1023) == 0) LOG("[m2] frame loop: %lld passes\n", (long long)n);
     } else if (site == g_main_base + GA_PARAM_CTOR) frames_note(c->r[0]), gameopts_note(c->r[0]);
+    else if (site == g_main_base + GA_DEMO_SKIP_BTN) {   // the demo player: its name is a string at *(r4 + 0xc0)
+        uint32_t k;
+        char nm[8] = "";
+        memcpy(&k, rt_mem + c->r[4] + 0xc0, 4);
+        if (k >= 0x08000000u) memcpy(nm, rt_mem + k, 7);
+        if (gameopts_demo(nm) && !c->r[0]) c->r[0] = 1;
+    }
     (void)c;
     return 0;
 }

@@ -83,3 +83,6 @@ openh264*.dll.bz2
 # Game screenshots from the frame-rate work (game pictures, never committed)
 docs/hfr_shots/
 docs/engine_shots/
+
+# F3 screenshots when the engine runs from the repo folder (game pictures)
+captures/

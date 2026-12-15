@@ -42,6 +42,13 @@ int ini_get(const char *key, char *out, size_t n);
 static int ini_int(const char *k, int def) { char v[32]; return ini_get(k, v, sizeof v) ? atoi(v) : def; }
 // Koppile.ini vsync (default 1): 1 = FIFO (images wait for the display's refresh, no tearing); 0 = mailbox (the newest
 // image at the next refresh, the game never waits for it), else immediate (may tear), else FIFO all the same
+int gfx_save_png(const char *path, const void *px, int w, int h, int pitch, int bgr) {
+    SDL_Surface *s = SDL_CreateSurfaceFrom(w, h, bgr ? SDL_PIXELFORMAT_XRGB8888 : SDL_PIXELFORMAT_XBGR8888, (void *)px, pitch);
+    int ok = s && SDL_SavePNG(s, path);
+    SDL_DestroySurface(s);
+    return ok;
+}
+
 static VkPresentModeKHR present_mode(void) {
     if (ini_int("vsync", 1)) return VK_PRESENT_MODE_FIFO_KHR;
     VkPresentModeKHR ms[16], best = VK_PRESENT_MODE_FIFO_KHR;
@@ -80,7 +87,8 @@ static void make_swapchain(void) {
         .sType = VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR, .surface = g.surf, .minImageCount = n,
         .imageFormat = f.format, .imageColorSpace = f.colorSpace, .imageExtent = caps.currentExtent,
         .imageArrayLayers = 1,
-        .imageUsage = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT,
+        .imageUsage = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT |
+                      (caps.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_SRC_BIT),   // (F3 screenshots read it)
         .imageSharingMode = VK_SHARING_MODE_EXCLUSIVE, .preTransform = caps.currentTransform,
         .compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR, .presentMode = present_mode(),
         .clipped = VK_TRUE, .oldSwapchain = old,
@@ -433,6 +441,10 @@ static DWORD WINAPI gfx_thread(void *arg) {
             if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat &&
                 (e.key.key == SDLK_F11 || (e.key.key == SDLK_RETURN && (e.key.mod & SDL_KMOD_ALT))))
                 place_window(!g_fs);
+            if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat && e.key.key == SDLK_F3) {   // a screenshot (the old key)
+                void render_screenshot(void);
+                render_screenshot();
+            }
             if (e.type == SDL_EVENT_GAMEPAD_ADDED) pad_added(e.gdevice.which);
             if (e.type == SDL_EVENT_GAMEPAD_REMOVED) pad_removed(e.gdevice.which);
             if (e.type == SDL_EVENT_WINDOW_FOCUS_GAINED || e.type == SDL_EVENT_WINDOW_FOCUS_LOST) {

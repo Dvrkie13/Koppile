@@ -2539,6 +2539,43 @@ static int bright_pass(VkCommandBuffer cb, const TexBk *b, const GfxTarget *tg, 
     return 1;
 }
 
+// ---- screenshots (F3, gfx.c): the window's image as shown, the F7 overlay in it when [Performance overlay]
+// overlay_in_shots=1 (never the F1 menu: taken before it then), to captures/screenshot_<date>_<time>.png on a thread.
+// KOPPILE_SHOT=n[,m...]: also at those presents (tests).
+static volatile LONG g_shot_req;
+static Ring g_shot;
+void render_screenshot(void) { InterlockedExchange(&g_shot_req, 1); }
+typedef struct { uint8_t *px; uint32_t w, h; int bgr, ui; } Shot;
+static DWORD WINAPI shot_write(void *p) {
+    Shot *s = p;
+    SYSTEMTIME t;
+    GetLocalTime(&t);
+    char path[96];
+    CreateDirectoryA("captures", NULL);
+    snprintf(path, sizeof path, "captures/screenshot_%04d%02d%02d_%02d%02d%02d.png", t.wYear, t.wMonth, t.wDay, t.wHour,
+             t.wMinute, t.wSecond);
+    for (int i = 2; GetFileAttributesA(path) != INVALID_FILE_ATTRIBUTES && i < 100; i++)   // (two in one second)
+        snprintf(path, sizeof path, "captures/screenshot_%04d%02d%02d_%02d%02d%02d_%d.png", t.wYear, t.wMonth, t.wDay,
+                 t.wHour, t.wMinute, t.wSecond, i);
+    int ok = gfx_save_png(path, s->px, (int)s->w, (int)s->h, (int)s->w * 4, s->bgr);
+    LOG("[shot] %s %s (%ux%u, %s)\n", ok ? "saved" : "could not save", path, s->w, s->h, s->ui ? "with the overlay" : "the game only");
+    free(s->px);
+    free(s);
+    return 0;
+}
+// (render_present, the swapchain image in `layout`) its copy into g_shot, the layout kept
+static void shot_copy(VkCommandBuffer cb, const GfxTarget *tg, VkImageLayout layout) {
+    VkDeviceSize need = (VkDeviceSize)tg->width * tg->height * 4;
+    if (g_shot.size < need) {
+        if (g_shot.buf) vkDestroyBuffer(V->dev, g_shot.buf, NULL), vkFreeMemory(V->dev, g_shot.mem, NULL);
+        make_buffer(&g_shot, need, VK_BUFFER_USAGE_TRANSFER_DST_BIT);
+    }
+    image_barrier(tg->image, VK_IMAGE_ASPECT_COLOR_BIT, layout, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+    VkBufferImageCopy c = {.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, .imageExtent = {tg->width, tg->height, 1}};
+    vkCmdCopyImageToBuffer(cb, tg->image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, g_shot.buf, 1, &c);
+    image_barrier(tg->image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, layout);
+}
+
 void render_present(NvnTexture *tex) {
     if (!start()) return;
     static int log_last = -1;                                  // KOPPILE_VK_LOG_LAST=1: each present's last fragment shader
@@ -2551,7 +2588,8 @@ void render_present(NvnTexture *tex) {
     TexBk *b = g_shown ? g_shown : tex_bk(tex);
     GfxTarget tg;
     double ta0 = now_ms();
-    int idx = gfx_acquire(f->acquired, &tg);
+    int idx = gfx_acquire(f->acquired, &tg), shot = 0, shot_ui = 0;
+    GfxTarget shot_tg = {0};
     g_acquire_ms += now_ms() - ta0;
     g_wait_total_ms += now_ms() - ta0;
     if (idx >= 0) {
@@ -2572,7 +2610,19 @@ void render_present(NvnTexture *tex) {
                 vkCmdBlitImage(cb, b->img, VK_IMAGE_LAYOUT_GENERAL, tg.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &bl, VK_FILTER_LINEAR);
         }
         ui_frame_times(g_walk_ms, g_gpu_ms);
-        image_barrier(tg.image, VK_IMAGE_ASPECT_COLOR_BIT, ui_draw(cb, &tg), VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);   // F1 menu, F7 overlay
+        for (const char *p = getenv("KOPPILE_SHOT"); p && *p; p = strchr(p, ',') ? strchr(p, ',') + 1 : "")
+            if (strtoull(p, NULL, 10) == g_frame_no + 1) g_shot_req = 1;
+        if (g_shot_req) {
+            char v[8] = "0", m[8] = "0";
+            ini_get("overlay_in_shots", v, sizeof v), ini_get("show_fps", m, sizeof m);
+            shot_ui = atoi(v) && atoi(m) && !ui_open() ? 1 : 0;
+            shot = 1, g_shot_req = 0;
+            shot_tg = tg;
+        }
+        if (shot && !shot_ui) shot_copy(cb, &tg, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+        VkImageLayout ul = ui_draw(cb, &tg);                      // F1 menu, F7 overlay
+        if (shot && shot_ui) shot_copy(cb, &tg, ul);
+        image_barrier(tg.image, VK_IMAGE_ASPECT_COLOR_BIT, ul, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
     }
     // KOPPILE_VK_DUMP=n[,m-k...]: the window texture of presents n and m..k as build/tmp/frame_<n>.ppm (local only: game
     // output). Read back when this frame slot comes round again (its fence already waited), so dumping doesn't
@@ -2614,6 +2664,17 @@ void render_present(NvnTexture *tex) {
     VkResult r = vkQueueSubmit(V->queue, 1, &si, f->fence);
     if (r != VK_SUCCESS) FATAL("[vk] vkQueueSubmit: %d (frame %llu, %llu draws so far)\n", (int)r, (unsigned long long)g_frame_no, (unsigned long long)g_draws);
     if (idx >= 0) gfx_queue_present(idx, g_rendered[idx & 7]);
+    if (shot) {   // (one wait for this frame: a screenshot is rare)
+        VKC(vkWaitForFences(V->dev, 1, &f->fence, VK_TRUE, UINT64_MAX));
+        Shot *s = malloc(sizeof *s);
+        size_t n = (size_t)shot_tg.width * shot_tg.height * 4;
+        if (s && (s->px = malloc(n))) {
+            memcpy(s->px, g_shot.ptr, n);
+            s->w = shot_tg.width, s->h = shot_tg.height, s->ui = shot_ui;
+            s->bgr = shot_tg.format == VK_FORMAT_B8G8R8A8_UNORM || shot_tg.format == VK_FORMAT_B8G8R8A8_SRGB;
+            CloseHandle(CreateThread(NULL, 0, shot_write, s, 0, NULL));
+        } else free(s);
+    }
     if (g_rt_on) {
         VKC(vkWaitForFences(V->dev, 1, &f->fence, VK_TRUE, UINT64_MAX));
         rt_write((unsigned long long)g_frame_no + 1);

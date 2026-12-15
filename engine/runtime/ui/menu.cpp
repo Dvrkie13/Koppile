@@ -150,7 +150,8 @@ static const Row DISPLAY_ROWS[] = {
     Sel("Overlay corner", "Performance overlay", "overlay_corner", "1", "Top left|Top right|Bottom left|Bottom right", NULL),
     Sld("Overlay size", "Performance overlay", "overlay_size", "100", 75, 150, 1, "%"),
     Sld("Overlay opacity", "Performance overlay", "overlay_opacity", "90", 40, 100, 1, "%"),
-    Soon(Tog("Include overlay in screenshots", "Display", "overlay_in_shots", "0")),
+    Tog("Include overlay in screenshots", "Display", "overlay_in_shots", "0",
+        "1 = F3 screenshots include the F7 overlay (never the F1 menu)"),
 };
 static const Row GRAPHICS_ROWS[] = {
     Head("Resolution"),
@@ -749,7 +750,7 @@ struct Tab { const char *name; int ic; const Row *rows; int n; const char *note;
 static const Tab TABS[] = {
     {"Display", IC_DISPLAY, ROWS(DISPLAY_ROWS),
      "Motion smoothing and Legacy frame rate apply the next time the game starts.\n"
-     "F11 or Alt+Enter switches the window mode for this run. F7 cycles the overlay."},
+     "F11 or Alt+Enter switches the window mode for this run. F7 cycles the overlay. F3 saves a screenshot."},
     {"Graphics", IC_GRAPHICS, ROWS(GRAPHICS_ROWS), NULL},
     {"Gameplay", IC_GAMEPLAY, ROWS(GAMEPLAY_ROWS), "Language applies the next time the game starts."},
     {"Controls", IC_CONTROLS, ROWS(CONTROL_ROWS), "Keys and buttons: [Keys] and [Gamepad buttons] in Koppile.ini."},

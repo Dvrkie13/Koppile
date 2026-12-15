@@ -71,7 +71,7 @@ set(KOPPILE_SDL3_DIR "${CMAKE_SOURCE_DIR}/../build/deps/sdl3-mingw" CACHE PATH "
 set(KOPPILE_SDL3_SRC "${CMAKE_SOURCE_DIR}/../build/deps/SDL" CACHE PATH "SDL3 source (for its Vulkan headers)")
 find_package(SDL3 CONFIG REQUIRED PATHS "${KOPPILE_SDL3_DIR}" NO_DEFAULT_PATH)
 set(KOPPILE_IMGUI "${CMAKE_SOURCE_DIR}/third_party/imgui")   # Dear ImGui 1.91.9 (MIT), copied from LAS Recomp
-add_library(koppile_gfx OBJECT runtime/gfx/gfx.c runtime/gfx/audio_out.c runtime/nvn/vk.c runtime/nvn/vkshader.c runtime/nvn/maxwell/translate.c
+add_library(koppile_gfx OBJECT runtime/gfx/gfx.c runtime/gfx/audio_out.c runtime/nvn/vk.c runtime/nvn/texpack.c runtime/nvn/vkshader.c runtime/nvn/maxwell/translate.c
   runtime/ui/menu.cpp runtime/ui/overlay.cpp ${KOPPILE_IMGUI}/imgui.cpp ${KOPPILE_IMGUI}/imgui_draw.cpp ${KOPPILE_IMGUI}/imgui_tables.cpp
   ${KOPPILE_IMGUI}/imgui_widgets.cpp ${KOPPILE_IMGUI}/backends/imgui_impl_sdl3.cpp ${KOPPILE_IMGUI}/backends/imgui_impl_vulkan.cpp)
 target_include_directories(koppile_gfx PRIVATE runtime "${KOPPILE_SDL3_SRC}/src/video/khronos" ${KOPPILE_IMGUI})

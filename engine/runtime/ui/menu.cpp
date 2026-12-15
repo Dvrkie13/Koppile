@@ -180,7 +180,8 @@ static const Row GRAPHICS_ROWS[] = {
     Soon(Tog("Bloom", "Graphics", "bloom", "1")),
     Head("Advanced"),
     Sel("Graphics backend", "Graphics", "backend", "vulkan", "Vulkan", "vulkan", "the engine draws with Vulkan (the only one)"),
-    Soon(Tog("Texture packs", "Graphics", "texture_packs", "0")),
+    Tog("Texture packs", "Graphics", "texture_packs", "0",
+        "1 = textures from texture_packs\\ next to the game replace the game's (docs/TEXTURE_PACKS.md)"),
 };
 static const Row GAMEPLAY_ROWS[] = {
     Head("Text and language"),
@@ -765,7 +766,7 @@ static const Tab TABS[] = {
     {"Display", IC_DISPLAY, ROWS(DISPLAY_ROWS),
      "Motion smoothing and Legacy frame rate apply the next time the game starts.\n"
      "F11 or Alt+Enter switches the window mode for this run. F7 cycles the overlay. F3 saves a screenshot."},
-    {"Graphics", IC_GRAPHICS, ROWS(GRAPHICS_ROWS), "Texture filtering applies the next time the game starts."},
+    {"Graphics", IC_GRAPHICS, ROWS(GRAPHICS_ROWS), "Texture filtering and Texture packs apply the next time the game starts."},
     {"Gameplay", IC_GAMEPLAY, ROWS(GAMEPLAY_ROWS), "Language applies the next time the game starts."},
     {"Controls", IC_CONTROLS, ROWS(CONTROL_ROWS), "Keys and buttons: [Keys] and [Gamepad buttons] in Koppile.ini."},
     {"Cheats", IC_CHEATS, ROWS(CHEAT_ROWS), NULL},

@@ -1381,6 +1381,7 @@ The engine-side rows first (no game research needed). Wired now:
 | Graphics | Anti-aliasing: Off / FXAA | [Graphics] aa = off / fxaa | now |
 | Cheats | Open save manager (the warning's button) | - | now |
 | Controls | Remap buttons: Controller... / Keyboard... / Reset to defaults | [Keys], [Gamepad buttons] pad_* | now |
+| Graphics | Texture packs | [Graphics] texture_packs = 0 / 1 (dumps: texture_dump = 1) | next start |
 
 - **Anti-aliasing** (`vk.c` bright_pass, now "the present pass"): with aa=fxaa the game's image goes through a small
   FXAA (luma contrast, edge direction, a short search along the edge; written here from Lottes' idea, no copied code)
@@ -1409,6 +1410,17 @@ The engine-side rows first (no game research needed). Wired now:
   real pad (none on this PC; SDL pad events can't be faked by KOPPILE_TEST_PAD); the owner should try it once.
 - Fixed on the way: "Controller..." / "Keyboard..." / "Unlock for this file..." drew "?" (the menu font has no
   U+2026); they use three dots now.
+
+- **Texture packs** (`nvn/texpack.c`, `pack_bk` in `vk.c`; folder layout and rules in docs/TEXTURE_PACKS.md): a 2D
+  texture the CPU filled, first sampled by a draw and not sharing memory with a render target, is hashed (its guest
+  bytes, every level, plus size and format); a PNG named with that hash anywhere under `texture_packs\` next to
+  Koppile.ini replaces it: RGBA8 (sRGB if the game's is) at the PNG's size, mipmaps blitted when the game's has them,
+  one image per hash, never re-uploaded from guest memory. `texture_dump=1` (or `KOPPILE_TEX_DUMP=1`) writes each
+  new texture's level 0 as PNG (RGBA8 / BGRA8 / R8 / RG8 / BC1-5 decoded here; BC7, BC6H, ASTC, float only logged).
+  The title uses RGBA8, BC1 / BC3 sRGB, BC4, BC5 and BC5 signed (normal maps): 110 textures, 109 decoded.
+  Proof (scratch ini `build/tmp/tp`, local): the dumped fern leaf `595d1a17c1df31a8` (512x659 BC3 sRGB), recoloured
+  and at 1024x1318, replaced it on the title in an F3 shot at present 1000 (the right-hand ferns magenta, nothing
+  else changed); the same hash in a second run; title pacing as without (median 33.4 ms). Ships no packs.
 
 Not done tonight and why: the rest of the list needs game research (HUD objects, text speed, Pikmin slots, fruit /
 heads / colours, voice pitch at the sound's source rather than all audio) or new render work (bloom / shadow /

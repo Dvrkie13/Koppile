@@ -24,6 +24,7 @@
 #include "../gfx/vkapi.h"
 #include "../ui/menu.h"
 #include "interp.h"
+#include "texpack.h"
 
 #define FRAMES 2
 #define RING_SIZE (192ull << 20)
@@ -459,6 +460,7 @@ typedef struct {
     VkImageAspectFlags aspect;
     uint32_t w, h, d, layers, levels, samples;
     int is3d, cube, uploaded, gpu;   // gpu: the GPU wrote it (never uploaded from guest memory again)
+    int pack;                        // a texture pack's PNG (texpack.c): never uploaded from guest memory
     TexView *views;
 } TexBk;
 
@@ -508,6 +510,7 @@ static TexBk *make_image(uint32_t nvnfmt, VkFormat vf, uint32_t target, uint32_t
 }
 
 static void upload(NvnTexture *t, TexBk *b);
+static void pass_end(void);
 
 // Images by guest address: the game often makes a second NVN texture over the same memory (a render target and the
 // texture that samples it). Both must share one image, or the sampler sees a blank copy.
@@ -579,6 +582,53 @@ static TexBk *tex_bk(NvnTexture *t) {
     return b;
 }
 
+static int srgb_fmt(uint32_t f) { return f == 0x37 || f == 0x38 || (f >= 0x45 && f <= 0x48) || f == 0x4E || (f >= 0x87 && f <= 0x94) || f == 0x9A || f == 0x9B; }
+// A texture pack's image for t (texpack.c), or NULL: plain 2D textures the CPU filled, first used by a draw and not
+// sharing memory with a render target. RGBA8 at the PNG's size (sRGB if the game's is), mipmaps made by blits when the
+// game's texture has them. Not in the alias table: guest writes never reach it, and one image serves every texture
+// with that hash. shortcut: the PNG loads on the render thread at first use (a hitch); a loader thread if packs grow.
+static TexBk *pack_bk(NvnTexture *t) {
+    if (!texpack_active() || !t->addr || !t->layout.fmt || (t->target != 1 && t->target != 7) || t->layout.layers > 1 ||
+        t->samples > 1 || aspect_of(t->format) != VK_IMAGE_ASPECT_COLOR_BIT)
+        return NULL;
+    for (Alias *a = g_alias[alias_hash(t->addr)]; a; a = a->next) if (a->addr == t->addr) return NULL;
+    void *px = NULL;
+    uint32_t w = 0, h = 0;
+    void **slot = texpack_find(t, &px, &w, &h);
+    if (!slot) return NULL;
+    if (*slot) return *slot;
+    uint32_t lv = 1;
+    if (t->levels > 1) for (uint32_t m = w > h ? w : h; m > 1; m >>= 1) lv++;
+    TexBk *b = make_image(0x25, srgb_fmt(t->format) ? VK_FORMAT_R8G8B8A8_SRGB : VK_FORMAT_R8G8B8A8_UNORM, 1, w, h, 1, 1, lv, 1);
+    void *dst;
+    VkDeviceSize off = 0;
+    if (b) pass_end(), off = ring_alloc((VkDeviceSize)w * h * 4, 16, &dst);
+    if (!b || off == UINT64_MAX) { free(px); return NULL; }   // (the frame's memory is full: tried again next use)
+    memcpy(dst, px, (size_t)w * h * 4);
+    free(px);
+    VkBufferImageCopy r = {.bufferOffset = off, .imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, .imageExtent = {w, h, 1}};
+    vkCmdCopyBufferToImage(cmd(), fr[cur].ring.buf, b->img, VK_IMAGE_LAYOUT_GENERAL, 1, &r);
+    for (uint32_t i = 1; i < lv; i++) {
+        barrier_all();
+        int32_t sw = (int32_t)(w >> (i - 1)), sh = (int32_t)(h >> (i - 1));
+        VkImageBlit bl = {.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, i - 1, 0, 1}, .srcOffsets = {{0, 0, 0}, {sw ? sw : 1, sh ? sh : 1, 1}},
+                          .dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, i, 0, 1},
+                          .dstOffsets = {{0, 0, 0}, {sw > 1 ? sw / 2 : 1, sh > 1 ? sh / 2 : 1, 1}}};
+        vkCmdBlitImage(cmd(), b->img, VK_IMAGE_LAYOUT_GENERAL, b->img, VK_IMAGE_LAYOUT_GENERAL, 1, &bl, VK_FILTER_LINEAR);
+    }
+    barrier_all();
+    b->uploaded = b->pack = 1;
+    g_uploads++;
+    return *slot = b;
+}
+
+// the image of a texture a draw samples: a pack's, else its own
+static TexBk *sampled_bk(NvnTexture *t) {
+    TexBk *b = t && !t->backend ? pack_bk(t) : NULL;
+    if (b) t->backend = b;
+    return b ? b : tex_bk(t);
+}
+
 static VkImageViewType view_type(TexBk *b, int textype) {
     if (b->is3d) return VK_IMAGE_VIEW_TYPE_3D;                 // (2D-array views of a 3D image are for targets only)
     switch (textype) {
@@ -631,7 +681,7 @@ static const VkComponentMapping IDENTITY = {VK_COMPONENT_SWIZZLE_IDENTITY, VK_CO
 
 // a sampled view of texture t through NVN view v (may be NULL) as shader texture type `textype`
 static VkImageView sample_view(NvnTexture *t, const NvnTextureView *v, int textype) {
-    TexBk *b = tex_bk(t);
+    TexBk *b = sampled_bk(t);
     if (!b) return VK_NULL_HANDLE;
     if (!b->uploaded && !b->gpu) upload(t, b);
     VkFormat fmt = b->fmt;
@@ -676,7 +726,7 @@ static void pass_end(void);
 // guest texels -> image: every level and layer (block-linear -> linear in the ring, then a buffer copy)
 static void upload(NvnTexture *t, TexBk *b) {
     b->uploaded = 1;
-    if (!t->addr || !t->layout.fmt) return;
+    if (b->pack || !t->addr || !t->layout.fmt) return;
     pass_end();
     const FormatInfo *fi = t->layout.fmt;
     uint64_t layer_size = tegra_layer_size(&t->layout);
@@ -1532,7 +1582,7 @@ static void draw(uint32_t mode, int itype, uint32_t first, uint32_t count, uint6
             if (!h || tic >= (uint32_t)st.tpool->count) continue;
             NvnTexture *t = ((NvnTexEntry *)st.tpool->entries)[tic].tex;
             if (!t) continue;
-            TexBk *b = tex_bk(t);
+            TexBk *b = sampled_bk(t);
             if (b && !b->uploaded && !b->gpu) upload(t, b);
             static const char *probe_tex = (const char *)-1;  // KOPPILE_VK_PROBE_TEX=<hex address>[,...]: dump them when sampled
             if (probe_tex == (const char *)-1) probe_tex = getenv("KOPPILE_VK_PROBE_TEX");
@@ -2177,6 +2227,7 @@ static int start(void) {
     V = gfx_vk();
     if (!V) return 0;
     if (!vkshader_init()) return 0;
+    texpack_init();
     maxwell_gmem_base = 0;                                     // global memory: the frame ring (see stage_set)
     maxwell_gmem_size = RING_SIZE;
     if (V->props.limits.timestampComputeAndGraphics) {

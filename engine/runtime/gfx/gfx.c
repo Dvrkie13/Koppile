@@ -49,6 +49,26 @@ int gfx_save_png(const char *path, const void *px, int w, int h, int pitch, int 
     return ok;
 }
 
+// (texture dumps and packs: RGBA8 bytes in memory order, alpha kept)
+int gfx_save_png_rgba(const char *path, const void *px, int w, int h) {
+    SDL_Surface *s = SDL_CreateSurfaceFrom(w, h, SDL_PIXELFORMAT_RGBA32, (void *)px, w * 4);
+    int ok = s && SDL_SavePNG(s, path);
+    SDL_DestroySurface(s);
+    return ok;
+}
+void *gfx_load_png_rgba(const char *path, uint32_t *w, uint32_t *h) {
+    SDL_Surface *s = SDL_LoadPNG(path), *c = s ? SDL_ConvertSurface(s, SDL_PIXELFORMAT_RGBA32) : NULL;
+    SDL_DestroySurface(s);
+    if (!c) return NULL;
+    uint8_t *px = c->w > 0 && c->h > 0 && c->w <= 16384 && c->h <= 16384 ? malloc((size_t)c->w * c->h * 4) : NULL;
+    if (px) {
+        for (int y = 0; y < c->h; y++) memcpy(px + (size_t)y * c->w * 4, (uint8_t *)c->pixels + (size_t)y * c->pitch, (size_t)c->w * 4);
+        *w = (uint32_t)c->w, *h = (uint32_t)c->h;
+    }
+    SDL_DestroySurface(c);
+    return px;
+}
+
 static VkPresentModeKHR present_mode(void) {
     if (ini_int("vsync", 1)) return VK_PRESENT_MODE_FIFO_KHR;
     VkPresentModeKHR ms[16], best = VK_PRESENT_MODE_FIFO_KHR;

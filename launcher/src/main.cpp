@@ -239,6 +239,11 @@ static void web_start() {
 }
 
 static LRESULT CALLBACK wnd_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
+  static const UINT show_saves = RegisterWindowMessageW(L"KoppileShowSaves");   // the engine's F1 menu: "Open save manager"
+  if (m == show_saves) {
+    if (IsIconic(h)) ShowWindow(h, SW_RESTORE);
+    SetForegroundWindow(h); saves_send(); post(R"({"t":"open","v":"saves"})"); return 0;
+  }
   switch (m) {
     case WM_SIZE: fit(); if (g_ctl) g_ctl->put_IsVisible(w != SIZE_MINIMIZED); return 0;
     case WM_DPICHANGED: { RECT* r = (RECT*)l; SetWindowPos(h, nullptr, r->left, r->top, r->right - r->left, r->bottom - r->top, SWP_NOZORDER | SWP_NOACTIVATE); return 0; }

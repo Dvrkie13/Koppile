@@ -44,6 +44,7 @@ const char *gfx_monitors(void);
 void gfx_display_changed(int fullscreen);
 void gfx_vsync_changed(void);
 void render_display_changed(void);
+extern const char *g_sandbox_dir, *g_user_save_dir;   // fs.c: where the game's saves are
 }
 
 static CRITICAL_SECTION g_cs;
@@ -208,7 +209,7 @@ static const Row CONTROL_ROWS[] = {
     Sld("Vibration strength", "Gamepad", "vibration_strength", "70", 0, 100, 1, "%"),
 };
 static const Row CHEAT_ROWS[] = {
-    Soon(Warn("Cheats can affect your save. Back up first.", "Open save manager")),
+    Warn("Cheats can affect your save. Back up first.", "Open save manager"),
     Head("Time and movement"),
     Seg("Day length", "Cheats", "day_length", "1", "Normal|1.5x|2x|3x|Endless", "1|1.5|2|3|endless"),
     Seg("Walk speed", "Cheats", "walk_speed", "1", "1x|1.25x|1.5x|2x", "1|1.25|1.5|2"),
@@ -1068,6 +1069,29 @@ static void row(const Row &r, float x0, float x1, float y, bool first) {
 }
 
 // the Cheats warning bar: 58 high from y
+// "Open save manager": the launcher's Saves page (a running launcher is asked by a window message and comes forward),
+// else the saves folder's path in the warning for a while
+static char g_warn_say[360];
+static double g_warn_until;
+static void open_saves(void) {
+    static const UINT msg = RegisterWindowMessageA("KoppileShowSaves");
+    HWND l = FindWindowA("KoppileLauncher", NULL);
+    DWORD pid = 0;
+    if (l) {
+        GetWindowThreadProcessId(l, &pid);
+        AllowSetForegroundWindow(pid);
+        PostMessageA(l, msg, 0, 0);
+        snprintf(g_warn_say, sizeof g_warn_say, "The launcher's Saves page is open.");
+    } else {
+        char rel[300], full[300];
+        if (g_user_save_dir) snprintf(rel, sizeof rel, "%s", g_user_save_dir);
+        else snprintf(rel, sizeof rel, "%s\\save", g_sandbox_dir ? g_sandbox_dir : "build\\sandbox\\engine");
+        if (!GetFullPathNameA(rel, sizeof full, full, NULL)) snprintf(full, sizeof full, "%s", rel);
+        snprintf(g_warn_say, sizeof g_warn_say, "No launcher open. Saves: %s", full);
+    }
+    rt_log("[menu] open save manager: %s\n", g_warn_say);
+    g_warn_until = ImGui::GetTime() + 8;
+}
 static void warn(const Row &r, float x0, float x1, float y) {
     Box wb = B(x0 + 4, y, x1 - 4, y + 58, 12);
     float cy = y + 29;
@@ -1078,8 +1102,16 @@ static void warn(const Row &r, float x0, float x1, float y) {
     strokes(g_dl, {12, 3, 22, 21, 2, 21, 12, 3}, ix, iy, 20 / 24.f, ic, 2.2f * 24 / 20);
     strokes(g_dl, {12, 10, 12, 15}, ix, iy, 20 / 24.f, ic, 2.2f * 24 / 20);
     g_dl->AddCircleFilled(S(ix + 12 * 20 / 24.f, iy + 18 * 20 / 24.f), 1.2f * g_k, ic);
-    text(body(), 14, ix + 20 + 12, cy, C(0xffe2b0), r.label);
+    bool say = ImGui::GetTime() < g_warn_until;
+    text(body(), say ? 12 : 14, ix + 20 + 12, cy, C(0xffe2b0), say ? g_warn_say : r.label);
     float w = tw(body(), 13, r.opts) + 28, bx = x1 - 4 - 14 - w;
+    if (!(r.flags & SOON)) {                                   // the button: mouse, Enter / A when focused
+        ImGui::PushID(r.label);
+        ImGui::SetCursorScreenPos(S(bx, cy - 17));
+        if (ImGui::InvisibleButton("act", ImVec2(w * g_k, 34 * g_k), ImGuiButtonFlags_EnableNav)) open_saves();
+        if (ImGui::IsItemFocused()) ring(g_dl, B(bx - 2, cy - 19, bx + w + 2, cy + 19, 12), 2, C(g_ac));
+        ImGui::PopID();
+    }
     float sa = ImGui::GetStyle().Alpha;
     if (r.flags & SOON) soon_tag(bx - 10 - tw(body(), 10, "COMING SOON", 1) - 16, cy), ImGui::GetStyle().Alpha = sa * .4f;
     Box bb = B(bx, cy - 17, bx + w, cy + 17, 10);

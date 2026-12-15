@@ -509,6 +509,7 @@ body{margin:0;overflow:hidden}
     raf=requestAnimationFrame(tick);
   }
   document.querySelectorAll('[data-open]').forEach(b=>b.addEventListener('click',()=>open(b.getAttribute('data-open'))));
+  on.open=m=>{if(screen!==m.v||board.hidden)open(m.v);};   // the engine's F1 menu: Open save manager
   document.querySelectorAll('[data-back]').forEach(b=>b.addEventListener('click',close));
   addEventListener('keydown',e=>{
     if(e.key==='Escape'&&!board.hidden){e.preventDefault();close();}

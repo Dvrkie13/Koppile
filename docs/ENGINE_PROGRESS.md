@@ -9,7 +9,8 @@ prompts, Giant fruit, and (third run) Unlock all areas / missions (missions prov
 opening on a closed file not seen). **For the owner:** `tools/overnight.ps1` passes the prompt to `claude -p`
 unquoted, so Windows PowerShell 5.1 cuts it at the first `"` (runs only saw `...make every Coming`); passing it
 through a file or with `$prompt -replace '"', '\"'` would fix it (not changed here: tools/ is the owner's). Next, in this order:
-1. Gameplay HUD rows (Show timer / radar / squad count), Text speed, Pikmin limit, Faster plucking: no research yet.
+1. Text speed, Pikmin limit, Faster plucking (HUD rows done 2026-12-15, fourth run: see their entry). Plucking isn't a
+   named value (none of the 5,596 names in a Story run is about it); `PluckAI` / `NukuAI` / `DoNuku` strings in main are the leads.
    Tools that help: `KOPPILE_GAMEOPTS_CLASSES=1` (owner classes of every other mover), `KOPPILE_GAMEOPTS_NAMES=1`
    (named values), texture dumps (`[Graphics] texture_dump=1`, `KOPPILE_TEX_RAW=1` for the raw bytes), the vtable
    sibling trick (compare first 120 entries in `build/dump/exefs/main` with engine/tools/nso.py; how fruit was found).
@@ -1396,6 +1397,7 @@ The engine-side rows first (no game research needed). Wired now:
 | Controls | Button prompts: Xbox / PlayStation / Nintendo / Keyboard | [Controls] button_prompts = xbox / ps / nintendo / keyboard | next start |
 | Silly | Giant fruit | [Silly] giant_fruit = 0 / 1 | now |
 | Cheats | Unlock all areas / missions (asks twice, backs up the saves) | - (game memory; saved by the game) | now |
+| Gameplay | Show timer / Show radar / Show squad count | [Gameplay] show_timer / show_radar / show_squad = 1 / 0 | now |
 
 - **Anti-aliasing** (`vk.c` bright_pass, now "the present pass"): with aa=fxaa the game's image goes through a small
   FXAA (luma contrast, edge direction, a short search along the edge; written here from Lottes' idea, no copied code)
@@ -1479,7 +1481,21 @@ The engine-side rows first (no game research needed). Wired now:
   scripted; the day-35 save has them all already), and whether opening every area early can strand a file's story
   (the backup is there for that). `KOPPILE_GAMEOPTS_LOG=1` now also logs the area and mission flags.
 
-Not done tonight and why: the rest of the list needs game research (HUD objects, text speed, Pikmin slots, fruit /
+- **Show timer / radar / squad count** (`gameopts.c` HUD table, draw_wrap): the HUD is ui2d layouts from romfs
+  `CMCmn/lyt/common.szs` (HUDCommon.bflyt: `Pa_SunMeter_00` under `N_T_00`, the Story day; `Pa_Timer_00` under
+  `N_RT_00`, a mission's time left; HUD.bflyt: `Pa_MiniMap_00` under `N_RDSplit_01`, the radar) and parts.szs
+  PaPikChange.bflyt (`N_pikAll_00` under `N_Born_01`: the Squad / Field numbers; the bubble with the Pikmin to throw
+  stays). Live Pane objects: vtable +0, parent +0x0C, child list +0x10, flags +0x40 (bit 0 visible), name +0x88
+  (found by scanning memory for the names; the copies without a vtable 0x88 before are the files). `Pane::Draw`
+  (main+0xFDC708, vtable slot +0x50, children drawn through the same slot) is wrapped once any of the three is off: a
+  listed pane under its listed parent isn't drawn (the parent check keeps DRCmenu's own `Pa_Timer_00`). Live, no
+  game state changed. Proof (scratch inis `build/tmp/hud0.ini` / `hud1.ini`, F3 shots local): Story day-35 area at
+  present 4800, all three off: no sun meter, radar or Squad / Field, everything else as with the defaults; Mission
+  stage 1 at present 4300: no 06:31 timer and no Squad / Field (the score bar stays; missions have no radar).
+  **Not done:** toggling them through the F1 menu (the rows use the same live path as the other Gameplay rows) and
+  the 2-player / Bingo HUD (`Pa_GrabNum_00_2P`, HUD_VS layouts: not covered).
+
+Not done tonight and why: the rest of the list needs game research (text speed, Pikmin slots, fruit /
 heads / colours, voice pitch at the sound's source rather than all audio) or new render work (bloom / shadow /
 draw-distance passes found in the NVN stream, render targets at a scale). Squeaky voices was not done as a pitch of
 all audio in audout.c: that would raise music and effects too, not the voices, so it would be a different setting.

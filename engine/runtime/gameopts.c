@@ -23,6 +23,7 @@ int ui_open(void);
 static uint32_t g_base;
 static volatile float g_day = 1, g_walk = 1, g_pik = 1, g_cap = 1, g_enemy = 1, g_fruit = 1;
 static volatile int g_safe, g_lowg, g_dof = 1, g_carry, g_immortal, g_sprays, g_juice;
+static volatile int g_hud = 7;   // HUD parts shown: bit 0 timer, 1 radar, 2 squad count
 
 static uint32_t rd(uint32_t a) { uint32_t v; memcpy(&v, rt_mem + a, 4); return v; }
 static float rf(uint32_t a) { float f; memcpy(&f, rt_mem + a, 4); return f; }
@@ -54,6 +55,9 @@ void gameopts_setting(const char *k, const char *v) {
     else if (!strcmp(k, "low_gravity")) g_lowg = on(v);
     else if (!strcmp(k, "depth_of_field")) g_dof = on(v);
     else if (!strcmp(k, "giant_fruit")) g_fruit = on(v) ? 2 : 1;
+    else if (!strcmp(k, "show_timer")) g_hud = on(v) ? g_hud | 1 : g_hud & ~1;
+    else if (!strcmp(k, "show_radar")) g_hud = on(v) ? g_hud | 2 : g_hud & ~2;
+    else if (!strcmp(k, "show_squad")) g_hud = on(v) ? g_hud | 4 : g_hud & ~4;
 }
 
 // ---- named values
@@ -376,6 +380,31 @@ static void kills_hook(void) {
     }
 }
 
+// ---- HUD parts (Gameplay > Show timer / radar / squad count): the layouts' Pane::Draw (main+0xFDC708, virtual: slot
+// +0x50) wrapped; a pane named below, under the parent named, isn't drawn (its children neither). Pane: parent +0x0C,
+// flags +0x40 (bit 0 visible), name +0x88. Panes from romfs lyt/common.szs HUDCommon / HUD.bflyt, parts.szs PaPikChange.
+static const struct { const char *pane, *parent; int bit; } HUD[] = {
+    {"Pa_SunMeter_00", "N_T_00", 1},      // Story: the sun's path across the day
+    {"Pa_Timer_00", "N_RT_00", 1},        // Mission / Bingo: the time left (DRCmenu has one too: a parent of its own)
+    {"Pa_MiniMap_00", "N_RDSplit_01", 2},
+    {"N_pikAll_00", "N_Born_01", 4}};     // squad / field counts (the Pikmin type to throw stays)
+static GuestFn g_draw;
+static int pane_is(uint32_t p, const char *n) { size_t l = strlen(n) + 1; return ok(p, 0xA0) && !memcmp(rt_mem + p + 0x88, n, l); }
+static void draw_wrap(Cpu *c) {
+    uint32_t p = c->r[0];
+    if (g_hud != 7 && ok(p, 0xA0) && (rt_mem[p + 0x88] == 'P' || rt_mem[p + 0x88] == 'N'))
+        for (size_t i = 0; i < sizeof HUD / sizeof *HUD; i++)
+            if (!(g_hud & HUD[i].bit) && pane_is(p, HUD[i].pane) && pane_is(rd(p + 0x0C), HUD[i].parent)) return;
+    g_draw(c);
+}
+static void hud_hook(void) {
+    if (g_hud == 7 || g_draw) return;
+    uint32_t f = g_base + 0xFDC708u;
+    if (!(g_draw = dispatch_lookup(f))) return;   // (set before the wrapper can run)
+    dispatch_override(f, draw_wrap);
+    LOG("[gameopts] HUD pane drawing wrapped (main+0xFDC708)\n");
+}
+
 // ---- sprays and juice, in the game-data manager
 static void hold_count(uint32_t a, uint32_t *at, int *held) {
     if (!ok(a, 4)) return;
@@ -445,6 +474,7 @@ static DWORD WINAPI opts_thread(void *p) {
         day_scan();
         throws_scan();
         kills_hook();
+        hud_hook();
         data_scan();
         int sized = g_pik != 1 || g_cap != 1 || g_enemy != 1 || g_fruit != 1 || g_safe || g_classes > 0;
         if (sized || was) {
@@ -460,7 +490,7 @@ static DWORD WINAPI opts_thread(void *p) {
 
 static const char *const KEYS[] = {"day_length", "walk_speed", "pikmin_size", "captain_size", "enemy_size",
     "captains_safe", "fast_carry", "immortal_pikmin", "infinite_sprays", "infinite_juice", "low_gravity", "depth_of_field",
-    "giant_fruit"};
+    "giant_fruit", "show_timer", "show_radar", "show_squad"};
 void gameopts_start(uint32_t main_base) {
     g_base = main_base;
     g_classes = getenv("KOPPILE_GAMEOPTS_CLASSES") != NULL;

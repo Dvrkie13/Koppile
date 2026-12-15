@@ -416,6 +416,24 @@ static void data_scan(void) {
     }
 }
 
+// ---- Unlock all (Cheats > Progress): ORs in what a finished save has. The owner's day-35 save: OpenAreaFlag 1f; in
+// MissionParams (game data +0x31D4; main+0xDF703C names its fields) rule flags +0x6CC 58, Poko / Teki / Boss stage bits
+// +0x6D0 / +0x6D4 / +0x6D8 7fff / 7fff / 3f. A new save has 01 and 18 / 1f / 1f / 0. Missions are shared (mission.sav),
+// so they open at any time; the areas only with a Story file loaded (memory holds defaults before). The game writes
+// both at its next save. Returns bit 0 missions, bit 1 Story areas. (Called from the F1 menu: the game is paused.)
+int ach_story_ready(void);
+int gameopts_unlock(void) {
+    uint32_t m = g_base ? rd(g_base + 0x1EA24BCu) : 0;
+    if (!ok(m, 0x38B0)) return 0;
+    rt_mem[m + 0x38A0] |= 0x58;
+    wr(m + 0x38A4, rd(m + 0x38A4) | 0x7FFF), wr(m + 0x38A8, rd(m + 0x38A8) | 0x7FFF), wr(m + 0x38AC, rd(m + 0x38AC) | 0x3F);
+    int r = 1;
+    if (rd(m + 0x2F0) == 0 && ach_story_ready()) rt_mem[m + 0x2F8 + 0x8F9] |= 0x1F, r |= 2;
+    LOG("[gameopts] unlock all: missions%s; areas %02x, stages %08x %08x %08x\n", r & 2 ? " and Story areas" : " (no Story file loaded)",
+        rt_mem[m + 0x2F8 + 0x8F9], rd(m + 0x38A4), rd(m + 0x38A8), rd(m + 0x38AC));
+    return r;
+}
+
 static DWORD WINAPI opts_thread(void *p) {
     (void)p;
     ULONGLONG t = 0;
@@ -462,6 +480,10 @@ void gameopts_report(void) {
     LOG("[gameopts] %d named values, %d changed; movers %d Pikmin, %d captains, %d enemies, %d fruit; day %g min, step %g; "
         "sprays %d, Pikmin saved %ld; day check %d, a whole scan %.0f ms\n", g_nv, held, c[C_PIK], c[C_CAP], c[C_ENEMY], c[C_FRUIT], t ? rf(t + 228) : 0,
         t ? rf(t + 232) : 0, ok(m, 0x900) ? (int)rd(m + 0x880) : -1, g_saved, g_day_seen, g_scan_ms);
+    if (ok(m, 0x38B0))
+        LOG("[gameopts] progress: mode %d, areas open %02x seen %02x; missions rule %02x, treasure %08x, enemies %08x, bosses %08x\n",
+            (int)rd(m + 0x2F0), rt_mem[m + 0x2F8 + 0x8F9], rt_mem[m + 0x2F8 + 0x8FA], rt_mem[m + 0x38A0], rd(m + 0x38A4),
+            rd(m + 0x38A8), rd(m + 0x38AC));
     for (int i = 0; i < g_nother; i++)
         LOG("[gameopts] other movers: class main+%#x x%d, scale %g\n", g_other[i].vt - g_base, g_other[i].n, g_other[i].scale);
 }

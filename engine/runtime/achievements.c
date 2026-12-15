@@ -32,6 +32,7 @@ static char g_queue[32][40];    // events seen on other threads, sent from ach_t
 static int g_nq, g_casual_sent;
 static ULONGLONG g_save_read;            // when the game last read a Story save (0: none pending)
 static volatile int g_course_ready;      // a Story course opened since the last save read: memory holds that save
+int ach_story_ready(void) { return g_course_ready; }   // gameopts.c's Unlock all: memory holds the loaded Story file
 static const char *g_casual;
 static int g_area = -1, g_mode;          // course: 0-4 the Story areas A-E; mode 1 Story, 2 mission, 3 bingo/versus
 static char g_mission[24];               // "treasure 3", "battle 1"

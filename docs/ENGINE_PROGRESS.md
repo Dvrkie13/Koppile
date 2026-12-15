@@ -4,24 +4,20 @@ The plan is `docs/settings/KOPPILE_OWN_ENGINE_PLAN.md`; how the engine is built 
 entries at the bottom of each milestone. Numbers are from the player's 1.1.3 exefs (main build ID d467f5ad…).
 
 **Next run: start with** tools/overnight_prompt.md's Coming soon list, from where "Coming soon rows wired
-(2026-12-15)" (end of M6) stopped. Done there: Anti-aliasing, Open save manager, Remap buttons, then (second run that
-night) Texture packs, Button prompts and Giant fruit. Next, in this order:
-1. **Unlock all areas / missions** (Cheats > Progress, a Btn row): Story areas are OpenAreaFlag, SingleGameParams
-   +0x8F9 (game data `main+0x1EA24BC` +0x2F8; bit per area, 0x1F all); write it in memory when a Story file is loaded
-   (game data +0x2F0 == 0), after "Press again" (as Reset to defaults) and a copy of the save folder (the sandbox's
-   `save\`, or `Koppile_data\save\user` with --game) to a dated backup; the game writes it at its next save; mark the
-   session casual. Missions: no known field yet (diff two saves before / after unlocking a mission stage). If
-   missions stay unknown, rename the row "Unlock all Story areas" and say why. Proof needs a save with areas closed
-   (the new-game save from "The title's idle movie, and a new game..." in `build/sandbox/ach_new`?) and the KopPad
-   map after a day.
-2. Gameplay HUD rows (Show timer / radar / squad count), Text speed, Pikmin limit, Faster plucking: no research yet.
+(2026-12-15)" (end of M6) stopped. Done there: Anti-aliasing, Open save manager, Remap buttons, Texture packs, Button
+prompts, Giant fruit, and (third run) Unlock all areas / missions (missions proven in the game's menu; Story areas
+opening on a closed file not seen). **For the owner:** `tools/overnight.ps1` passes the prompt to `claude -p`
+unquoted, so Windows PowerShell 5.1 cuts it at the first `"` (runs only saw `...make every Coming`); passing it
+through a file or with `$prompt -replace '"', '\"'` would fix it (not changed here: tools/ is the owner's). Next, in this order:
+1. Gameplay HUD rows (Show timer / radar / squad count), Text speed, Pikmin limit, Faster plucking: no research yet.
    Tools that help: `KOPPILE_GAMEOPTS_CLASSES=1` (owner classes of every other mover), `KOPPILE_GAMEOPTS_NAMES=1`
    (named values), texture dumps (`[Graphics] texture_dump=1`, `KOPPILE_TEX_RAW=1` for the raw bytes), the vtable
    sibling trick (compare first 120 entries in `build/dump/exefs/main` with engine/tools/nso.py; how fruit was found).
-3. The rest of Silly (suit colours, colour shuffle, rainbow leaves, big heads, squeaky voices) and Bloom / Shadows /
+2. The rest of Silly (suit colours, colour shuffle, rainbow leaves, big heads, squeaky voices) and Bloom / Shadows /
    Draw distance / Render scale in the NVN translation; Aspect Ultrawide.
 Research scratch (local, never commit): `build/tmp/research/` (szs.py reads SZS / SARC, sheet.py decodes the picture
-font sheets, fonthash.py reproduces texture hashes from files).
+font sheets, fonthash.py reproduces texture hashes from files; strs.py / xref.py / callers.py / imm.py / movw.py
+find field names, string users, callers and offset users in main).
 After the whole list (and step 3's testing): a full KoppileSetup.exe install on a clean folder (the owner: Build,
 then Settings > Engine > New (preview), then Play), then M7 itself. Recomp Achievements are in (2026-12-14, see "Recomp Achievements" at the
 end; docs/achievements/). M7 prep is done (2026-12-14): Build makes koppile_engine.exe on the player's
@@ -1399,6 +1395,7 @@ The engine-side rows first (no game research needed). Wired now:
 | Graphics | Texture packs | [Graphics] texture_packs = 0 / 1 (dumps: texture_dump = 1) | next start |
 | Controls | Button prompts: Xbox / PlayStation / Nintendo / Keyboard | [Controls] button_prompts = xbox / ps / nintendo / keyboard | next start |
 | Silly | Giant fruit | [Silly] giant_fruit = 0 / 1 | now |
+| Cheats | Unlock all areas / missions (asks twice, backs up the saves) | - (game memory; saved by the game) | now |
 
 - **Anti-aliasing** (`vk.c` bright_pass, now "the present pass"): with aa=fxaa the game's image goes through a small
   FXAA (luma contrast, edge direction, a short search along the edge; written here from Lottes' idea, no copied code)
@@ -1464,6 +1461,23 @@ The engine-side rows first (no game research needed). Wired now:
   present 4200, off and on: the cherries and the lemon twice the size, Pikmin, captain, ship and plants unchanged;
   28-86 fruit movers in the reports (the scan window varies). **Not seen:** Story (the day-35 area has no fruit left:
   0 found) and Pikmin carrying a giant one (whether their carry points follow the scale is not checked).
+
+- **Unlock all areas / missions** (`gameopts.c` gameopts_unlock, `menu.cpp` unlock_all): the button asks "Press
+  again", copies the save folder to `<folder>_backup_<date>` beside it (nothing is unlocked if that fails), then ORs
+  in what the owner's finished day-35 save has: MissionParams (game data +0x31D4; main+0xDF703C names its fields)
+  rule flags 0x58, Collect treasure / Battle enemies / Defeat bosses stage bits 0x7FFF / 0x7FFF / 0x3F (a new save:
+  0x18 / 0x1F / 0x1F / 0); OpenAreaFlag 0x1F (a new save 0x01; bit k = area A..E). Missions are shared
+  (`mission.sav`), so they open at any time, also at the title; Story areas only once a Story course has loaded
+  (achievements' `g_course_ready`, else memory holds defaults). Marks the session casual. The game writes the values
+  at its own next save (browsing the mission menu writes nothing; a finished mission or day does). The row keeps its
+  name: the areas are per file, the missions for every file (the message says which were done).
+  Proof (sandbox copies of `ach_new` and the day-35 save; shots local): on a new save the Mission menu has no
+  Defeat bosses and Collect treasure 6-10 locked; after Unlock, Defeat bosses is there and all 15 Collect treasure
+  stages are open, each NEW (`[gameopts] unlock all: missions (no Story file loaded); ... 00007fff 00007fff 0000003f`,
+  `[ach] casual: cheats`, the backup folder made). In the day-35 Story area: "missions and Story areas".
+  **Not seen:** Story areas opening on a file that has them closed (the new-game route to a KopPad map wasn't
+  scripted; the day-35 save has them all already), and whether opening every area early can strand a file's story
+  (the backup is there for that). `KOPPILE_GAMEOPTS_LOG=1` now also logs the area and mission flags.
 
 Not done tonight and why: the rest of the list needs game research (HUD objects, text speed, Pikmin slots, fruit /
 heads / colours, voice pitch at the sound's source rather than all audio) or new render work (bloom / shadow /

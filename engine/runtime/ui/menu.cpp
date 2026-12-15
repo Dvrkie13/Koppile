@@ -17,6 +17,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <ctype.h>
+#include <filesystem>
 #include <initializer_list>
 #include <SDL3/SDL_vulkan.h>
 #include "menu.h"
@@ -38,6 +39,7 @@ int ini_set(const char *section, const char *key, const char *value);
 int ini_set_note(const char *section, const char *key, const char *value, const char *note);
 void input_setting(const char *key, const char *value);
 void gameopts_setting(const char *key, const char *value);   // gameopts.c: Cheats / Silly / depth of field
+int gameopts_unlock(void);                                   // gameopts.c: Unlock all (bit 0 missions, bit 1 areas)
 int gfx_pad(int n, uint64_t *buttons, int16_t axes[4]);
 int gfx_fullscreen(void);
 const char *gfx_monitors(void);
@@ -57,7 +59,8 @@ void input_remap_reset(int pad);
 // Remap buttons: the page shown in the Controls tab (-1 none, 0 keyboard, 1 controller), the target waiting for a
 // press (-1 none) and when it started (a press is taken for 6 s; Escape cancels)
 static volatile int g_remap = -1, g_cap = -1;
-static volatile double g_cap_at, g_reset_at;
+static volatile double g_cap_at, g_reset_at, g_unlock_at;
+static void unlock_all(void);   // the Cheats tab's Unlock all (below, with the save folder helpers)
 
 static CRITICAL_SECTION g_cs;
 static volatile LONG g_open;
@@ -238,7 +241,7 @@ static const Row CHEAT_ROWS[] = {
     Tog("Infinite sprays", "Cheats", "infinite_sprays", "0"),
     Tog("Captains can't be knocked out", "Cheats", "captains_safe", "0"),
     Head("Progress"),
-    Soon(Btn("Unlock all areas / missions", "Unlock for this file...")),
+    Btn("Unlock all areas / missions", "Unlock for this file..."),
 };
 static const Row SILLY_ROWS[] = {
     Head("Sizes"),
@@ -1063,13 +1066,15 @@ static void row(const Row &r, float x0, float x1, float y, bool first) {
                 ImVec4 c = over(V(0, .35f), V(0, .5f * inset(bb, px, py, 0, 1, 2)));
                 return over(c, V(g_ac, .35f * inset(bb, px, py, 0, 0, 0, 1)));
             });
-            bool again = i == 2 && ImGui::GetTime() < g_reset_at;
+            bool unl = !strcmp(r.label, "Unlock all areas / missions");
+            bool again = ImGui::GetTime() < (unl ? g_unlock_at : i == 2 ? g_reset_at : 0);
             text(body(), 13, x + 14, cy, C(0xe8f2fb), again ? "Press again" : lab);
-            if (!soon && !strcmp(r.label, "Remap buttons")) {     // Controller / Keyboard pages; Reset asks twice
+            if (!soon && (unl || !strcmp(r.label, "Remap buttons"))) {   // Controller / Keyboard pages; Reset and Unlock ask twice
                 ImGui::PushID(i);
                 ImGui::SetCursorScreenPos(S(x, cy - 17));
                 if (ImGui::InvisibleButton("b", ImVec2(w * k, 34 * k), ImGuiButtonFlags_EnableNav)) {
-                    if (i < 2) g_remap = i == 0, g_cap = -1;
+                    if (unl) { if (again) unlock_all(), g_unlock_at = 0; else g_unlock_at = ImGui::GetTime() + 3; }
+                    else if (i < 2) g_remap = i == 0, g_cap = -1;
                     else if (again) input_remap_reset(0), input_remap_reset(1), g_reset_at = 0;
                     else g_reset_at = ImGui::GetTime() + 3;
                 }
@@ -1102,6 +1107,32 @@ static void row(const Row &r, float x0, float x1, float y, bool first) {
 // else the saves folder's path in the warning for a while
 static char g_warn_say[360];
 static double g_warn_until;
+static void save_dir(char *full, size_t n) {   // the game's saves: the old build's user folder with --game, else the sandbox's
+    char rel[300];
+    if (g_user_save_dir) snprintf(rel, sizeof rel, "%s", g_user_save_dir);
+    else snprintf(rel, sizeof rel, "%s\\save", g_sandbox_dir ? g_sandbox_dir : "build\\sandbox\\engine");
+    if (!GetFullPathNameA(rel, (DWORD)n, full, NULL)) snprintf(full, n, "%s", rel);
+}
+// "Unlock all areas / missions" (after "Press again"): the save folder copied to <folder>_backup_<date> beside it
+// first (nothing is unlocked if that fails), then gameopts_unlock; the result in the warning for a while
+static void unlock_all(void) {
+    char dir[300], bk[340];
+    save_dir(dir, sizeof dir);
+    SYSTEMTIME t;
+    GetLocalTime(&t);
+    snprintf(bk, sizeof bk, "%s_backup_%04d%02d%02d_%02d%02d%02d", dir, t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond);
+    std::error_code e;
+    std::filesystem::copy(dir, bk, std::filesystem::copy_options::recursive, e);
+    const char *name = strrchr(bk, '\\') ? strrchr(bk, '\\') + 1 : bk;
+    int r = e ? -1 : gameopts_unlock();
+    if (r > 0) ach_casual("cheats");
+    if (r < 0) snprintf(g_warn_say, sizeof g_warn_say, "Not unlocked: the save backup failed (%s).", e.message().c_str());
+    else if (r == 0) snprintf(g_warn_say, sizeof g_warn_say, "Not unlocked: the game data isn't loaded yet. Backup: %s", name);
+    else if (r & 2) snprintf(g_warn_say, sizeof g_warn_say, "Areas and missions unlocked; saved at the game's next save. Backup: %s", name);
+    else snprintf(g_warn_say, sizeof g_warn_say, "Missions unlocked. Areas: load a Story file first. Backup: %s", name);
+    rt_log("[menu] unlock all: %s\n", g_warn_say);
+    g_warn_until = ImGui::GetTime() + 8;
+}
 static void open_saves(void) {
     static const UINT msg = RegisterWindowMessageA("KoppileShowSaves");
     HWND l = FindWindowA("KoppileLauncher", NULL);
@@ -1112,10 +1143,8 @@ static void open_saves(void) {
         PostMessageA(l, msg, 0, 0);
         snprintf(g_warn_say, sizeof g_warn_say, "The launcher's Saves page is open.");
     } else {
-        char rel[300], full[300];
-        if (g_user_save_dir) snprintf(rel, sizeof rel, "%s", g_user_save_dir);
-        else snprintf(rel, sizeof rel, "%s\\save", g_sandbox_dir ? g_sandbox_dir : "build\\sandbox\\engine");
-        if (!GetFullPathNameA(rel, sizeof full, full, NULL)) snprintf(full, sizeof full, "%s", rel);
+        char full[300];
+        save_dir(full, sizeof full);
         snprintf(g_warn_say, sizeof g_warn_say, "No launcher open. Saves: %s", full);
     }
     rt_log("[menu] open save manager: %s\n", g_warn_say);

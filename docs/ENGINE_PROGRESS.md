@@ -3,6 +3,21 @@
 The plan is `docs/settings/KOPPILE_OWN_ENGINE_PLAN.md`; how the engine is built is `docs/ENGINE_ARCH.md`. Newest
 entries at the bottom of each milestone. Numbers are from the player's 1.1.3 exefs (main build ID d467f5ad…).
 
+**Sixth run (2026-12-15):** Squeaky voices and Subtitles done (see their entries at the end of "Coming soon rows
+wired"). Still Coming soon: Text speed, Skip seen cutscenes, Pikmin limit, Faster plucking, Captain suit colours,
+Pikmin colour shuffle, Rainbow leaves, Big head mode, Draw distance, Aspect Ultrawide. Sixth-run leads:
+   - Faster plucking: `DoNuku` (main+0x14257D5) is the name getter (slot +0x1C) of a Pikmin AI action class, vtable
+     main+0x16EAF54 (slot +0x4C main+0xC3CD04 reads its actor at +0x5C); `NukuAI` / `PluckAI` getters sit at
+     main+0xC33DFC / 0xC350A8 (vtables hold them at main+0x16E4860 / 0x16E6F94). Next: the captain's pluck state and
+     its animation rate. Testing needs sprouts: the new-game route below reaches area C's first sprouts.
+   - New-game route (input `build/tmp/sub_input.txt`, sandbox copy of `build/sandbox/ach_new`): title, opening movie
+     (captions at presents ~2500-3100), "Exploration Day 1", the first dialogue, area C; it then stops on the Hints
+     window (A doesn't close it: add the close button to the script to go further).
+   - Audio: `build/tmp/research/bfsar.py` names every sound, bank, wave archive and wave (CarrotAudio.bfsar +
+     group files); audio.c can pitch voices by wave range (`audio_squeaky`). Wave buffers can be logged by address.
+   - Layouts: `build/tmp/research/allpanes.py <names>` lists each pane's layout and parent in romfs lyt/: check it
+     before hiding a pane by name (generic names repeat).
+   - Test runs move screenshots out of `captures/`: move only the run's own (by time), older shots belong there.
 **Next run: start with** tools/overnight_prompt.md's Coming soon list, from where "Coming soon rows wired
 (2026-12-15)" (end of M6) stopped. Done there: Anti-aliasing, Open save manager, Remap buttons, Texture packs, Button
 prompts, Giant fruit, (third run) Unlock all areas / missions (missions proven in the game's menu; Story areas

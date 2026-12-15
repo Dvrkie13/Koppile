@@ -37,6 +37,7 @@ int ini_get(const char *key, char *out, size_t n);
 int ini_set(const char *section, const char *key, const char *value);
 int ini_set_note(const char *section, const char *key, const char *value, const char *note);
 void input_setting(const char *key, const char *value);
+void gameopts_setting(const char *key, const char *value);   // gameopts.c: Cheats / Silly / depth of field
 int gfx_pad(int n, uint64_t *buttons, int16_t axes[4]);
 int gfx_fullscreen(void);
 const char *gfx_monitors(void);
@@ -160,7 +161,7 @@ static const Row GRAPHICS_ROWS[] = {
     Head("Quality"),
     Soon(Seg("Shadow quality", "Graphics", "shadows", "default", "Default|High", "default|high")),
     Soon(Seg("Draw distance", "Graphics", "draw_distance", "default", "Default|Extended", "default|extended")),
-    Soon(Tog("Depth of field", "Picture", "depth_of_field", "1")),
+    Tog("Depth of field", "Picture", "depth_of_field", "1"),
     Soon(Tog("Bloom", "Graphics", "bloom", "1")),
     Head("Advanced"),
     Sel("Graphics backend", "Graphics", "backend", "vulkan", "Vulkan", "vulkan", "the engine draws with Vulkan (the only one)"),
@@ -170,8 +171,9 @@ static const Row GAMEPLAY_ROWS[] = {
     Head("Text and language"),
     Soon(Seg("Text speed", "Gameplay", "text_speed", "normal", "Slow|Normal|Fast", "slow|normal|fast")),
     Soon(Tog("Subtitles", "Gameplay", "subtitles", "1")),
-    Soon(Sel("Language", "Gameplay", "language", "1",
-             "English|Fran\xC3\xA7" "ais|Espa\xC3\xB1" "ol|Deutsch|Italiano|Nederlands|Japanese", "1|2|5|4|3|8|0")),
+    Sel("Language", "Gameplay", "language", "1",
+        "English|Fran\xC3\xA7" "ais|Espa\xC3\xB1" "ol|Deutsch|Italiano|Nederlands|Japanese", "1|2|5|3|4|8|0",
+        "the game's language, an index in the console's list (1 English); read at start"),
     Soon(Tog("Skip seen cutscenes", "Gameplay", "skip_cutscenes", "0")),
     Head("On screen"),
     Soon(Tog("Show timer", "Gameplay", "show_timer", "1")),
@@ -206,24 +208,24 @@ static const Row CONTROL_ROWS[] = {
 static const Row CHEAT_ROWS[] = {
     Soon(Warn("Cheats can affect your save. Back up first.", "Open save manager")),
     Head("Time and movement"),
-    Soon(Seg("Day length", "Cheats", "day_length", "1", "Normal|1.5x|2x|3x|Endless", "1|1.5|2|3|endless")),
-    Soon(Seg("Walk speed", "Cheats", "walk_speed", "1", "1x|1.25x|1.5x|2x", "1|1.25|1.5|2")),
+    Seg("Day length", "Cheats", "day_length", "1", "Normal|1.5x|2x|3x|Endless", "1|1.5|2|3|endless"),
+    Seg("Walk speed", "Cheats", "walk_speed", "1", "1x|1.25x|1.5x|2x", "1|1.25|1.5|2"),
     Head("Pikmin"),
-    Soon(Tog("Immortal Pikmin", "Cheats", "immortal_pikmin", "0")),
+    Tog("Immortal Pikmin", "Cheats", "immortal_pikmin", "0"),
     Soon(Tog("Faster plucking", "Cheats", "fast_pluck", "0")),
-    Soon(Tog("Faster carrying", "Cheats", "fast_carry", "0")),
+    Tog("Faster carrying", "Cheats", "fast_carry", "0"),
     Head("Captains and items"),
-    Soon(Tog("Infinite juice", "Cheats", "infinite_juice", "0")),
-    Soon(Tog("Infinite sprays", "Cheats", "infinite_sprays", "0")),
-    Soon(Tog("Captains can't be knocked out", "Cheats", "captains_safe", "0")),
+    Tog("Infinite juice", "Cheats", "infinite_juice", "0"),
+    Tog("Infinite sprays", "Cheats", "infinite_sprays", "0"),
+    Tog("Captains can't be knocked out", "Cheats", "captains_safe", "0"),
     Head("Progress"),
     Soon(Btn("Unlock all areas / missions", "Unlock for this file\xE2\x80\xA6")),
 };
 static const Row SILLY_ROWS[] = {
     Head("Sizes"),
-    Soon(Seg("Pikmin size", "Silly", "pikmin_size", "normal", "Tiny|Small|Normal|Big|Huge", "tiny|small|normal|big|huge")),
-    Soon(Seg("Captain size", "Silly", "captain_size", "normal", "Tiny|Small|Normal|Big", "tiny|small|normal|big")),
-    Soon(Seg("Enemy size", "Silly", "enemy_size", "normal", "Normal|Big|HUGE", "normal|big|huge")),
+    Seg("Pikmin size", "Silly", "pikmin_size", "normal", "Tiny|Small|Normal|Big|Huge", "tiny|small|normal|big|huge"),
+    Seg("Captain size", "Silly", "captain_size", "normal", "Tiny|Small|Normal|Big", "tiny|small|normal|big"),
+    Seg("Enemy size", "Silly", "enemy_size", "normal", "Normal|Big|HUGE", "normal|big|huge"),
     Head("Colors"),
     Soon(mk(CAPS, "Captain suit colors", NULL, NULL, NULL, NULL)),
     Soon(Tog("Pikmin color shuffle", "Silly", "color_shuffle", "0")),
@@ -232,7 +234,7 @@ static const Row SILLY_ROWS[] = {
     Soon(Tog("Giant fruit", "Silly", "giant_fruit", "0")),
     Soon(Tog("Big head mode", "Silly", "big_heads", "0")),
     Soon(Tog("Squeaky voices", "Silly", "squeaky", "0")),
-    Soon(Tog("Low gravity throws", "Silly", "low_gravity", "0")),
+    Tog("Low gravity throws", "Silly", "low_gravity", "0"),
 };
 
 // Display rows: "fullscreen" shows the window's real mode (F11 changes it without saving), "window_size" stands for
@@ -265,7 +267,7 @@ static void put(const Row &r, const char *v) {
     if (!strcmp(k, "fullscreen") || !strcmp(k, "window_size") || !strcmp(k, "monitor")) gfx_display_changed(-1);
     else if (!strcmp(k, "vsync")) gfx_vsync_changed();
     else if (!strcmp(k, "aspect") || !strcmp(k, "brightness")) render_display_changed();
-    else input_setting(k, v);
+    else input_setting(k, v), gameopts_setting(k, v);
     rt_log("[menu] %s=%s\n", k, v);
 }
 
@@ -749,7 +751,7 @@ static const Tab TABS[] = {
      "Motion smoothing and Legacy frame rate apply the next time the game starts.\n"
      "F11 or Alt+Enter switches the window mode for this run. F7 cycles the overlay."},
     {"Graphics", IC_GRAPHICS, ROWS(GRAPHICS_ROWS), NULL},
-    {"Gameplay", IC_GAMEPLAY, ROWS(GAMEPLAY_ROWS), NULL},
+    {"Gameplay", IC_GAMEPLAY, ROWS(GAMEPLAY_ROWS), "Language applies the next time the game starts."},
     {"Controls", IC_CONTROLS, ROWS(CONTROL_ROWS), "Keys and buttons: [Keys] and [Gamepad buttons] in Koppile.ini."},
     {"Cheats", IC_CHEATS, ROWS(CHEAT_ROWS), NULL},
     {"Silly", IC_SILLY, ROWS(SILLY_ROWS), NULL},

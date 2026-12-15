@@ -31,6 +31,7 @@ add_library(koppile_rt STATIC
   runtime/hooks.c
   runtime/patch.c
   runtime/frames.c
+  runtime/gameopts.c
   runtime/romfs_build.c
   runtime/fs.c
   runtime/am.c

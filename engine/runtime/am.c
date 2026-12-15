@@ -139,9 +139,8 @@ static void app_fn_dispatch(IpcCtx *x) {
     case 1: pop_launch_parameter(x); return;                 // PopLaunchParameter(kind)
     case 20: ipc_out64(x, 0); return;                        // EnsureSaveData(uid) -> u64 (0: nothing to do)
     case 21: {                                               // GetDesiredLanguage -> u64 language code
-        uint64_t code = 0;
-        memcpy(&code, "en-US", 5);
-        ipc_out64(x, code);
+        extern uint64_t koppile_lang_code(void);   // misc.c: Koppile.ini language
+        ipc_out64(x, koppile_lang_code());
         return;
     }
     case 22: case 66: case 67: case 90: case 100: case 101: case 102: return;

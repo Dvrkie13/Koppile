@@ -87,6 +87,9 @@ int ini_get(const char *key, char *out, size_t n);   // ini.c
 void patch_init(uint32_t main_base);          // patch.c: Koppile's game patch groups, as Koppile.ini asks
 void frames_start(int mul, uint32_t main_base);   // frames.c: 60 / 120 FPS the old way
 void frames_note(uint32_t obj);               // frames.c: a named tuning value was constructed
+void gameopts_note(uint32_t obj);             // gameopts.c: the same, for the Cheats / Silly options
+void gameopts_start(uint32_t main_base);      // gameopts.c: the options from Koppile.ini, and their thread
+void gameopts_report(void);
 
 // ---- IPC (ipc.c)
 uint32_t ipc_connect_port(const char *name, uint32_t *out_handle);

@@ -1,0 +1,439 @@
+// Copyright (c) 2026 Koppile contributors (MIT).
+// The F1 menu's Cheats and Silly options and depth of field: what they change in the running game. Facts from
+// docs/research.md ("What the settings menu changes"); written for the engine, not moved from the old build.
+// - Named tuning values (GA PARAM_CTOR, noted by hooks.c): object +0x34 name (again at +0x3C), +0x48 itself, +0x4C its
+//   owner, +0x54 value. Each one a rule changes is put back when the option goes off; a value the game writes itself
+//   becomes the new base.
+// - Day clock: GameTimerMgr +228 minutes, +232 step a frame; only in Story (game data mode 0).
+// - Movers (class table main+0x16D7C44): scale +0x64/+0x68/+0x6C, speed +0x70, 0.3 at +0x7C and the frame step at
+//   +0x80; body +0x98, owner body+0x160. Pikmin and captains share the owner class main+0x16E3160 (captains walk at
+//   testPlayerSpeed); an enemy class's first function reads main+0x17473B4. Captain health owner+0x3A8, most +0x3AC.
+// - Throws: the four path step constants halved. Pikmin deaths: the removal (manager +0x370, its function +0x34)
+//   wrapped; a removal asked by a deadly state is skipped and the Pikmin put back in its everyday state (main+0xC4E158).
+// - Game data (main+0x1EA24BC): +0x2F0 mode; spray counts; the juice fridge in SingleGameParams (+0x2F8 +0x15E8).
+// Nothing runs while every option is at its default. Its thread waits while the F1 menu is open.
+#include <math.h>
+#include <stdlib.h>
+#include <string.h>
+#include <windows.h>
+#include "kernel.h"
+
+int ui_open(void);
+
+static uint32_t g_base;
+static volatile float g_day = 1, g_walk = 1, g_pik = 1, g_cap = 1, g_enemy = 1;
+static volatile int g_safe, g_lowg, g_dof = 1, g_carry, g_immortal, g_sprays, g_juice;
+
+static uint32_t rd(uint32_t a) { uint32_t v; memcpy(&v, rt_mem + a, 4); return v; }
+static float rf(uint32_t a) { float f; memcpy(&f, rt_mem + a, 4); return f; }
+static void wf(uint32_t a, float f) { memcpy(rt_mem + a, &f, 4); }
+static void wr(uint32_t a, uint32_t v) { memcpy(rt_mem + a, &v, 4); }
+static int ok(uint32_t a, uint32_t n) {   // a..a+n readable guest memory
+    if (a < 0x08000000u || (a & 3)) return 0;
+    MemRegion r;
+    kmem_query(a, &r);
+    return r.state != MS_FREE && r.state != MS_IO && r.state != MS_INACCESSIBLE && (uint64_t)a + n <= (uint64_t)r.addr + r.size;
+}
+
+static float size_of(const char *v) {
+    return !_stricmp(v, "tiny") ? .5f : !_stricmp(v, "small") ? .75f : !_stricmp(v, "big") ? 1.5f : !_stricmp(v, "huge") ? 2 : 1;
+}
+static int on(const char *v) { return atoi(v) != 0; }
+// a setting from the menu or the ini; other keys are ignored
+void gameopts_setting(const char *k, const char *v) {
+    if (!strcmp(k, "day_length")) { float f = (float)atof(v); g_day = !_stricmp(v, "endless") ? 2000 : f < 1 ? 1 : f > 10 ? 10 : f; }
+    else if (!strcmp(k, "walk_speed")) { float f = (float)atof(v); g_walk = f < 1 ? 1 : f > 2 ? 2 : f; }
+    else if (!strcmp(k, "pikmin_size")) g_pik = size_of(v);
+    else if (!strcmp(k, "captain_size")) g_cap = size_of(v);
+    else if (!strcmp(k, "enemy_size")) g_enemy = size_of(v);
+    else if (!strcmp(k, "captains_safe")) g_safe = on(v);
+    else if (!strcmp(k, "fast_carry")) g_carry = on(v);
+    else if (!strcmp(k, "immortal_pikmin")) g_immortal = on(v);
+    else if (!strcmp(k, "infinite_sprays")) g_sprays = on(v);
+    else if (!strcmp(k, "infinite_juice")) g_juice = on(v);
+    else if (!strcmp(k, "low_gravity")) g_lowg = on(v);
+    else if (!strcmp(k, "depth_of_field")) g_dof = on(v);
+}
+
+// ---- named values
+enum { W_WALK, W_CMIN, W_CMAX, W_DOF_FAR, W_DOF_NEAR };
+static const struct { const char *name; int kind; } WANT[] = {
+    {"testPlayerSpeed", W_WALK}, {"mCarryMin", W_CMIN}, {"mCarryMax", W_CMAX},
+    {"dof_start_far", W_DOF_FAR}, {"dof_end_far", W_DOF_FAR}, {"dof_start_near", W_DOF_NEAR}, {"dof_end_near", W_DOF_NEAR}};
+#define NWANT (int)(sizeof WANT / sizeof *WANT)
+#define RING 65536
+static volatile uint32_t g_ring[RING];
+static volatile LONG g_rn;
+void gameopts_note(uint32_t obj) { g_ring[(InterlockedIncrement(&g_rn) - 1) & (RING - 1)] = obj; }
+
+typedef struct { uint32_t obj, name; int kind, age, held; uint32_t base, wrote; } Val;
+static Val *g_v;
+static int g_nv, g_vcap;
+static int named(uint32_t a, const char *w) {
+    size_t n = strlen(w) + 1;
+    return a >= g_base && ok(a, (uint32_t)n) && !memcmp(rt_mem + a, w, n);
+}
+static int valid(uint32_t o, uint32_t name) { return ok(o, 0x60) && rd(o + 0x48) == o && (!name || rd(o + 0x34) == name); }
+// the value a rule wants from the game's own (float or, for mCarryMax, integer bits); 0 when the option is off
+static int rule(const Val *v, uint32_t base, uint32_t *out) {
+    float b, f;
+    memcpy(&b, &base, 4);
+    switch (v->kind) {
+    case W_WALK: if (g_walk == 1) return 0; f = b * g_walk; break;
+    case W_DOF_FAR: if (g_dof) return 0; f = b * 1000; break;
+    case W_DOF_NEAR: if (g_dof || b == 0) return 0; f = 0; break;
+    case W_CMAX:   // carried at full speed by its fewest carriers: max = min of the same item
+        if (!g_carry) return 0;
+        for (int q = 0; q < g_nv; q++)
+            if (g_v[q].kind == W_CMIN && rd(g_v[q].obj + 0x4C) == rd(v->obj + 0x4C)) {
+                uint32_t m = rd(g_v[q].obj + 0x54);
+                if ((int)m > 0 && (int)m < (int)base) { *out = m; return 1; }
+                return 0;
+            }
+        return 0;
+    default: return 0;
+    }
+    memcpy(out, &f, 4);
+    return 1;
+}
+static void params_scan(void) {
+    static LONG done;
+    static int wait;
+    LONG n = g_rn;
+    if (n - done > RING) done = n - RING;
+    for (; done < n; done++) {   // new objects: kept if their name is wanted
+        uint32_t o = g_ring[done & (RING - 1)];
+        // (noted as its constructor starts: not built yet, tried again next time, three times at most)
+        if (!valid(o, 0)) { if (wait++ < 3) break; wait = 0; continue; }
+        wait = 0;
+        uint32_t nm = rd(o + 0x34);
+        if (rd(o + 0x3C) != nm) continue;
+        int k = 0;
+        while (k < NWANT && !named(nm, WANT[k].name)) k++;
+        if (k == NWANT) continue;
+        int i = 0;
+        while (i < g_nv && g_v[i].obj != o) i++;
+        if (i == g_nv) {
+            if (g_nv == g_vcap) {
+                Val *p = realloc(g_v, (g_vcap ? g_vcap * 2 : 256) * sizeof *p);
+                if (!p) return;
+                g_v = p, g_vcap = g_vcap ? g_vcap * 2 : 256;
+            }
+            g_nv++;
+        }
+        g_v[i] = (Val){o, nm, WANT[k].kind, 0, 0, 0, 0};
+    }
+    for (int i = 0; i < g_nv; i++) {
+        Val *v = &g_v[i];
+        if (!valid(v->obj, v->name)) { g_v[i--] = g_v[--g_nv]; continue; }
+        if (v->age < 20) { v->age++; continue; }   // (a second: a data file may still set it)
+        uint32_t cur = rd(v->obj + 0x54), want;
+        if (v->held && cur != v->wrote) v->held = 0;   // the game wrote it again: its new value is the base
+        uint32_t base = v->held ? v->base : cur;
+        if (rule(v, base, &want)) {
+            if (cur != want) wr(v->obj + 0x54, want);
+            v->base = base, v->wrote = want, v->held = 1;
+        } else if (v->held) wr(v->obj + 0x54, v->base), v->held = 0;
+    }
+}
+
+// ---- the day clock running now: its step a frame divided by the day length
+static int g_day_seen;   // (the report: 0 no timer, 1 not a day length, 2 a day)
+static uint32_t timer_mgr(void) {   // main+0xE0BFF0 + the word at main+0xE0C058: the GOT slot of the instance pointer
+    uint32_t got = g_base + 0xE0BFF0u + rd(g_base + 0xE0C058u);
+    if (!ok(got, 4) || !ok(rd(got), 4)) return 0;
+    uint32_t p = rd(rd(got));
+    return ok(p, 252) ? p : 0;
+}
+static void day_scan(void) {
+    static uint32_t obj, wrote;
+    static float base;
+    static int held;
+    uint32_t p = timer_mgr();
+    if (p != obj) obj = p, held = 0;
+    if (!p) return;
+    float len = rf(p + 228), st = rf(p + 232);
+    // (a mission's timer uses the same pair: only in Story, game data mode 0; the mMinutesPerDay values are freed
+    // once the area is loaded, so they can't tell)
+    uint32_t gd = rd(g_base + 0x1EA24BCu);
+    int day = ok(gd, 0x300) && rd(gd + 0x2F0) == 0 && len > 1 && len < 100;
+    g_day_seen = day + 1;
+    if (!day || !(st > 0 && st < 1)) { held = 0; return; }
+    uint32_t stb = rd(p + 232);
+    if (held && stb != wrote) held = 0;
+    if (!held) base = st;
+    if (g_day != 1) {
+        wf(p + 232, base / g_day);
+        wrote = rd(p + 232), held = 1;
+    } else if (held) wf(p + 232, base), held = 0;
+}
+
+// ---- movers: sizes, captains' health, and the Pikmin for the removal wrapper
+enum { C_NONE, C_PIK, C_CAP, C_ENEMY };
+typedef struct { uint32_t m, owner; int cls; float base, wrote; } Mov;
+#define MOVN 4096
+static Mov g_m[MOVN];
+static int g_nm;
+static uint32_t g_lo, g_hi;
+static int is_cap(uint32_t m) {   // captains walk at testPlayerSpeed: 160 times the walk speed
+    float v = rf(m + 0x70);
+    return fabsf(v - 160) < .5f || fabsf(v - 200) < .5f || fabsf(v - 240) < .5f || fabsf(v - 320) < .5f;
+}
+// an enemy class's first function loads main+0x17473B4: ldr rd, [pc, #imm] (the offset), then ldr rx, [pc, rd]
+static int is_enemy(uint32_t vt) {
+    static struct { uint32_t vt; int e; } c[256];
+    static int n;
+    for (int i = 0; i < n; i++) if (c[i].vt == vt) return c[i].e;
+    int e = 0;
+    uint32_t f = rd(vt);
+    if (f >= g_base && f < g_base + 0x1000000u && ok(f, 160 * 4))
+        for (int i = 0; i < 120 && !e; i++) {
+            uint32_t pc = f + i * 4, w = rd(pc);
+            if ((w & 0x0F7F0000u) != 0x051F0000u) continue;
+            uint32_t off = w & 0xFFF, lit = rd((w & 0x00800000u) ? pc + 8 + off : pc + 8 - off), rdn = (w >> 12) & 15;
+            for (int k = 1; k < 24; k++) {
+                uint32_t x = rd(pc + k * 4);
+                if ((x & 0x0FFF0FFFu) == (0x079F0000u | rdn) && pc + k * 4 + 8 + lit == g_base + 0x17473B4u) { e = 1; break; }
+            }
+        }
+    if (n < 256) c[n].vt = vt, c[n].e = e, n++;
+    return e;
+}
+static int classify(uint32_t m, uint32_t *owner) {
+    uint32_t b = rd(m + 0x98);
+    if (!ok(b, 0x170)) return C_NONE;
+    uint32_t ow = rd(b + 0x160);
+    if (!ok(ow, 4) || m < ow || m - ow > 0x800) return C_NONE;
+    uint32_t vt = rd(ow);
+    if (!ok(vt, 16)) return C_NONE;
+    *owner = ow;
+    if (vt == g_base + 0x16E3160u) return is_cap(m) ? C_CAP : C_PIK;
+    return is_enemy(vt) ? C_ENEMY : C_NONE;
+}
+static int mover_at(uint32_t m) {
+    if (rd(m) != g_base + 0x16D7C44u || rd(m + 0x7C) != 0x3E99999Au) return 0;   // (0.3)
+    uint32_t dt = rd(m + 0x80);
+    return dt == 0x3D088889u || dt == 0x3C888889u || dt == 0x3C088889u;          // (1/30, 1/60, 1/120)
+}
+// every mover, in the writable memory where they were last time (the whole space when none)
+static double g_scan_ms;
+static void movers_find(void) {
+    static Mov nw[MOVN];
+    static int pass;
+    int n = 0;
+    if (++pass % 10 == 0) g_lo = g_hi = 0;   // (now and then everywhere: creatures made away from the others)
+    ULONGLONG t0 = GetTickCount64();
+    uint32_t lo = g_lo ? g_lo : 0x10000000u, hi = g_hi ? g_hi : 0xF0000000u, l2 = ~0u, h2 = 0;
+    for (uint64_t a = lo; a < hi && n < MOVN;) {
+        MemRegion r;
+        kmem_query((uint32_t)a, &r);
+        if (!r.size) break;
+        uint64_t s = r.addr < lo ? lo : r.addr, e = (uint64_t)r.addr + r.size > hi ? hi : (uint64_t)r.addr + r.size;
+        if (r.state != MS_FREE && r.state != MS_IO && r.state != MS_INACCESSIBLE && (r.perm & PERM_W))
+            for (uint64_t p = (s + 3) & ~3ull; p + 0x84 <= e && n < MOVN; p += 4) {
+                if (rd((uint32_t)p) != g_base + 0x16D7C44u || !mover_at((uint32_t)p)) continue;
+                uint32_t m = (uint32_t)p, ow = 0;
+                int k = 0;
+                while (k < g_nm && g_m[k].m != m) k++;
+                int c = k < g_nm ? g_m[k].cls : classify(m, &ow);
+                if (c == C_NONE) continue;
+                nw[n++] = k < g_nm ? g_m[k] : (Mov){m, ow, c, 0, 0};
+                if (m < l2) l2 = m;
+                if (m > h2) h2 = m;
+            }
+        a = (uint64_t)r.addr + r.size;
+    }
+    memcpy(g_m, nw, n * sizeof *nw);
+    g_nm = n;
+    if (n) g_lo = (l2 > 0x12000000u ? l2 - 0x2000000u : 0x10000000u) & ~0xFFFu, g_hi = h2 < 0xEE000000u ? h2 + 0x2000000u : 0xF0000000u;
+    else g_lo = g_hi = 0;
+    if (!lo || lo == 0x10000000u) g_scan_ms = (double)(GetTickCount64() - t0);
+}
+static void sizes_apply(void) {
+    for (int i = 0; i < g_nm; i++) {
+        Mov *v = &g_m[i];
+        if (!ok(v->m, 0xA0) || !mover_at(v->m)) continue;
+        float cur = rf(v->m + 0x64);
+        if (!(cur > .01f && cur < 20)) continue;
+        if (v->wrote == 0 || cur != v->wrote) {   // the game's own scale (new, or it set it again)
+            v->base = cur, v->wrote = 0;
+            if (v->cls == C_PIK && is_cap(v->m)) v->cls = C_CAP;
+            else if (v->cls == C_CAP && !is_cap(v->m)) v->cls = C_PIK;
+        }
+        float k = v->cls == C_PIK ? g_pik : v->cls == C_CAP ? g_cap : g_enemy, want = v->base * k;
+        if (k == 1 && v->wrote == 0) continue;
+        if (cur != want) wf(v->m + 0x64, want), wf(v->m + 0x68, want), wf(v->m + 0x6C, want);
+        v->wrote = k == 1 ? 0 : want;
+    }
+}
+static void captains_hold(void) {
+    for (int i = 0; i < g_nm; i++) {
+        uint32_t o = g_m[i].owner;
+        if (g_m[i].cls != C_CAP || !ok(o, 0x400) || rd(o) != g_base + 0x16E3160u) continue;
+        float h = rf(o + 0x3A8), mx = rf(o + 0x3AC);
+        if (mx >= 1 && mx <= 2000 && h > 0 && h < mx) wf(o + 0x3A8, mx);
+    }
+}
+
+// ---- low gravity throws: the four path step constants (literal words the code loads), halved
+static void throws_scan(void) {
+    static const uint32_t A[4] = {0xC62304, 0xC62308, 0xC6290C, 0xC62EB4};
+    static uint32_t base[4];
+    static int held;
+    if (g_lowg == held) return;
+    for (int i = 0; i < 4; i++) {
+        if (!held) base[i] = rd(g_base + A[i]);
+        float f;
+        memcpy(&f, &base[i], 4);
+        if (!(f > .005f && f < .2f)) return;
+    }
+    for (int i = 0; i < 4; i++) {
+        float f;
+        memcpy(&f, &base[i], 4);
+        if (g_lowg) wf(g_base + A[i], f * .5f);
+        else wr(g_base + A[i], base[i]);
+    }
+    held = g_lowg;
+}
+
+// ---- immortal Pikmin: the removal of a Pikmin asked by a deadly state (or by code before the Pikmin's own: an enemy
+// swallowing it) is skipped; going into an Onion, or everything cleared at once, goes through
+static GuestFn g_kill;
+static volatile LONG g_saved;
+static int deadly(uint32_t lr) {
+    static const uint32_t in_states[] = {0xBF114C, 0xBF11E0, 0xC584AC, 0xC59070, 0xC5ADF0, 0xC5BDAC, 0xC5FC64,
+                                        0xC66B8C, 0xC6B310, 0xC6BAA4};
+    uint32_t o = lr - g_base;
+    for (size_t i = 0; i < sizeof in_states / sizeof *in_states; i++) if (o == in_states[i]) return 1;
+    return o < 0xBE0000;
+}
+static int is_state(uint32_t st, uint32_t pik) {   // a PikminFSM state of this Pikmin (not the FSM itself)
+    if (!ok(st, 0x60) || rd(st + 0x5C) != pik) return 0;
+    uint32_t v = rd(st) - g_base;
+    return v > 0x16EC500u && v < 0x16F3600u;
+}
+static uint32_t pik_state(Cpu *c, uint32_t pik) {
+    for (int i = 4; i < 12; i++) if (is_state(c->r[i], pik)) return c->r[i];
+    uint32_t m = rd(pik + 0x6C0);
+    if (!ok(m, 0x60) || rd(m) != g_base + 0x16EC500u) return 0;
+    uint32_t q = rd(m + 0x40);
+    return is_state(q, pik) ? q : 0;
+}
+static void kill_wrap(Cpu *c) {
+    uint32_t a = c->r[1], why = c->r[2], lr = c->r[14];
+    if (g_immortal && why && ok(a, 0x600) && rd(a) == g_base + 0x16E3160u && !is_cap(a + 0x5B8) && deadly(lr)) {
+        InterlockedIncrement(&g_saved);
+        uint32_t st = pik_state(c, a);
+        GuestFn back = dispatch_lookup(g_base + 0xC4E158u);   // the everyday state again (else it stays hidden)
+        if (back && st) {
+            uint32_t sv[16];
+            memcpy(sv, c->r, sizeof sv);
+            c->r[0] = st;
+            back(c);
+            memcpy(c->r, sv, sizeof sv);
+        }
+        c->r[0] = 0;
+        return;
+    }
+    g_kill(c);
+}
+static void kills_hook(void) {
+    if (!g_immortal || g_kill) return;
+    if (!g_nm) movers_find();
+    for (int i = 0; i < g_nm && !g_kill; i++) {
+        uint32_t o = g_m[i].owner;
+        if (g_m[i].cls != C_PIK || !ok(o, 0x380) || rd(o) != g_base + 0x16E3160u) continue;
+        uint32_t mg = rd(o + 0x370);
+        if (!ok(mg, 4) || !ok(rd(mg), 0x40)) continue;
+        uint32_t f = rd(rd(mg) + 0x34);
+        if (!dispatch_lookup(f)) continue;
+        g_kill = dispatch_override(f, kill_wrap);
+        LOG("[gameopts] Pikmin removal wrapped (%08x)\n", f);
+    }
+}
+
+// ---- sprays and juice, in the game-data manager
+static void hold_count(uint32_t a, uint32_t *at, int *held) {
+    if (!ok(a, 4)) return;
+    int v = (int)rd(a);
+    if (v < 0 || v > 99) return;
+    if (*at != a) *at = a, *held = v > 0 ? v : 1;   // (always at least one)
+    if (v > *held) *held = v;
+    if (v < *held) wr(a, (uint32_t)*held);
+}
+static void data_scan(void) {
+    static uint32_t at[2], jat;
+    static int held[2], jn, lm = -1;
+    uint32_t m = rd(g_base + 0x1EA24BCu);
+    if (!ok(m, 0x7C00)) { at[0] = at[1] = jat = 0; return; }
+    int mode = (int)rd(m + 0x2F0);
+    if (mode != lm) lm = mode, at[0] = at[1] = jat = 0;
+    if (!g_sprays) at[0] = at[1] = 0;
+    else if (mode == 0) hold_count(m + 0x880, &at[0], &held[0]);
+    else if (mode == 1 || mode == 2) hold_count(m + 0x32A8, &at[0], &held[0]);
+    else if (mode == 3) hold_count(m + 0x7BC0, &at[0], &held[0]), hold_count(m + 0x7BC4, &at[1], &held[1]);
+    // the fridge: count, room, list of bottle pointers, free list; a bottle is four floats. One drunk is put back.
+    uint32_t f = m + 0x2F8 + 0x15E8;
+    if (!g_juice || mode != 0) { jat = 0; return; }
+    int n = (int)rd(f), cap = (int)rd(f + 4);
+    uint32_t list = rd(f + 8);
+    if (n < 0 || cap < 1 || cap > 200 || n > cap || !ok(list, (uint32_t)cap * 4)) { jat = 0; return; }
+    if (jat != f) jat = f, jn = n;
+    if (n > jn) jn = n;
+    while (n < jn) {
+        uint32_t b = rd(f + 12);
+        if (!ok(b, 16)) break;
+        float col[4] = {1, .8f, .3f, 1};
+        if (n > 0 && ok(rd(list + (n - 1) * 4), 16)) memcpy(col, rt_mem + rd(list + (n - 1) * 4), 16);
+        wr(f + 12, rd(b));
+        memcpy(rt_mem + b, col, 16);
+        wr(list + n * 4, b);
+        wr(f, (uint32_t)++n);
+    }
+}
+
+static DWORD WINAPI opts_thread(void *p) {
+    (void)p;
+    ULONGLONG t = 0;
+    int was = 0;
+    for (;;) {
+        Sleep(50);
+        if (ui_open()) continue;
+        params_scan();
+        day_scan();
+        throws_scan();
+        kills_hook();
+        data_scan();
+        int sized = g_pik != 1 || g_cap != 1 || g_enemy != 1 || g_safe;
+        if (sized || was) {
+            if (GetTickCount64() - t > 1500) t = GetTickCount64(), movers_find();
+            sizes_apply();
+            if (g_safe) captains_hold();
+        }
+        was = sized;
+        for (int i = 0; !sized && i < g_nm; i++) if (g_m[i].wrote) was = 1;   // (until every size is back)
+    }
+    return 0;
+}
+
+static const char *const KEYS[] = {"day_length", "walk_speed", "pikmin_size", "captain_size", "enemy_size",
+    "captains_safe", "fast_carry", "immortal_pikmin", "infinite_sprays", "infinite_juice", "low_gravity", "depth_of_field"};
+void gameopts_start(uint32_t main_base) {
+    g_base = main_base;
+    char v[32];
+    for (size_t i = 0; i < sizeof KEYS / sizeof *KEYS; i++)
+        if (ini_get(KEYS[i], v, sizeof v)) gameopts_setting(KEYS[i], v);
+    if (g_day != 1 || g_walk != 1 || g_safe || g_carry || g_immortal || g_sprays || g_juice)
+        ach_casual("cheats");   // (on from the start: unlocks don't count as Ranked, as when the menu turns one on)
+    CloseHandle(CreateThread(NULL, 0, opts_thread, NULL, 0, NULL));
+}
+// (KOPPILE_GAMEOPTS_LOG=1, every 10 s from the frame loop's thread: for tests)
+void gameopts_report(void) {
+    int c[4] = {0}, held = 0;
+    for (int i = 0; i < g_nm; i++) c[g_m[i].cls]++;
+    for (int i = 0; i < g_nv; i++) held += g_v[i].held;
+    uint32_t t = timer_mgr(), m = rd(g_base + 0x1EA24BCu);
+    LOG("[gameopts] %d named values, %d changed; movers %d Pikmin, %d captains, %d enemies; day %g min, step %g; "
+        "sprays %d, Pikmin saved %ld; day check %d, a whole scan %.0f ms\n", g_nv, held, c[C_PIK], c[C_CAP], c[C_ENEMY], t ? rf(t + 228) : 0,
+        t ? rf(t + 232) : 0, ok(m, 0x900) ? (int)rd(m + 0x880) : -1, g_saved, g_day_seen, g_scan_ms);
+}

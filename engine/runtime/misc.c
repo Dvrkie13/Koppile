@@ -1,8 +1,10 @@
 // Copyright (c) 2026 Koppile contributors (MIT).
 // Small services the game asks for at boot. Command numbers are the public Horizon interfaces (switchbrew-level facts).
 // Commands not listed are logged once and answered with success (outputs zero).
+#include <stdlib.h>
 #include <string.h>
 #include "ipc.h"
+#include "kernel.h"
 
 // ---------------------------------------------------------------- pctl, pctl:a, pctl:s, pctl:r (no restrictions)
 static void pctl_service_dispatch(IpcCtx *x) {
@@ -26,7 +28,8 @@ const Interface pctl_iface = {"pctl", pctl_dispatch};
 
 // ---------------------------------------------------------------- set: languages and region
 // The console's language list, in its order (a language code is the name's bytes in a u64). The game runs in US
-// English (the dump is the US 1.1.3 update); a language setting can choose another later.
+// English (the dump is the US 1.1.3 update) unless Koppile.ini's language (an index into this list, the old build's
+// key) picks another; read at start.
 static const char *const g_langs[] = {"ja", "en-US", "fr", "de", "it", "es", "zh-CN", "ko", "nl", "pt", "ru",
                                       "zh-TW", "en-GB", "fr-CA", "es-419", "zh-Hans", "zh-Hant", "pt-BR"};
 #define NLANG (int)(sizeof g_langs / sizeof g_langs[0])
@@ -34,6 +37,11 @@ static uint64_t lang_code(const char *s) {
     uint64_t v = 0;
     memcpy(&v, s, strlen(s) < 8 ? strlen(s) : 8);
     return v;
+}
+uint64_t koppile_lang_code(void) {   // (am.c GetDesiredLanguage too)
+    char v[16];
+    int i = ini_get("language", v, sizeof v) ? atoi(v) : 1;
+    return lang_code(g_langs[i >= 0 && i < NLANG ? i : 1]);
 }
 static void set_list(IpcCtx *x, int max) {                   // the language codes into the out buffer -> count
     IpcBuf *b = x->nb ? &x->b[0] : x->nc ? &x->cbuf[0] : NULL;
@@ -47,7 +55,7 @@ static void set_list(IpcCtx *x, int max) {                   // the language cod
 }
 static void set_dispatch(IpcCtx *x) {
     switch (x->cmd) {
-    case 0: ipc_out64(x, lang_code("en-US")); return;        // GetLanguageCode
+    case 0: ipc_out64(x, koppile_lang_code()); return;       // GetLanguageCode
     case 1: set_list(x, 15); return;                         // GetAvailableLanguageCodes (old list: 15)
     case 2: {                                                // MakeLanguageCode(index) -> code
         uint32_t i = ipc_in32(x, 0);

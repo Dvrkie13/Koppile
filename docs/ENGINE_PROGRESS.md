@@ -1487,7 +1487,7 @@ The engine-side rows first (no game research needed). Wired now:
 | Gameplay | Show timer / Show radar / Show squad count | [Gameplay] show_timer / show_radar / show_squad = 1 / 0 | now |
 | Graphics | Bloom | [Graphics] bloom = 1 / 0 | now |
 | Graphics | Render scale: 1x / 1.5x / 2x / 3x / 4x / Window | [Graphics] render_scale = 1 / 1.5 / 2 / 3 / 4 / window | now |
-| Graphics | Shadow quality: Default / High | [Graphics] shadows = default / high | now |
+| Graphics | Shadow quality: Default / High | [Graphics] shadows = 1 / 2 (was default / high: see the tenth run) | now |
 | Silly | Squeaky voices | [Silly] squeaky = 0 / 1 | now |
 | Gameplay | Subtitles | [Gameplay] subtitles = 1 / 0 | now |
 
@@ -1704,6 +1704,28 @@ draw-distance passes found in the NVN stream, render targets at a scale). Squeak
 all audio in audout.c: that would raise music and effects too, not the voices, so it would be a different setting.
 Step 3's full settings test and the two "Visual check" items (title blur flicker, the Formidable Oak patch) are
 still open.
+
+### Settings test, and a shared-ini fix (tenth run, 2026-12-16)
+
+- Static check: every wired row's key is read by the engine outside menu.cpp (gfx.c, vk.c, overlay.cpp, texpack.c,
+  prompts.cpp, input.c, gameopts.c, patch.c, interp.c, misc.c); the "applies next start" notes match the keys read
+  once (frame_mode / fps_mode, tex_filter, texture_packs, button_prompts, language).
+- Menu driven by keys on the title (`build/tmp/menutest.ps1`, scratch ini `build/tmp/st.ini`, shots local in
+  `build/tmp/st/`): Right then Down over every row of the six tabs wrote 36 keys, each logged as `[menu] key=value`
+  and in the ini (toggles already on and drop-downs don't move with Right: as designed). Restarted on the same ini:
+  render scale 1.5, legacy 60 (`[patch] [fps60]`), texture packs, anisotropic 16x, detailed overlay all came back;
+  Left / Right over the Graphics tab wrote each row both ways. Combination checked: legacy 60 + render scale 1.5 +
+  overlay in screenshots, F3 saved 2560x1440 with the overlay, 60 FPS. The menu looked like settings.html in
+  borderless fullscreen (Display and Graphics tabs).
+- **Fixed: Shadow quality broke the classic build's shadows.** Both builds share Koppile.ini, and the classic one
+  reads `[Graphics] shadows` with atoi (0 = no shadow maps; its menu: Off / Default = 0 / 1). The engine wrote
+  `shadows=high`, which the classic build read as 0: picking High in the engine turned shadows off in the classic
+  build. The row now stores 1 / 2 (both "on" to the classic build); `high` from earlier engine builds still reads as
+  High (vk.c, and the menu shows it as High). Proof: the restart above loaded `shadows=high` as High (`render target
+  1024x2048 ... drawn at 2x`), the menu then wrote `shadows=1` and `shadows=2`.
+- Other shared keys checked against the classic parser (recompiler/switchrecomp/runtime): fullscreen, aspect,
+  brightness, frame_mode, fps_mode, overlay_*, depth_of_field, the size and cheat rows use the same values; no other
+  clash.
 
 ## M7 prep
 

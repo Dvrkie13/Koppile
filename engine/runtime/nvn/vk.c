@@ -914,7 +914,7 @@ static void state_defaults(void) {
 
 // ================================================================== render scale
 // [Graphics] render_scale (1, 1.5, 2, 3, 4 or window: the window's height / 720) draws the game's screen-shaped render
-// targets (2D, 16:9 within 4%: 1280x720 down to its 20x11 luminance chain) that many times larger; shadows=high draws
+// targets (2D, 16:9 within 4%: 1280x720 down to its 20x11 luminance chain) that many times larger; shadows=2 draws
 // the sun's shadow map (the only 1024x2048 DEPTH16 target in the Story area and Mission 1) twice as large. An image
 // becomes scaled when the game first renders into it (fit_scale; it starts at the game's size). The translated
 // shaders read fragment positions, texel fetches and size queries in the game's units through the rscale table
@@ -2618,7 +2618,7 @@ static void display_settings(void) {
     float rs = v[0] ? (float)atof(v) : 1;
     g_rs_window = !_stricmp(v, "window");
     g_rs = rs < 1 ? 1 : rs > 4 ? 4 : rs;
-    g_shadow_sc = ini_get("shadows", v, sizeof v) && !_stricmp(v, "high") ? 2 : 1;
+    g_shadow_sc = ini_get("shadows", v, sizeof v) && (atoi(v) >= 2 || !_stricmp(v, "high")) ? 2 : 1;   // ("high": older inis)
     if (was != g_fxaa) LOG("[vk] anti-aliasing: %s\n", g_fxaa ? "FXAA" : "off");
 }
 

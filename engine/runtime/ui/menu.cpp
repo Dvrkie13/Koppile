@@ -180,8 +180,9 @@ static const Row GRAPHICS_ROWS[] = {
     Sel("Texture filtering", "Graphics", "tex_filter", "default",
              "Default|Anisotropic 2x|Anisotropic 4x|Anisotropic 8x|Anisotropic 16x", "default|af2|af4|af8|af16"),
     Head("Quality"),
-    Seg("Shadow quality", "Graphics", "shadows", "default", "Default|High", "default|high",
-        "high = the sun's shadow map drawn at twice the size"),
+    // (numbers: the classic build reads this key with atoi, 0 = no shadow maps, so "high" would turn its shadows off)
+    Seg("Shadow quality", "Graphics", "shadows", "1", "Default|High", "1|2",
+        "1 = default, 2 = the sun's shadow map drawn at twice the size (the classic build: 0 = no shadow maps)"),
     Soon(Seg("Draw distance", "Graphics", "draw_distance", "default", "Default|Extended", "default|extended")),
     Tog("Depth of field", "Picture", "depth_of_field", "1"),
     Tog("Bloom", "Graphics", "bloom", "1", "0 = no glow around bright light (the game's bloom pass is skipped)"),
@@ -275,6 +276,7 @@ static void get(const Row &r, char *v, size_t n) {
         return;
     }
     if (!ini_get(r.key, v, n)) snprintf(v, n, "%s", r.def);
+    if (!strcmp(r.key, "shadows") && !_stricmp(v, "high")) snprintf(v, n, "2");   // (written by earlier engine builds)
 }
 static void put(const Row &r, const char *v) {
     int w, h;

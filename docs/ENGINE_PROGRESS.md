@@ -1723,6 +1723,15 @@ still open.
   build. The row now stores 1 / 2 (both "on" to the classic build); `high` from earlier engine builds still reads as
   High (vk.c, and the menu shows it as High). Proof: the restart above loaded `shadows=high` as High (`render target
   1024x2048 ... drawn at 2x`), the menu then wrote `shadows=1` and `shadows=2`.
+- **Fixed: Texture filtering speckled the picture.** With `tex_filter=af16` (the owner's ini has it) Mission stage 1
+  showed dark and white dots on the Onion's landing-spot disc, around pebbles and the whistle light, at any render
+  scale; an empty ini didn't (bisected: defaults clean, defaults + af16 alone speckled). Cause: vk.c raised every
+  sampler with a mip filter, also when it was bound to a single-level texture or a render target (the decals' and
+  effects' screen-space lookups, whose derivatives jump at depth edges). Now the raise is decided per lookup (a
+  `raise` flag in the sampler cache): only 2D / 2D-array textures with mip levels that the game uploaded (not drawn
+  by the GPU), the rule the yuzu family and Ryujinx use (and the classic build: read, not copied). Proof (Mission
+  stage 1, present 4400, shots local in `build/tmp/st/`): edge energy on the disc 33.4 defaults, 40.8 af16 before,
+  32.6 af16 after; far ground 21.6 defaults, 22.8 af16 after (still sharper).
 - Other shared keys checked against the classic parser (recompiler/switchrecomp/runtime): fullscreen, aspect,
   brightness, frame_mode, fps_mode, overlay_*, depth_of_field, the size and cheat rows use the same values; no other
   clash.

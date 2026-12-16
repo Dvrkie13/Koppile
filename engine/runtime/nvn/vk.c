@@ -802,7 +802,7 @@ void render_range_written(uint32_t addr, uint32_t size) {
 }
 
 // ================================================================== samplers
-typedef struct { NvnSamplerDesc d; VkSampler s; } SampEnt;
+typedef struct { NvnSamplerDesc d; VkSampler s; int raise; } SampEnt;
 static SampEnt *g_samp;
 static int g_nsamp, g_capsamp;
 static VkSampler g_default_sampler;
@@ -828,10 +828,12 @@ static float aniso_wanted(void) {
     }
     return af;
 }
-static VkSampler make_sampler(const NvnSamplerDesc *d) {
-    uint32_t h = samp_hash(d) & (SAMP_H - 1);
+// raise: tex_filter may raise this lookup's anisotropy (the texture is 2D with mip levels; a render target or a
+// single-level texture keeps the game's: raised, their screen-space lookups speckled the decals and light discs)
+static VkSampler make_sampler(const NvnSamplerDesc *d, int raise) {
+    uint32_t h = (samp_hash(d) ^ (uint32_t)raise) & (SAMP_H - 1);
     for (; g_samp_h[h]; h = (h + 1) & (SAMP_H - 1))
-        if (!memcmp(&g_samp[g_samp_h[h] - 1].d, d, offsetof(NvnSamplerDesc, backend))) return g_samp[g_samp_h[h] - 1].s;
+        if (g_samp[g_samp_h[h] - 1].raise == raise && !memcmp(&g_samp[g_samp_h[h] - 1].d, d, offsetof(NvnSamplerDesc, backend))) return g_samp[g_samp_h[h] - 1].s;
     if (g_nsamp >= SAMP_H / 2) FATAL("[vk] over %d samplers\n", SAMP_H / 2);
     VkSamplerCreateInfo si = {.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
     si.magFilter = d->mag_filter == 1 ? VK_FILTER_LINEAR : VK_FILTER_NEAREST;
@@ -857,7 +859,7 @@ static VkSampler make_sampler(const NvnSamplerDesc *d) {
     si.mipLodBias = d->lod_bias;
     if (d->max_aniso > 1) { si.anisotropyEnable = VK_TRUE; si.maxAnisotropy = fminf(d->max_aniso, 16); }
     float af = aniso_wanted();
-    if (af > 1 && mf >= 2 && si.minFilter == VK_FILTER_LINEAR && !d->compare_mode && af > si.maxAnisotropy)
+    if (raise && af > 1 && mf >= 2 && si.minFilter == VK_FILTER_LINEAR && !d->compare_mode && af > si.maxAnisotropy)
         si.anisotropyEnable = VK_TRUE, si.maxAnisotropy = af;
     if (d->compare_mode) { si.compareEnable = VK_TRUE; si.compareOp = compare_fn(d->compare_func); }
     if (border) {
@@ -868,7 +870,7 @@ static VkSampler make_sampler(const NvnSamplerDesc *d) {
     VkSampler s;
     VKC(vkCreateSampler(V->dev, &si, NULL, &s));
     if (g_nsamp == g_capsamp) { g_capsamp = g_capsamp ? g_capsamp * 2 : 64; g_samp = realloc(g_samp, g_capsamp * sizeof *g_samp); }
-    g_samp[g_nsamp].d = *d;
+    g_samp[g_nsamp].d = *d, g_samp[g_nsamp].raise = raise;
     g_samp[g_nsamp++].s = s;
     g_samp_h[h] = g_nsamp;
     return s;
@@ -1582,7 +1584,9 @@ static VkDescriptorSet stage_set(Prog *pr, int stage, ShMod *m) {
             // Maxwell compares only in depth-compare lookups; Vulkan leaves a plain lookup with a compare sampler undefined
             NvnSamplerDesc d = ((NvnSamplerDesc *)st.spool->entries)[tsc];
             if (!t->shadow) d.compare_mode = 0;
-            smp = make_sampler(&d);
+            NvnTexEntry *e = h && st.tpool && tic < (uint32_t)st.tpool->count ? &((NvnTexEntry *)st.tpool->entries)[tic] : NULL;
+            TexBk *tb = view && e && e->tex ? (TexBk *)e->tex->backend : NULL;
+            smp = make_sampler(&d, tb && tb->levels > 1 && !tb->gpu && (t->type == TEXTYPE_2D || t->type == TEXTYPE_2D_ARRAY));
         }
         if (t->shadow && view) {                               // a compare lookup needs a depth view
             NvnTexEntry *e = &((NvnTexEntry *)st.tpool->entries)[tic];

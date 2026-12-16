@@ -1899,6 +1899,10 @@ path Button prompts use: decode, repaint, upload as RGBA8 with mips made by blit
   key is handled before the menu's, and the shot is the game's picture without the menu (`[shot] saved ... the game
   only`). Proof (title, `build/tmp/f3.ini`, `menutest.ps1`): F1, F3, Escape, F3 gave two shots of the title, the
   window capture taken between them shows the menu open.
+- **Fixed: the F1 menu reopened on the tab's first row**, not the row last used (the twelfth run's second Enter changed
+  Pikmin size instead of Big head mode). Each tab remembers its focused row; opening the menu again on the same tab
+  focuses it, another tab still starts on its first row. Proof (title, `build/tmp/fo.ini`, shots local `fos/`): F1,
+  Down x3 (Aspect ratio), Escape, F1: Aspect ratio focused; Down: Brightness.
 
 ## M7 prep
 

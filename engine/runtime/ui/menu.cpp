@@ -910,6 +910,7 @@ static float soon_tag(float x, float cy) {
 // for the keyboard and pads (Up / Down move row by row): Left / Right change a choice or a slider, Space / A flips a
 // switch, steps a choice or opens a list. The mouse works on the controls themselves, and its row takes the focus
 // look (as in settings.html, where hovering a row focuses it).
+static const Row *g_row_focused;                                // (the row with the focus this frame, if any)
 static void row(const Row &r, float x0, float x1, float y, bool first) {
     char v[64] = "", o[64], lab[96];
     bool soon = r.flags & SOON;
@@ -923,6 +924,7 @@ static void row(const Row &r, float x0, float x1, float y, bool first) {
     bool pressed = ImGui::InvisibleButton("row", ImVec2((x1 - x0) * k, h * k), ImGuiButtonFlags_EnableNav);
     ImGuiID rid = ImGui::GetItemID();
     bool focus = ImGui::IsItemFocused(), hover = ImGui::IsItemHovered(), mouse = pressed && ImGui::IsMouseReleased(0);
+    if (focus) g_row_focused = &r;
     if (hover && !focus && (io.MouseDelta.x || io.MouseDelta.y) && !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId))
         ImGui::SetFocusID(rid, ImGui::GetCurrentWindow()), focus = true;
     if (focus && r.type != SEL && !soon)                       // Left / Right are this row's, not navigation's
@@ -1494,10 +1496,15 @@ static void rows(const Tab &tb, bool open) {
         ImGui::Dummy(ImVec2(1, 1));
         return;
     }
-    static uint64_t opened_at;                                 // just opened, or another tab: focus its first row
+    // another tab: focus its first row; opened again on the same tab: the row last used there
+    static uint64_t opened_at;
     static int last_tab = -1;
+    static const Row *used[16];
     bool want_first = open && (g_anim_at != opened_at || g_tab != last_tab);
+    const Row *back = want_first && g_tab == last_tab && g_tab < 16 ? used[g_tab] : NULL;
     if (open) opened_at = g_anim_at, last_tab = g_tab;
+    g_row_focused = NULL;
+    for (int i = 0; i < tb.n && back; i++) if (&tb.rows[i] == back) want_first = false;
     for (int i = 0; i < tb.n; i++) {
         const Row &r = tb.rows[i];
         if (r.type == HEAD) {
@@ -1517,11 +1524,12 @@ static void rows(const Tab &tb, bool open) {
             y += 58, m = 6;
         } else {
             y += fmaxf(m, 2);
-            row(r, x0, x1, y, want_first);
+            row(r, x0, x1, y, want_first || &r == back);
             want_first = false;
             y += 50, m = 2;
         }
     }
+    if (open && g_row_focused && g_tab < 16) used[g_tab] = g_row_focused;
     if (tb.note) {
         y += fmaxf(m, 12);
         int lines = 1;

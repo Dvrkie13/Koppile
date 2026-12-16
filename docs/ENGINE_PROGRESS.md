@@ -3,6 +3,18 @@
 The plan is `docs/settings/KOPPILE_OWN_ENGINE_PLAN.md`; how the engine is built is `docs/ENGINE_ARCH.md`. Newest
 entries at the bottom of each milestone. Numbers are from the player's 1.1.3 exefs (main build ID d467f5ad…).
 
+**Eleventh run (2026-12-16):** Captain suit colors, Pikmin color shuffle and Rainbow leaves un-greyed (texture
+recolours at first draw; see "Silly colours" just before "M7 prep"); Olimar / Louie suits and rock / winged /
+purple / white Pikmin colours not found, so not offered. Settings test continued (see "Settings test, continued"):
+fixed button rows not working from keys / pads, Escape on a remap page closing the menu, window-mode switches
+repeating, and the test pad's presses counting as held. Ultrawide probed (16/9 floats are particle records only).
+Coming soon now: Draw distance, Text speed (Blocked), Pikmin limit, Faster plucking, Big head mode, Aspect
+Ultrawide, Olimar / Louie in the suit row; Extras' three cards on purpose.
+**Next run: start with** Faster plucking (sixth-run leads) or Big head mode: the draw trace now names each texture a
+draw samples (`KOPPILE_VK_TRACE=<present>`, `tex stage s unit i: ... hash`), which tells the captains' and Pikmin's
+draws apart quickly; a head joint might show up as a separate draw or a skinning matrix. If both stay stuck for the
+2-hour box, do the KoppileSetup.exe clean install and M7. Remaining step 3 items: Mission stage 1 with cheats +
+sizes, mouse clicks on the suit swatches, overlay + screenshots at 120.
 **Tenth run (2026-12-16):** no Coming soon row un-greyed (Faster plucking / Big heads / Draw distance / Ultrawide /
 colour rows stayed stuck on game research; this run did step 3 instead). Settings test and two fixes, see "Settings
 test, and a shared-ini fix" (just before "M7 prep"): Shadow quality now stores 1 / 2 (it wrote `high`, which turned
@@ -1820,6 +1832,9 @@ path Button prompts use: decode, repaint, upload as RGBA8 with mips made by blit
   Alph purple, rainbow leaves): ran 175 s, no crash; `[ach] casual: cheats`; day step 1.54e-08 (endless); Alph
   purple. "0 changed" named values is right: the Dec 14 ini gives 8 only through depth of field off (rerun today:
   same 8); walk speed and carrying go through the movers and their own values.
+- Render scale 2 + FXAA + smoothing at a simulated 120 Hz (`KOPPILE_INTERP_HZ=120`, Story area, `build/tmp/rs120.ini`):
+  no crash; the pacing steps down as designed (3 in-betweens uneven, then 1, then 0: 30 FPS, render thread ~12 ms
+  behind the game's presents). Four times the pixels is more than this PC's GPU does at 120; at 1x 120 holds (M6).
 - Ultrawide probe: the float 16/9 (3fe38e39) in the Story area's memory (`KOPPILE_GAMEOPTS_HASH`) is only in
   particle-emitter records (40 hits, same layout), not a camera. Stays Coming soon (see the table's reason).
 

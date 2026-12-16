@@ -550,6 +550,18 @@ measurements below are right but are about a different draw; kept for the record
   not the ui2d objects. Next: find the code that draws the box (lr of slot +0x50 Pane::Draw for that box, or the
   callers of the tag processor's vtable functions) and look for a count compared there; or watch the game heap for a
   u16/u32 that steps by one each frame during "Ugh..." and stops at 6.
+- **Faster plucking (Cheats; twelfth run, 2026-12-16, 2-hour box; stays Coming soon).** Found: the captains run
+  the Pikmin FSM (same owner class), and its state `Nuku` (name getter main+0xC71408, vtable main+0x16EDF08) is the
+  captain's pluck: exec (slot +0x4C) main+0xC554BC returns to the everyday state (main+0xC4E158) once byte
+  state+0x121 is set, so the pluck's length is the captain's `nuku` / `nuku3` motion (romfs player/pikminAll.szs,
+  piki_all_motion), not a wait count. A temporary wrapper of the exec (local `build/tmp/research/nuku_hook.c`: logs
+  each call and every actor float that steps by the same amount on three calls, which would name the motion's frame
+  and rate) never fired: no scripted route reaches a sprout. Mission stage 1's glowing "sprouts" next to the start are
+  idle Pikmin (B gathered 5 into the squad, A threw them); the new game's first area is Charlie's, with no Pikmin.
+  Next: a save with sprouts near the start (a day in the Story where an Onion has just spat seeds: make one by hand
+  once, then copy it into sandboxes), turn the wrapper on, find the motion frame step, and scale it while the state
+  is Nuku. `build/tmp/research/statenames.py <lo> <hi>` lists every class name getter in a vtable range (2,188 in
+  main+0x16D0000..0x1760000).
 - (Before:) nothing was blocked. (The title's idle movie crash found on 2026-12-14 is fixed: see "The title's idle
   movie, and a new game to the first area" under Recomp Achievements.)
 - (Before:) the pink frames that were here were never in the game's images: see "Pink frames: the dump reader,

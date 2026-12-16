@@ -927,8 +927,10 @@ static void row(const Row &r, float x0, float x1, float y, bool first) {
         ImGui::SetFocusID(rid, ImGui::GetCurrentWindow()), focus = true;
     if (focus && r.type != SEL && !soon)                       // Left / Right are this row's, not navigation's
         ImGui::SetKeyOwner(ImGuiKey_LeftArrow, rid), ImGui::SetKeyOwner(ImGuiKey_RightArrow, rid);
-    int dir = focus && !soon ? ImGui::IsKeyPressed(ImGuiKey_RightArrow, ImGuiInputFlags_Repeat, rid) -
-                               ImGui::IsKeyPressed(ImGuiKey_LeftArrow, ImGuiInputFlags_Repeat, rid) : 0;
+    // (held keys repeat on sliders only: a window-mode switch stalls frames long enough to count as a hold, and each
+    // repeat wrote the row again and re-made the window)
+    ImGuiInputFlags rep = r.type == SLD ? ImGuiInputFlags_Repeat : 0;
+    int dir = focus && !soon ? ImGui::IsKeyPressed(ImGuiKey_RightArrow, rep, rid) - ImGui::IsKeyPressed(ImGuiKey_LeftArrow, rep, rid) : 0;
     if (soon) pressed = mouse = false;
     Box rb = B(x0, y, x1, y + h, 12);
     if (focus) fill(g_dl, rb, [&](float px, float py) { return over(V(g_ac, .14f), V(g_ac, inset(rb, px, py, 3, 0, 0))); });

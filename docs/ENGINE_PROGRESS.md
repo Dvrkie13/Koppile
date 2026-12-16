@@ -1802,6 +1802,13 @@ path Button prompts use: decode, repaint, upload as RGBA8 with mips made by blit
   Ctrl`; Escape: the list, Remap row focused, menu still open; Right, Enter, Enter: `[input] remap: keyboard reset to
   defaults`, `gamepad reset to defaults`, the ini's [Keys] / [Gamepad buttons] back to the defaults (LStick=Ctrl).
   Not handled: a key given to two actions (K was also CamDown) isn't warned about.
+- **Fixed: stepping Window mode back from Fullscreen wrote it 7 times and re-made the window 11 times.** The mode
+  switch stalls frames, so ImGui counted the arrow key as held and repeated it; `gfx_fullscreen()` (what the row
+  shows) changes only when the window thread has applied the mode, so each repeat wrote again. Left / Right now repeat
+  on sliders only. Proof (`build/tmp/dd.ini`): Windowed > Borderless > Fullscreen > Borderless > Windowed > Borderless
+  > Windowed by keys gives one `[menu] fullscreen=` and one `[gfx] window:` line per press (borderless 2560x1440,
+  exclusive 1280x720, windowed 1280x720). Drop-downs by keys: Space opened Window size, Down x2, Enter wrote
+  `window_size=1920x1080` (window 1920x1080); Aspect ratio by keys wrote `aspect=stretch`.
 - Combination in the Story area (day-35 sandbox copy, `build/tmp/combo.ini`: endless day, walk 2x, immortal Pikmin,
   faster carrying, infinite sprays, captains safe, huge Pikmin, big captains, huge enemies, giant fruit, low gravity,
   Alph purple, rainbow leaves): ran 175 s, no crash; `[ach] casual: cheats`; day step 1.54e-08 (endless); Alph

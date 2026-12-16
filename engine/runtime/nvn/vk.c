@@ -25,6 +25,7 @@
 #include "../ui/menu.h"
 #include "interp.h"
 #include "texpack.h"
+#include "../kernel.h"
 
 #define FRAMES 2
 #define RING_SIZE (192ull << 20)
@@ -480,6 +481,7 @@ typedef struct {
     int is3d, cube, uploaded, gpu;   // gpu: the GPU wrote it (never uploaded from guest memory again)
     int pack;                        // a texture pack's PNG (texpack.c): never uploaded from guest memory
     float sc;                        // render scale: the image is the game's size times sc (fit_scale)
+    int bh;                          // Big head mode: 0 not looked at, 1..3 a captain's face, -1 not one
     TexView *views;
 } TexBk;
 
@@ -575,6 +577,7 @@ static TexBk *tex_bk(NvnTexture *t) {
         if (dead) {
             dead->t = t;
             if (!dead->b->gpu) dead->b->uploaded = 0;   // the CPU may have put new texels there: upload again
+            dead->b->bh = 0;
             t->backend = dead->b;
             return dead->b;
         }
@@ -1657,6 +1660,93 @@ static int g_rt_on;
 static void rt_capture(NvnTexture *t);
 
 // mode: NVN draw primitive; indexed: type 0 u8, 1 u16, 2 u32 (-1: arrays)
+// ---- Big head mode ([Silly] big_heads, live): the captains' heads drawn twice the size. A captain's head is drawn as
+// a few meshes (face, hair) that sample the captain's face texture: float3 positions in model space, y up, skinned to
+// two bones. Their positions in guest memory are scaled about the neck (the lowest point of the model's head meshes,
+// x / z centre of the biggest); the skinning then moves them as before, so the big head turns and bobs with the
+// captain. The helmet's antenna and light are other meshes and stay where they are. Put back when the option goes off.
+// Face textures by hash (draw traces in the day-35 area): Alph, Brittany, Charlie.
+static int g_bighead;
+#define BH_K 2.0f
+static const struct { uint64_t hash; uint32_t w, h, fmt; } BH_TEX[3] = {
+    {0xda74dfedc243059full, 256, 256, 0x46}, {0x53ec738a2536eea5ull, 256, 256, 0x46}, {0xa2351f3e5dd18464ull, 128, 256, 0x46}};
+// 1..3 a captain's face, -1 not one (cached in the image: hashed once)
+static int bh_kind(const NvnTexture *t, TexBk *b) {
+    if (b->bh) return b->bh;
+    b->bh = -1;
+    for (int i = 0; i < 3; i++)
+        if (t->width == BH_TEX[i].w && t->height == BH_TEX[i].h && t->format == BH_TEX[i].fmt && t->addr && t->layout.fmt &&
+            texpack_hash(t) == BH_TEX[i].hash) { b->bh = i + 1; break; }
+    return b->bh;
+}
+// a model's head: its meshes lie together in memory (the cutscenes' captains are other models, elsewhere)
+typedef struct { uint32_t ref, big; int cap; float piv[3]; } BhHead;
+typedef struct { uint32_t addr, n; int head, on; float lo[3], hi[3], first[3]; float *orig; } BhMesh;
+static BhHead g_bhh[16];
+static BhMesh g_bh[64];
+static int g_nbhh, g_nbh;
+static int bh_ours(const BhMesh *m) {   // the mesh's memory is still mapped and still holds what we wrote
+    MemRegion r;
+    kmem_query(m->addr, &r);
+    return r.state != MS_FREE && r.state != MS_IO && r.state != MS_INACCESSIBLE && (uint64_t)m->addr + m->n * 12ull <= (uint64_t)r.addr + r.size &&
+           !memcmp(rt_mem + m->addr, m->first, 12);
+}
+static void bh_put(BhMesh *m) {   // the mesh scaled (from its own positions), or put back
+    float *g = (float *)(rt_mem + m->addr);
+    if (!m->on) { memcpy(g, m->orig, (size_t)m->n * 12); return; }
+    const float *p = g_bhh[m->head].piv;
+    for (uint32_t v = 0; v < m->n * 3; v++) g[v] = p[v % 3] + (m->orig[v] - p[v % 3]) * BH_K;
+    memcpy(m->first, g, 12);
+}
+static void bh_restore(void) {
+    for (int i = 0; i < g_nbh; i++) {
+        BhMesh *m = &g_bh[i];
+        // (when the memory holds something else now, the game reloaded the model: nothing to put back)
+        if (m->on && bh_ours(m)) m->on = 0, bh_put(m);
+        m->on = 0;
+    }
+}
+// a head mesh at addr (n float3 positions) in a draw: noted once, scaled while the option is on
+static void bh_mesh(uint32_t addr, uint32_t n, int cap) {
+    BhMesh *m = NULL;
+    for (int i = 0; i < g_nbh && !m; i++) if (g_bh[i].addr == addr) m = &g_bh[i];
+    if (m && m->on && memcmp(rt_mem + addr, m->first, 12)) m->on = 0, m->n = 0;   // the game put new data there
+    if ((!m || !m->n) && (g_nbh == 64 || g_nbhh == 16)) {   // (full after many area loads: start again; the drawn ones come back)
+        bh_restore();
+        for (int i = 0; i < g_nbh; i++) free(g_bh[i].orig);
+        g_nbh = g_nbhh = 0, m = NULL;
+    }
+    if (!m || !m->n) {
+        if (!m) m = &g_bh[g_nbh++];
+        free(m->orig);
+        *m = (BhMesh){addr, n, -1, 0, {1e30f, 1e30f, 1e30f}, {-1e30f, -1e30f, -1e30f}, {0}, malloc((size_t)n * 12)};
+        if (!m->orig) { m->n = 0; return; }
+        memcpy(m->orig, rt_mem + addr, (size_t)n * 12);
+        for (uint32_t v = 0; v < n * 3; v++) {
+            float f = m->orig[v];
+            if (f < m->lo[v % 3]) m->lo[v % 3] = f;
+            if (f > m->hi[v % 3]) m->hi[v % 3] = f;
+        }
+        for (int i = 0; i < g_nbhh && m->head < 0; i++)
+            if (g_bhh[i].cap == cap && (addr > g_bhh[i].ref ? addr - g_bhh[i].ref : g_bhh[i].ref - addr) < 0x40000) m->head = i;
+        if (m->head < 0) {
+            m->head = g_nbhh++;
+            g_bhh[m->head] = (BhHead){addr, 0, cap, {0, 1e30f, 0}};
+        }
+        BhHead *h = &g_bhh[m->head];
+        float y = m->lo[1] < h->piv[1] ? m->lo[1] : h->piv[1];
+        float x = n > h->big ? (m->lo[0] + m->hi[0]) / 2 : h->piv[0], z = n > h->big ? (m->lo[2] + m->hi[2]) / 2 : h->piv[2];
+        if (n > h->big) h->big = n;
+        if (x != h->piv[0] || y != h->piv[1] || z != h->piv[2]) {   // a new neck: the model's meshes scaled again
+            h->piv[0] = x, h->piv[1] = y, h->piv[2] = z;
+            for (int i = 0; i < g_nbh; i++) if (g_bh[i].head == m->head && g_bh[i].on && &g_bh[i] != m && bh_ours(&g_bh[i])) bh_put(&g_bh[i]);
+        }
+        LOG("[bighead] captain %d head %d mesh %08x: %u vertices, y %.2f..%.2f; neck (%.2f %.2f %.2f)\n", cap + 1, m->head, addr, n, m->lo[1],
+            m->hi[1], x, y, z);
+    }
+    if (g_bighead && !m->on) m->on = 1, bh_put(m);
+}
+
 static void draw(uint32_t mode, int itype, uint32_t first, uint32_t count, uint64_t ibuf, int32_t base_vertex,
                  uint32_t base_instance, uint32_t instances) {
     if (!count || !instances) return;
@@ -1681,6 +1771,7 @@ static void draw(uint32_t mode, int itype, uint32_t first, uint32_t count, uint6
             }
     if (!pr) { skip(SKIP_PROG); return; }
     // textures may need uploading: before the pass begins (copies can't run inside it)
+    int bh_cap = 0;   // (Big head mode: a draw of a captain's head: 1..3)
     for (int s = 0; s < 2; s++) {
         ShMod *m = s ? pr->fs : pr->vs;
         if (!m || !st.tpool) continue;
@@ -1693,6 +1784,9 @@ static void draw(uint32_t mode, int itype, uint32_t first, uint32_t count, uint6
             if (!t) continue;
             TexBk *b = sampled_bk(t);
             if (b && !b->uploaded && !b->gpu) upload(t, b);
+            if (g_bighead && b && s == 1) {
+                if (bh_kind(t, b) > 0) bh_cap = b->bh;
+            }
             if (g_trace) LOG("[trace]   tex stage %d unit %d: %08llx %ux%u fmt %#x hash %016llx\n", s, i, (unsigned long long)t->addr, t->width,
                              t->height, t->format, t->layout.fmt ? (unsigned long long)texpack_hash(t) : 0ull);
             static const char *probe_tex = (const char *)-1;  // KOPPILE_VK_PROBE_TEX=<hex address>[,...]: dump them when sampled
@@ -1791,6 +1885,11 @@ static void draw(uint32_t mode, int itype, uint32_t first, uint32_t count, uint6
         if (!(a & 0xFF)) continue;
         k.stride[s] = st.stream[s][0];
         k.divisor[s] = st.stream[s][1];
+    }
+    if (bh_cap && (pr->vs->si->attr_mask & 1)) {   // its float3 positions (attribute 0, a stream of their own)
+        uint32_t a = k.attr[0], s = (a >> 8) & 0x1F;
+        if ((a & 0xFF) == 0x22 && !(a >> 13) && k.stride[s] == 12 && st.vb[s].addr && st.vb[s].size >= 12)
+            bh_mesh((uint32_t)st.vb[s].addr, (uint32_t)(st.vb[s].size / 12), bh_cap - 1);
     }
     uint32_t used = 0;
     uint64_t cb0 = g_copy_bytes;
@@ -2624,6 +2723,9 @@ static void display_settings(void) {
     float rs = v[0] ? (float)atof(v) : 1;
     g_rs_window = !_stricmp(v, "window");
     g_rs = rs < 1 ? 1 : rs > 4 ? 4 : rs;
+    int bh = ini_get("big_heads", v, sizeof v) && atoi(v);
+    if (g_bighead && !bh) bh_restore();
+    g_bighead = bh;
     g_shadow_sc = ini_get("shadows", v, sizeof v) && (atoi(v) >= 2 || !_stricmp(v, "high")) ? 2 : 1;   // ("high": older inis)
     if (was != g_fxaa) LOG("[vk] anti-aliasing: %s\n", g_fxaa ? "FXAA" : "off");
 }

@@ -1525,6 +1525,7 @@ The engine-side rows first (no game research needed). Wired now:
 | Graphics | Shadow quality: Default / High | [Graphics] shadows = 1 / 2 (was default / high: see the tenth run) | now |
 | Silly | Squeaky voices | [Silly] squeaky = 0 / 1 | now |
 | Gameplay | Subtitles | [Gameplay] subtitles = 1 / 0 | now |
+| Silly | Big head mode (twelfth run) | [Silly] big_heads = 0 / 1 | now |
 
 - **Anti-aliasing** (`vk.c` bright_pass, now "the present pass"): with aa=fxaa the game's image goes through a small
   FXAA (luma contrast, edge direction, a short search along the edge; written here from Lottes' idea, no copied code)
@@ -1849,6 +1850,33 @@ path Button prompts use: decode, repaint, upload as RGBA8 with mips made by blit
   behind the game's presents). Four times the pixels is more than this PC's GPU does at 120; at 1x 120 holds (M6).
 - Ultrawide probe: the float 16/9 (3fe38e39) in the Story area's memory (`KOPPILE_GAMEOPTS_HASH`) is only in
   particle-emitter records (40 hits, same layout), not a camera. Stays Coming soon (see the table's reason).
+
+### Big head mode (twelfth run, 2026-12-16)
+
+**Big head mode** un-greyed (`[Silly] big_heads = 0 / 1`, live). vk.c, "Big head mode" before `draw()`.
+- How: a draw trace in the day-35 area (`KOPPILE_VK_TRACE=4000`) shows each captain's head drawn as its own meshes
+  (face, and for Brittany hair and a clip) with fs_82c8d100, sampling the captain's face texture (Alph
+  `da74dfedc243059f`, Brittany `53ec738a2536eea5`, both 256x256, Charlie `a2351f3e5dd18464` 128x256, fmt 0x46);
+  position stream of its own: float3 (fmt 0x22, stride 12) in model space, y up, with two bone indices / weights
+  (attributes 4 / 5), so the skinning reads bind-pose positions. A draw sampling a face texture (hashed once per
+  image) has its positions scaled 2x in guest memory about the neck (the lowest point of that model's head meshes,
+  x / z centre of the biggest); the skinning then carries the big head as before. Meshes are grouped per captain and
+  per model (the cutscene captains are other models, elsewhere in memory); a group's meshes are scaled again when a
+  later mesh lowers its neck. Off puts the bytes back (only where the memory is still mapped and still holds what was
+  written: an area change frees it). Tables start again when full (64 meshes / 16 heads, after many area loads).
+- First try also scaled the captain's other float3 meshes above the neck: the helmet's 97-vertex antenna bulb flew
+  off (it hangs on a full-height mesh that isn't scaled), and Brittany's hair got its own neck. Now faces only, one
+  neck per model.
+- Proof (sandbox copies; shots local `build/tmp/nk/`): Story area at present 4000, `[bighead] captain 1..3 head ...`
+  for 10 meshes (field and cutscene models), the three heads twice the size, turning with the bodies (`bhcrop.png`);
+  live from the F1 menu by keys (`menutest.ps1`, `bh3` / `bh4`): Silly, Down x7, Enter: `[menu] big_heads=1`, heads
+  big after closing; from an ini with 1, Enter: `big_heads=0`, heads back to normal size. Mission stage 1 with big
+  heads + big captain + huge Pikmin + giant fruit + rainbow leaves + Alph red + walk 2x + immortal + endless + sprays
+  (`build/tmp/bhm.ini`): ran 160 s, all of them seen together (`bhm.png`).
+- **Not done:** the helmet glass and antenna stay their size (the head pokes through: part of the joke); Olimar /
+  Louie (faces not in any dump); Pikmin (their head is part of the body atlas mesh). Shadows: the head meshes aren't
+  in the shadow pass, so nothing to change there. Seen on the reopened menu: the F1 menu opens on the tab's first row,
+  not the row last changed (a second Enter in the script changed Pikmin size instead; menu behaviour, left).
 
 ## M7 prep
 

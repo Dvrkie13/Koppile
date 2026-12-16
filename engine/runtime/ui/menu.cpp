@@ -259,7 +259,7 @@ static const Row SILLY_ROWS[] = {
     Tog("Rainbow leaves", "Silly", "rainbow_leaves", "0", "1 = Pikmin leaves in rainbow colours (read at start)"),
     Head("Just for fun"),
     Tog("Giant fruit", "Silly", "giant_fruit", "0", "1 = fruit drawn twice the size"),
-    Soon(Tog("Big head mode", "Silly", "big_heads", "0")),
+    Tog("Big head mode", "Silly", "big_heads", "0", "1 = the captains' heads drawn twice the size"),
     Tog("Squeaky voices", "Silly", "squeaky", "0", "1 = Pikmin and captains speak higher (their voice sounds only)"),
     Tog("Low gravity throws", "Silly", "low_gravity", "0"),
 };
@@ -295,7 +295,7 @@ static void put(const Row &r, const char *v) {
     if (!strcmp(k, "fullscreen") || !strcmp(k, "window_size") || !strcmp(k, "monitor")) gfx_display_changed(-1);
     else if (!strcmp(k, "vsync")) gfx_vsync_changed();
     else if (!strcmp(k, "aspect") || !strcmp(k, "brightness") || !strcmp(k, "aa") || !strcmp(k, "render_scale") ||
-             !strcmp(k, "shadows")) render_display_changed();
+             !strcmp(k, "shadows") || !strcmp(k, "big_heads")) render_display_changed();
     else input_setting(k, v), gameopts_setting(k, v);
     rt_log("[menu] %s=%s\n", k, v);
 }

@@ -3,6 +3,17 @@
 The plan is `docs/settings/KOPPILE_OWN_ENGINE_PLAN.md`; how the engine is built is `docs/ENGINE_ARCH.md`. Newest
 entries at the bottom of each milestone. Numbers are from the player's 1.1.3 exefs (main build ID d467f5ad…).
 
+**Tenth run (2026-12-16):** no Coming soon row un-greyed (Faster plucking / Big heads / Draw distance / Ultrawide /
+colour rows stayed stuck on game research; this run did step 3 instead). Settings test and two fixes, see "Settings
+test, and a shared-ini fix" (just before "M7 prep"): Shadow quality now stores 1 / 2 (it wrote `high`, which turned
+the classic build's shadows off), and Texture filtering no longer speckles decals and light discs (anisotropy raised
+only for uploaded 2D textures with mips). The title blur flicker and the Onion "patch" from "Visual check" no longer
+show / match the classic build. **Next run: start with** the rest of step 3: the Story area (day-35 sandbox copy)
+with cheats + sizes, Remap pages and Reset to defaults driven by keys, the test pad through the menu
+(`KOPPILE_TEST_PAD_PRESS`: Start+Back opens it), drop-down rows (Space opens them; Right doesn't change them), window
+modes switched back and forth, render scale + smoothing at 120. Then the KoppileSetup.exe clean install and M7.
+Menu driving: `build/tmp/menutest.ps1 -Steps "45:F1;47:Right;..."` with `KOPPILE_INI` on a scratch copy; check
+`[menu] key=value` lines in the log.
 **Ninth run (2026-12-15):** no row un-greyed. Text speed is now under "Blocked" (the dialogue boxes are
 MsgWindow_00's `Pa_Message_00 / 01`; no letter count in the box, its tag processor or anything they point to). The
 colour rows were looked at with uniform traces (`KOPPILE_VK_TRACE=<present>` + `KOPPILE_VK_TRACE_UBO=64`, parsed by
@@ -1732,6 +1743,15 @@ still open.
   by the GPU), the rule the yuzu family and Ryujinx use (and the classic build: read, not copied). Proof (Mission
   stage 1, present 4400, shots local in `build/tmp/st/`): edge energy on the disc 33.4 defaults, 40.8 af16 before,
   32.6 af16 after; far ground 21.6 defaults, 22.8 af16 after (still sharper).
+- **Visual check, re-done (tenth run).** Title blur flicker: not seen on today's build. Measure: edge energy of the
+  right-hand fern strip, a frame counted when it drops below 85% of its two neighbours. The Dec 14 dumps
+  (`build/tmp/vis/t30`, presents 900-1200) have 16 such frames (910, 924, 933, 967 ...); today's
+  (`vis/t30b`, same presents, empty ini) have 0, and so does smoothing at 60 (`vis/t60b`, 1850-2150). Depth of field
+  on and off (`vis/dof1`, `vis/dof0`, 880-1000) both have 0. It looked like a whole-frame depth-of-field blur (frame
+  910: near fern and background both soft between two sharp frames); which commit between the Dec 14 dumps and now
+  removed it isn't known (not bisected). The blue patch at the Onion (day-35 dumps `vis/ostory` 4500 / 5000): the
+  soft cyan disc under the Onion is its beam's landing glow, and the classic build's `build/shots/launcher/
+  clean_story.png` draws the same disc in the same place; no other tinted patch was found in those frames.
 - Other shared keys checked against the classic parser (recompiler/switchrecomp/runtime): fullscreen, aspect,
   brightness, frame_mode, fps_mode, overlay_*, depth_of_field, the size and cheat rows use the same values; no other
   clash.

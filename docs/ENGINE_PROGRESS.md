@@ -1995,6 +1995,23 @@ gameopts.c, "Pikmin limit"; the code sites in `patches/pikmin_limit.txt`.
 - Not done: a KoppileSetup.exe install end to end (romfs extraction on a fresh folder), and a PC without
   llvm-mingw or Python installed.
 
+### M7 prep: KoppileSetup.exe on a clean folder (fifteenth run, 2026-12-16)
+
+- `python tools/make_package.py` (KOPPILE_NSTOOL set): KoppileSetup.exe 77 MB, 2,594 files, 285 MB installed.
+- `KoppileSetup.exe --silent --dir build\clean_install --no-shortcuts`: exit 0 (no shortcuts, no Apps-list entry).
+- Build as the launcher runs it: the package's own `toolchain\python\bin\python.exe -X utf8 tools\pipeline.py build
+  --work <install>\build` with the base, update, prod.keys and the package's nstool, TMP in the work folder and PATH
+  cut to `C:\Windows\system32;C:\Windows` (nothing from this PC's Python, llvm-mingw or nstool). **30 minutes, exit
+  0** on this PC's hard drive: romfs extraction, recompile, classic Koppile.exe (9.8 MB), then the engine stage
+  (koppile_engine.exe 116.5 MB, 4 minutes). The install with its built game is 9.8 GB.
+- The installed engine, `koppile_engine.exe --game <install>\build\recomp` (Play's command line), day-35 sandbox copy,
+  pikmin_limit=150: `Pikmin limit 150: 10 Onion menu constants` and the three caps written (so the player's gamebuild
+  makes the fourteenth run's new sites from `patches/`), no pool error lines; the Story area at 30 (1,600 draws a
+  present), F3 shot the same as the repo build's (local `build/tmp/uw/ci_*.png`).
+- The installed classic Koppile.exe starts on its own fresh folder (window up and the game running after 60 s).
+- Not done: the setup's windowed pages and the launcher's three file dialogs by hand (silent install only), and a PC
+  that has never had Visual C++ runtimes (this one has them).
+
 ## Recomp Achievements
 
 ### Recomp Achievements: events for RecompLauncher (2026-12-14)

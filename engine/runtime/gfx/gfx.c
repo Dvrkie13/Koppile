@@ -389,7 +389,7 @@ static void place_window(int fullscreen) {
 }
 
 // KOPPILE_TEST_PAD=1 plugs in a virtual gamepad; KOPPILE_TEST_PAD_PRESS="<s>:<SDL button>;..." presses its buttons
-// (each held 0.3 s), so the pad path can be checked without a real controller.
+// (each held 0.15 s, a tap: ImGui repeats a held d-pad after 0.275 s), so the pad path can be checked without a real controller.
 static SDL_Joystick *g_vpad;
 static struct { double t; int button; } g_vpress[32];
 static int g_nvpress;
@@ -426,7 +426,7 @@ static void vpad_tick(double t) {
     bool on[SDL_GAMEPAD_BUTTON_COUNT] = {0};   // (per button: a later press of the same button must not release it)
     for (int i = 0; i < g_nvpress; i++)
         if (g_vpress[i].button >= 0 && g_vpress[i].button < SDL_GAMEPAD_BUTTON_COUNT)
-            on[g_vpress[i].button] |= t >= g_vpress[i].t && t < g_vpress[i].t + 0.3;
+            on[g_vpress[i].button] |= t >= g_vpress[i].t && t < g_vpress[i].t + 0.15;
     for (int b = 0; b < SDL_GAMEPAD_BUTTON_COUNT; b++) SDL_SetJoystickVirtualButton(g_vpad, b, on[b]);
 }
 

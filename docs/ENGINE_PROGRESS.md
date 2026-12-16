@@ -1809,6 +1809,12 @@ path Button prompts use: decode, repaint, upload as RGBA8 with mips made by blit
   > Windowed by keys gives one `[menu] fullscreen=` and one `[gfx] window:` line per press (borderless 2560x1440,
   exclusive 1280x720, windowed 1280x720). Drop-downs by keys: Space opened Window size, Down x2, Enter wrote
   `window_size=1920x1080` (window 1920x1080); Aspect ratio by keys wrote `aspect=stretch`.
+- Test pad through the menu (`KOPPILE_TEST_PAD=1`, `KOPPILE_TEST_PAD_PRESS` with SDL button numbers: 0 South / A,
+  1 East / B, 4 Back, 6 Start, 10 RB, 12 d-pad down, 14 d-pad right; scratch `build/tmp/pad.ini`): Start+Back
+  opened it, RB x5 to Silly, d-pad down x3 to the suit row, A: `suit_alph=e53935`, right + A:
+  `suit_brittany=e53935`, down + A: `color_shuffle=1`, B closed it. The test pad held each press 0.3 s, longer
+  than ImGui's 0.275 s navigation repeat, so every d-pad press moved two rows (the first try walked onto the accent
+  bar and A changed the accent); it now holds 0.15 s, a tap.
 - Combination in the Story area (day-35 sandbox copy, `build/tmp/combo.ini`: endless day, walk 2x, immortal Pikmin,
   faster carrying, infinite sprays, captains safe, huge Pikmin, big captains, huge enemies, giant fruit, low gravity,
   Alph purple, rainbow leaves): ran 175 s, no crash; `[ach] casual: cheats`; day step 1.54e-08 (endless); Alph

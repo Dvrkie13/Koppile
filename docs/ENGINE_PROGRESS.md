@@ -1790,6 +1790,26 @@ path Button prompts use: decode, repaint, upload as RGBA8 with mips made by blit
   weren't found; they aren't in the routes we can script). First version stepped the body by the top 26 rows only and
   gave striped bodies; now the top half. Not live: a texture's image is made once at first draw.
 
+### Settings test, continued (eleventh run, 2026-12-16)
+
+- **Fixed: button rows couldn't be used from the keyboard or a pad.** Remap buttons (Controller... / Keyboard... /
+  Reset to defaults) and Unlock all areas / missions only answered the mouse: their buttons sit inside the row, which
+  is the navigation stop, and the row's own press did nothing for buttons. Now Left / Right picks the button (focus
+  ring on it) and Enter / A presses it, as the suit row does. **Fixed: Escape / B on a remap page closed the whole
+  menu**; it now goes back to the Controls list with the Remap buttons row focused (before, nothing had focus after
+  Back, so keys did nothing). Proof (title, scratch ini `build/tmp/rm.ini`, `build/tmp/menutest.ps1`, shots local
+  `rm_*.png`): Controls, Down x2, Right, Enter opened the Keyboard page; Down, Enter, K: `[input] remap: LStick = K,
+  Ctrl`; Escape: the list, Remap row focused, menu still open; Right, Enter, Enter: `[input] remap: keyboard reset to
+  defaults`, `gamepad reset to defaults`, the ini's [Keys] / [Gamepad buttons] back to the defaults (LStick=Ctrl).
+  Not handled: a key given to two actions (K was also CamDown) isn't warned about.
+- Combination in the Story area (day-35 sandbox copy, `build/tmp/combo.ini`: endless day, walk 2x, immortal Pikmin,
+  faster carrying, infinite sprays, captains safe, huge Pikmin, big captains, huge enemies, giant fruit, low gravity,
+  Alph purple, rainbow leaves): ran 175 s, no crash; `[ach] casual: cheats`; day step 1.54e-08 (endless); Alph
+  purple. "0 changed" named values is right: the Dec 14 ini gives 8 only through depth of field off (rerun today:
+  same 8); walk speed and carrying go through the movers and their own values.
+- Ultrawide probe: the float 16/9 (3fe38e39) in the Story area's memory (`KOPPILE_GAMEOPTS_HASH`) is only in
+  particle-emitter records (40 hits, same layout), not a camera. Stays Coming soon (see the table's reason).
+
 ## M7 prep
 
 ### M7 prep: the engine built on the player's PC (2026-12-14)

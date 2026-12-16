@@ -58,7 +58,7 @@ void input_remap_reset(int pad);
 
 // Remap buttons: the page shown in the Controls tab (-1 none, 0 keyboard, 1 controller), the target waiting for a
 // press (-1 none) and when it started (a press is taken for 6 s; Escape cancels)
-static volatile int g_remap = -1, g_cap = -1;
+static volatile int g_remap = -1, g_cap = -1, g_refocus;   // (g_refocus: back from a remap page, focus its row)
 static volatile double g_cap_at, g_reset_at, g_unlock_at;
 static void unlock_all(void);   // the Cheats tab's Unlock all (below, with the save folder helpers)
 
@@ -773,7 +773,7 @@ static void extras(void) {
     }
 }
 
-static int g_capsel;   // Captain suit colors: the swatch Enter / A changes
+static int g_capsel, g_btnsel;   // Captain suit colors / button rows: the part Enter / A uses
 struct Tab { const char *name; int ic; const Row *rows; int n; const char *note; };
 #define ROWS(a) a, (int)(sizeof a / sizeof *a)
 static const Tab TABS[] = {
@@ -919,7 +919,7 @@ static void row(const Row &r, float x0, float x1, float y, bool first) {
     ImGui::PushID(r.key ? r.key : r.label);
     ImGui::SetCursorScreenPos(S(x0, y));
     ImGui::SetNextItemAllowOverlap();                          // (the slider under the mouse wins)
-    if (first) ImGui::SetKeyboardFocusHere();
+    if (first || (g_refocus && r.type == BTN && !strcmp(r.label, "Remap buttons"))) ImGui::SetKeyboardFocusHere(), g_refocus = 0;
     bool pressed = ImGui::InvisibleButton("row", ImVec2((x1 - x0) * k, h * k), ImGuiButtonFlags_EnableNav);
     ImGuiID rid = ImGui::GetItemID();
     bool focus = ImGui::IsItemFocused(), hover = ImGui::IsItemHovered(), mouse = pressed && ImGui::IsMouseReleased(0);
@@ -1063,6 +1063,10 @@ static void row(const Row &r, float x0, float x1, float y, bool first) {
         ImGui::PopStyleVar(4);
         ImGui::PushItemFlag(ImGuiItemFlags_NoNav, true);      // (balances the pop below)
     } else if (r.type == BTN) {
+        int nb = 0;
+        while (nb < 4 && (field(r.opts, nb, lab, sizeof lab), lab[0])) nb++;
+        if (dir) g_btnsel += dir;                              // Left / Right: the button Enter / A presses
+        g_btnsel = g_btnsel < 0 ? 0 : g_btnsel >= nb ? nb - 1 : g_btnsel;
         float x = xr;
         for (int i = 3; i >= 0; i--) {
             field(r.opts, i, lab, sizeof lab);
@@ -1080,13 +1084,14 @@ static void row(const Row &r, float x0, float x1, float y, bool first) {
             if (!soon && (unl || !strcmp(r.label, "Remap buttons"))) {   // Controller / Keyboard pages; Reset and Unlock ask twice
                 ImGui::PushID(i);
                 ImGui::SetCursorScreenPos(S(x, cy - 17));
-                if (ImGui::InvisibleButton("b", ImVec2(w * k, 34 * k), ImGuiButtonFlags_EnableNav)) {
+                bool key = pressed && !mouse && focus && i == g_btnsel;   // (the row is the keyboard's stop, not its buttons)
+                if (ImGui::InvisibleButton("b", ImVec2(w * k, 34 * k), ImGuiButtonFlags_EnableNav) || key) {
                     if (unl) { if (again) unlock_all(), g_unlock_at = 0; else g_unlock_at = ImGui::GetTime() + 3; }
                     else if (i < 2) g_remap = i == 0, g_cap = -1;
                     else if (again) input_remap_reset(0), input_remap_reset(1), g_reset_at = 0;
                     else g_reset_at = ImGui::GetTime() + 3;
                 }
-                if (ImGui::IsItemFocused()) ring(g_dl, B(x - 2, cy - 19, x + w + 2, cy + 19, 12), 2, C(g_ac));
+                if (focus && i == g_btnsel) ring(g_dl, B(x - 2, cy - 19, x + w + 2, cy + 19, 12), 2, C(g_ac));
                 ImGui::PopID();
             }
             x -= 8;
@@ -1452,7 +1457,7 @@ static float remap_page(float x0, float x1, float y) {
     Box bb = B(x0 + 4, y, x0 + 4 + bw, y + 34, 10);
     flat(g_dl, bb, 0, .35f);
     text(body(), 13, x0 + 18, y + 17, C(0xe8f2fb), "< Back");
-    if (ImGui::InvisibleButton("remap_back", ImVec2(bw * g_k, 34 * g_k), ImGuiButtonFlags_EnableNav)) g_remap = -1, g_cap = -1;
+    if (ImGui::InvisibleButton("remap_back", ImVec2(bw * g_k, 34 * g_k), ImGuiButtonFlags_EnableNav)) g_remap = -1, g_cap = -1, g_refocus = 1;
     if (ImGui::IsItemFocused()) ring(g_dl, B(x0 + 2, y - 2, x0 + 6 + bw, y + 36, 12), 2, C(g_ac));
     text(body(), 13, x0 + 4 + bw + 16, y + 17, C(0xa9c2dc),
          pad ? "Controller: choose an action, then press a pad button. Escape cancels."
@@ -1711,7 +1716,8 @@ extern "C" int ui_event(const SDL_Event *e) {
         ImGuiKey k = g_open ? pad_key(e, &down) : ImGuiKey_None;
         if (k == ImGuiKey_None) return 0;
         EnterCriticalSection(&g_cs);
-        if (k == ImGuiKey_Escape && down && !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId)) set_open(0);
+        if (k == ImGuiKey_Escape && down && g_remap >= 0) g_remap = -1, g_cap = -1, g_refocus = 1;   // Back: a remap page to its list
+        else if (k == ImGuiKey_Escape && down && !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId)) set_open(0);
         else ImGui::GetIO().AddKeyEvent(k, down);
         LeaveCriticalSection(&g_cs);
         return 1;
@@ -1726,7 +1732,8 @@ extern "C" int ui_event(const SDL_Event *e) {
     }
     if (e->type == SDL_EVENT_KEY_DOWN && !e->key.repeat &&
         (e->key.key == SDLK_F1 || (e->key.key == SDLK_ESCAPE && g_open))) {
-        set_open(!g_open);
+        if (e->key.key == SDLK_ESCAPE && g_remap >= 0) g_remap = -1, g_cap = -1, g_refocus = 1;   // Back: a remap page to its list
+        else set_open(!g_open);
         return 1;
     }
     int input = (e->type >= SDL_EVENT_KEY_DOWN && e->type < SDL_EVENT_JOYSTICK_AXIS_MOTION) ||  // keys, text, mouse

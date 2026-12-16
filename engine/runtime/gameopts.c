@@ -762,6 +762,26 @@ void gameopts_report(void) {
     for (int i = 0; i < g_nother; i++)
         LOG("[gameopts] other movers: class main+%#x x%d, scale %g\n", g_other[i].vt - g_base, g_other[i].n, g_other[i].scale);
     const char *hs = getenv("KOPPILE_GAMEOPTS_HASH");   // research: every word equal to this hex value, with 8 words each side
+    if (getenv("KOPPILE_GAMEOPTS_PROJ")) {   // research: cached perspective matrices ([1][1] / [0][0] = 16/9, a -1 at [3][2] or [2][3])
+        int found = 0;
+        for (uint64_t a = 0x08000000u; a < 0xF0000000u && found < 24;) {
+            MemRegion r;
+            kmem_query((uint32_t)a, &r);
+            if (!r.size) break;
+            if (r.state != MS_FREE && r.state != MS_IO && r.state != MS_INACCESSIBLE && (r.perm & PERM_W))
+                for (uint64_t p = r.addr + 64; p + 128 <= (uint64_t)r.addr + r.size && found < 24; p += 4) {
+                    float m00 = rf((uint32_t)p), m11 = rf((uint32_t)p + 20);
+                    if (!(m00 > 0.2f && m00 < 8 && fabsf(m11 / m00 - 16.f / 9) < 1e-3f)) continue;
+                    if (rf((uint32_t)p + 56) != -1.f && rf((uint32_t)p + 44) != -1.f) continue;
+                    char line[1200];
+                    int o = 0;
+                    for (int k = -16; k < 32; k++) o += snprintf(line + o, sizeof line - o, " %08x", rd((uint32_t)p + k * 4));
+                    LOG("[proj] %08x m00 %g m11 %g:%s\n", (uint32_t)p, m00, m11, line);
+                    found++;
+                }
+            a = (uint64_t)r.addr + r.size;
+        }
+    }
     if (hs) {
         uint32_t h = (uint32_t)strtoul(hs, NULL, 16);
         int found = 0;

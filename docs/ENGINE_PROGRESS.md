@@ -581,6 +581,19 @@ measurements below are right but are about a different draw; kept for the record
   once, then copy it into sandboxes), turn the wrapper on, find the motion frame step, and scale it while the state
   is Nuku. `build/tmp/research/statenames.py <lo> <hi>` lists every class name getter in a vtable range (2,188 in
   main+0x16D0000..0x1760000).
+- **Aspect Ultrawide (Display; fifteenth run, 2026-12-16; stays Coming soon).** Found the game's cameras: a research
+  scan (`KOPPILE_GAMEOPTS_PROJ=1` with `KOPPILE_GAMEOPTS_LOG=1`, logs every cached perspective matrix, [1][1] / [0][0] =
+  16/9 and a -1 at [3][2]) shows each perspective camera keeps its 4x4 projection followed by `near, far, aspect, fovy`
+  (Story area: 1, 9999, 1.7778, 0.565; other cameras fovy 40 / 20 degrees). The eleventh run's 16/9 probe missed them
+  because `KOPPILE_GAMEOPTS_HASH` stops at 40 hits (all particle records). Writing 21/9 into those aspect fields every
+  50 ms (a temporary aspect_apply in gameopts.c, taken back out) changes nothing on screen (F3 shots at presents
+  4300 / 4500 identical to 16:9, local `build/tmp/uw/`): the game puts 16/9 back every frame and builds the matrix from
+  a value passed in, not from the field. Next: find the code that stores that aspect (a host write-guard on the field's
+  page with a vectored handler mapping the faulting host code to its guest function, or the callers of the camera's
+  set-projection function, which take the aspect in s-registers); patch the value there. Then vk.c needs non-uniform
+  render scale (`TexBk.sc` and `pass.sc` as x / y: 37 sites; the rscale table already has separate x and y), the 2D
+  (ui2d) draws kept to a centred 16:9 viewport, and the present at the wider size. The game's own frustum culling
+  follows its camera, so it should widen with the aspect once the value is patched at its source.
 - (Was here:) Pikmin limit, done in the fourteenth run: see "Pikmin limit (fourteenth run)" before "M7 prep".
 - (Before:) nothing was blocked. (The title's idle movie crash found on 2026-12-14 is fixed: see "The title's idle
   movie, and a new game to the first area" under Recomp Achievements.)
@@ -1143,7 +1156,7 @@ Coming soon (greyed, can't be changed; what each needs):
 
 | Row | Needs |
 | --- | --- |
-| Aspect: Ultrawide | the game's projection and HUD widened (a patch), not just a stretched image |
+| Aspect: Ultrawide | the game's projection and HUD widened (a patch), not just a stretched image; the cameras' aspect is found but rebuilt every frame from an upstream value (see Blocked) |
 | Include overlay in screenshots | the screenshot path to grab after `ui_draw` |
 | Render scale, Anti-aliasing, Texture filtering | render targets made at a scale (M6 resolution work); an AA pass; a sampler override in `vk.c` (anisotropy comes from the game's sampler today) |
 | Shadow quality, Draw distance, Depth of field, Bloom | game patches (finding the parameters) or skipping the passes in the NVN translation |

@@ -562,6 +562,21 @@ measurements below are right but are about a different draw; kept for the record
   once, then copy it into sandboxes), turn the wrapper on, find the motion frame step, and scale it while the state
   is Nuku. `build/tmp/research/statenames.py <lo> <hi>` lists every class name getter in a vtable range (2,188 in
   main+0x16D0000..0x1760000).
+- **Pikmin limit (Gameplay; thirteenth run, 2026-12-16, 2-hour box on top of the seventh run's; stays Coming
+  soon).** Tried: the seventh run's slot wrapper (main+0xC0CF58, `105 asked, 155 made`) plus the game's own caps
+  `mMaxPikminNumEasy / Normal / Hard`. Those are named values made at boot (Normal at 0x33c4012c in the day-35 run:
+  +0x34 / +0x3C the name, +0x48 itself, +0x54 the value 100, then 1 and 200, likely its range) that the constructor
+  hook's ring never sees, so gameopts found them by scanning writable memory for the name pointers (0.9 s, once) and
+  wrote 150 / 150 / 90 at the title, before the area loaded. Proof run with a closed-loop route (below): the Onion
+  menu still stops at **Field 100** (red held out: 100 of 133, then OK, Squad 100 / Field 100 in the area). So the menu's
+  cap is another value (a copy made elsewhere, or a constant) and not these three; the code was taken back out (kept
+  local: `build/tmp/research/plimit.diff`). Next: find the menu's cap from its side: the Onion window's controller
+  (layout `OnyonWindow`) compares the field count with something when the stick asks for one more; a write watch
+  on the "Field" number's backing int while holding down (it stops changing at 100) would name the code, then its
+  compare. Route that now reaches the Onion menu every time: `build/tmp/onion.ps1 -Name x -Ini <ini>` (local): the
+  scripted walk, then window captures + keys, Enter until `research/isonion.py` sees the menu; stick down (S) held
+  takes the selected type out, A moves to the next type, ZL jumps to OK. D-pad up in the field opens Hints (that was
+  the "Hints window" of earlier route notes, not the first A).
 - (Before:) nothing was blocked. (The title's idle movie crash found on 2026-12-14 is fixed: see "The title's idle
   movie, and a new game to the first area" under Recomp Achievements.)
 - (Before:) the pink frames that were here were never in the game's images: see "Pink frames: the dump reader,

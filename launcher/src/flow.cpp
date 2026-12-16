@@ -131,11 +131,12 @@ static HANDLE g_gproc;
 
 bool game_running() {
   { std::lock_guard<std::mutex> l(g_m); if (g_gproc) return true; }
-  fs::path exe = g_game / L"Koppile.exe"; bool yes = false;       // started some other way: look at the processes
+  bool yes = false;                                              // started some other way: look at the processes (either engine)
   HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0); if (snap == INVALID_HANDLE_VALUE) return false;
   PROCESSENTRY32W p{sizeof p};
   for (BOOL ok = Process32FirstW(snap, &p); ok && !yes; ok = Process32NextW(snap, &p)) {
-    if (_wcsicmp(p.szExeFile, L"Koppile.exe")) continue;
+    if (_wcsicmp(p.szExeFile, L"Koppile.exe") && _wcsicmp(p.szExeFile, L"koppile_engine.exe")) continue;
+    fs::path exe = g_game / p.szExeFile;
     HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, p.th32ProcessID); if (!h) { yes = true; break; }
     wchar_t b[2048]; DWORD n = 2048; std::error_code e; if (QueryFullProcessImageNameW(h, 0, b, &n)) yes = fs::equivalent(b, exe, e);
     CloseHandle(h);

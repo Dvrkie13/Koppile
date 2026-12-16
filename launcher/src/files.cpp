@@ -252,7 +252,8 @@ void settings_send() {
   });
 }
 // The engine choice is the launcher's own, in engine.txt next to launcher.txt: not in Koppile.ini, which the classic exe rewrites.
-std::string engine_choice() { return read_text(g_work / L"engine.txt").rfind("new", 0) == 0 ? "new" : "classic"; }
+// M7: the new engine is the default once it is built; "classic" (Legacy) only when picked.
+std::string engine_choice() { std::error_code e; return read_text(g_work / L"engine.txt").rfind("classic", 0) != 0 && fs::exists(g_game / L"koppile_engine.exe", e) ? "new" : "classic"; }
 
 void settings_set(const std::string& key, const std::string& value) {
   work([=] {

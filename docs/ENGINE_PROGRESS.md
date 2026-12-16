@@ -3,6 +3,17 @@
 The plan is `docs/settings/KOPPILE_OWN_ENGINE_PLAN.md`; how the engine is built is `docs/ENGINE_ARCH.md`. Newest
 entries at the bottom of each milestone. Numbers are from the player's 1.1.3 exefs (main build ID d467f5ad…).
 
+**Fifteenth run (2026-12-16):** Ultrawide probed (stays Coming soon, now under "Blocked" with the cameras found: the
+game rebuilds their aspect every frame from an upstream value, so writing it does nothing). KoppileSetup.exe clean
+install done (see "M7 prep: KoppileSetup.exe on a clean folder": package's own toolchain, 30 minutes, both engines
+start, the Pikmin limit's new sites made). M7 step 1 done: the launcher plays the new engine by default, Legacy
+(classic) on request (see "M7: switch over"). The clean install stays at `build\clean_install` (9.8 GB, git-ignored;
+delete it if D: needs room).
+**Next run: start with** what's left, smallest first: rebuild the package (`tools/make_package.py`) so the setup
+carries the new launcher; Play from the launcher in test mode on the clean install (Engine New, the game starts with
+`--game`); then Ultrawide's next step (find the code that stores the cameras' aspect, see "Blocked"), or Text speed /
+Faster plucking (their next steps are under "Blocked"). M7's second step (deleting SwitchRECOMP / snxvk, relicensing)
+is for the owner to start: tonight's rules keep the classic build buildable.
 **Fourteenth run (2026-12-16):** Pikmin limit un-greyed, 100 to 200 (see "Pikmin limit (fourteenth run)" before
 "M7 prep"): the Onion menu's cap is a constant in its code (now patchable), and four 105-sized pools are raised (one
 needed a new hook site); 250 crashed in the physics contact lists, so the slider stops at 200. Coming soon now: Text
@@ -2011,6 +2022,23 @@ gameopts.c, "Pikmin limit"; the code sites in `patches/pikmin_limit.txt`.
 - The installed classic Koppile.exe starts on its own fresh folder (window up and the game running after 60 s).
 - Not done: the setup's windowed pages and the launcher's three file dialogs by hand (silent install only), and a PC
   that has never had Visual C++ runtimes (this one has them).
+
+## M7: switch over
+
+### The new engine is the launcher's default (fifteenth run, 2026-12-16)
+
+- `engine_choice()` (launcher/src/files.cpp): New whenever koppile_engine.exe is built, unless `engine.txt` says
+  `classic` (picked in Settings > Engine, now "New" / "Legacy (classic)"). No exe: the classic one plays, as before.
+  Why now: every gate in the plan holds (all of the game played in the engine through M3-M6, the F1 menu's rows wired
+  or Blocked with reasons, the player's PC builds it: the clean install above). The classic build stays buildable and
+  selectable for one release (M7's own rule); SwitchRECOMP and snxvk are **not** deleted (tonight's rule: never break
+  the classic build), so the plan's second M7 step waits for the owner.
+- The launcher's "game already running" check (flow.cpp `game_running`) now sees koppile_engine.exe too (it only
+  looked for Koppile.exe, so Build could start while an engine started another way was running).
+- Proven in the launcher's test mode (`KOPPILE_LAUNCHER_TEST`, `--work build\clean_install\build`, no engine.txt):
+  the Engine row reads `new`; choosing Legacy wrote `engine.txt: classic`, and after a restart the row reads
+  `classic`. Not tested: Play from the launcher in this run (its command line is unchanged; the installed engine was
+  started with that same command line above), and the running check with a real second process.
 
 ## Recomp Achievements
 

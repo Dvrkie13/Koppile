@@ -3,6 +3,17 @@
 The plan is `docs/settings/KOPPILE_OWN_ENGINE_PLAN.md`; how the engine is built is `docs/ENGINE_ARCH.md`. Newest
 entries at the bottom of each milestone. Numbers are from the player's 1.1.3 exefs (main build ID d467f5ad…).
 
+**Thirteenth run (2026-12-16):** no row un-greyed. Pikmin limit taken to its 2-hour box and put under "Blocked": the
+game's own caps (`mMaxPikminNum*`, found in memory by name) raised to 150 with 155 slots, and the Onion menu still
+stops at 100, so the menu's cap is another value. Built for it: a closed-loop route that opens the Onion menu every
+time (`build/tmp/onion.ps1` + `research/isonion.py`, local). Fixed: the F1 menu reopens on the row last used, and F3
+works with the menu open (the last run's change, tested and committed). Tested: overlay in screenshots at 120, mouse
+on the suit swatches (see "Settings test, thirteenth run" before "M7 prep").
+**Next run: start with** the KoppileSetup.exe clean install and M7 (the earlier plan): every row left is either
+Blocked (Text speed, Faster plucking, Pikmin limit: each has its next step written there) or needs work the game
+doesn't offer (Draw distance: no cull / LOD distance found; Ultrawide: projection + HUD; Olimar / Louie suits). If a
+run wants one more try at the limit: the Onion menu's own compare (watch the Field number's int while stick-down is
+held with `onion.ps1`, find the code that stops it at 100).
 **Eleventh run (2026-12-16):** Captain suit colors, Pikmin color shuffle and Rainbow leaves un-greyed (texture
 recolours at first draw; see "Silly colours" just before "M7 prep"); Olimar / Louie suits and rock / winged /
 purple / white Pikmin colours not found, so not offered. Settings test continued (see "Settings test, continued"):
@@ -1903,6 +1914,16 @@ path Button prompts use: decode, repaint, upload as RGBA8 with mips made by blit
   Pikmin size instead of Big head mode). Each tab remembers its focused row; opening the menu again on the same tab
   focuses it, another tab still starts on its first row. Proof (title, `build/tmp/fo.ini`, shots local `fos/`): F1,
   Down x3 (Aspect ratio), Escape, F1: Aspect ratio focused; Down: Brightness.
+- Overlay + screenshots at a simulated 120 Hz (`KOPPILE_INTERP_HZ=120`, smoothing on, `show_fps=2`,
+  `overlay_in_shots=1`, `build/tmp/ov.ini`, title): F3 with the menu closed: `with the overlay` (the Detailed panel in
+  the shot); with the menu open: `the game only` (as the row's note says); after F7 turned it off: `the game only`.
+  Pacing as designed at 120 (3 in-betweens wanted, 1-3 allowed). One menu-open shot was blurred behind the logo; a
+  rerun with four shots (menu open and closed) was sharp each time, so it was the title camera passing a near leaf
+  (the game's own near blur, the "Visual check" item the tenth run found matching the classic build), not the shot.
+- Mouse on the suit swatches (Silly, `build/tmp/sw.ini`): clicking Brittany twice wrote `suit_brittany=e53935`, then
+  `fb8c00`; clicking Charlie wrote `suit_charlie=e53935` (each click steps the colour; the ini keeps them).
+- Onion route for tests (`build/tmp/onion.ps1`, local; see Pikmin limit under "Blocked"): the day-35 sandbox reaches
+  the Onion menu every time now and takes Pikmin out (100 red out, Squad 100 / Field 100).
 
 ## M7 prep
 

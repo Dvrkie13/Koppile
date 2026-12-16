@@ -456,15 +456,15 @@ static DWORD WINAPI gfx_thread(void *arg) {
         }
         if (!SDL_WaitEventTimeout(&e, g_vpad ? 10 : 100)) continue;
         do {
+            if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat && e.key.key == SDLK_F3) {   // a screenshot (the old key; also with the menu open: the game without it)
+                void render_screenshot(void);
+                render_screenshot();
+            }
             if (ui_event(&e)) continue;                               // F1, and what the open menu uses
             if (e.type == g_ev_display) place_window(e.user.code);
             if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat &&
                 (e.key.key == SDLK_F11 || (e.key.key == SDLK_RETURN && (e.key.mod & SDL_KMOD_ALT))))
                 place_window(!g_fs);
-            if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat && e.key.key == SDLK_F3) {   // a screenshot (the old key)
-                void render_screenshot(void);
-                render_screenshot();
-            }
             if (e.type == SDL_EVENT_GAMEPAD_ADDED) pad_added(e.gdevice.which);
             if (e.type == SDL_EVENT_GAMEPAD_REMOVED) pad_removed(e.gdevice.which);
             if (e.type == SDL_EVENT_WINDOW_FOCUS_GAINED || e.type == SDL_EVENT_WINDOW_FOCUS_LOST) {

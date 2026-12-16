@@ -1893,6 +1893,13 @@ path Button prompts use: decode, repaint, upload as RGBA8 with mips made by blit
   in the shadow pass, so nothing to change there. Seen on the reopened menu: the F1 menu opens on the tab's first row,
   not the row last changed (a second Enter in the script changed Pikmin size instead; menu behaviour, left).
 
+### Settings test, thirteenth run (2026-12-16)
+
+- **F3 with the F1 menu open** now saves a screenshot (before, the open menu took every key, so F3 did nothing): the
+  key is handled before the menu's, and the shot is the game's picture without the menu (`[shot] saved ... the game
+  only`). Proof (title, `build/tmp/f3.ini`, `menutest.ps1`): F1, F3, Escape, F3 gave two shots of the title, the
+  window capture taken between them shows the menu open.
+
 ## M7 prep
 
 ### M7 prep: the engine built on the player's PC (2026-12-14)

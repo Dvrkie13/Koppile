@@ -6,6 +6,7 @@
 // [Graphics] texture_dump=1 (or KOPPILE_TEX_DUMP=1) writes each new texture as texture_dump/<hash>_<w>x<h>_<fmt>.png:
 // level 0 decoded for RGBA8 / BGRA8 / R8 / RG8 / BC1-5 (signed ones + 128); other formats (BC7, BC6H, ASTC, float) are only logged.
 // Layout and rules for pack makers: docs/TEXTURE_PACKS.md.
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -26,7 +27,8 @@ void *gfx_load_png_rgba(const char *path, uint32_t *w, uint32_t *h);
 
 typedef struct { uint64_t hash; char *path; void *bk; int bad; } Ent;
 static Ent *g_ent;
-static int g_n, g_cap, g_on, g_dump, g_prompts;
+static int g_n, g_cap, g_on, g_dump, g_prompts, g_silly;
+static void rc_init(void);
 static char g_dir[MAX_PATH];   // Koppile.ini's folder, with its slash (empty: the current folder)
 
 static int hexval(char ch) {
@@ -77,6 +79,7 @@ void texpack_init(void) {
     snprintf(d, sizeof d, "%stexture_dump", g_dir);
     if (g_dump) CreateDirectoryA(d, NULL);
     g_prompts = prompts_style() != 0;
+    rc_init();
     if (!g_on) return;
     snprintf(d, sizeof d, "%stexture_packs", g_dir);
     scan(d);
@@ -88,7 +91,7 @@ void texpack_init(void) {
     g_n = k;
     LOG("[texpack] texture packs on: %d textures in %s\n", g_n, d);
 }
-int texpack_active(void) { return (g_on && g_n) || g_dump || g_prompts; }
+int texpack_active(void) { return (g_on && g_n) || g_dump || g_prompts || g_silly; }
 
 uint64_t texpack_hash(const NvnTexture *t) {
     uint64_t n = tegra_total_size(&t->layout), h = 0x9E3779B97F4A7C15ull ^ ((uint64_t)t->width << 40 | (uint64_t)t->height << 16 | t->format);
@@ -197,9 +200,103 @@ static void dump(const NvnTexture *t, uint64_t hash) {
         ok ? "" : " (no png: format not decoded)");
 }
 
+// ---- Silly colours ([Silly] suit_alph / suit_brittany / suit_charlie = rrggbb or default, color_shuffle,
+// rainbow_leaves; read at start). The game's own textures, found by hash in texture dumps and draw traces: each
+// captain's suit (one hue a suit; the buttons and dials are other hues and stay), the Pikmin body atlases (64x64:
+// the body colour is the column at x 24-37 of the top half) and the Pikmin leaf (only the leaf draws sample it).
+// Rock, winged, purple and white Pikmin have other textures (not found): Color shuffle leaves them as they are.
+enum { K_SUIT, K_BODY, K_LEAF };
+static const struct { uint64_t hash; int kind, arg; } RC[] = {
+    {0xfab3db433e18e5b8ull, K_SUIT, 0}, {0x0a10d55e3300e4f0ull, K_SUIT, 1}, {0x77873aa3d271c4ccull, K_SUIT, 2},
+    {0xadc210bc144c32a2ull, K_BODY, 0}, {0xa92fe7ba7fff0400ull, K_BODY, 0}, {0x4b296a88a11c5d3bull, K_BODY, 1},
+    {0xf391594a100cec90ull, K_BODY, 2}, {0xb71e9209f9177ca2ull, K_LEAF, 0}};
+#define NRC (int)(sizeof RC / sizeof *RC)
+static const uint32_t SUIT_OWN[3] = {0x2091cd, 0xe65f73, 0x318d00};   // Alph, Brittany, Charlie as the game paints them
+static const uint32_t BODY_OWN[3] = {0xff1c00, 0xffe200, 0x0855ff};   // red, yellow, blue Pikmin
+static int g_suit[3] = {-1, -1, -1}, g_shuffle, g_rainbow;
+static void *g_rcbk[NRC];
+
+static void hsv(const uint8_t *p, float *h, float *s, float *v) {
+    float r = p[0] / 255.f, g = p[1] / 255.f, b = p[2] / 255.f, mx = r > g ? (r > b ? r : b) : (g > b ? g : b),
+          mn = r < g ? (r < b ? r : b) : (g < b ? g : b), d = mx - mn;
+    *v = mx, *s = mx > 0 ? d / mx : 0;
+    *h = d <= 0 ? 0 : mx == r ? 60 * fmodf((g - b) / d + 6, 6) : mx == g ? 60 * ((b - r) / d + 2) : 60 * ((r - g) / d + 4);
+}
+static void rgb(float h, float s, float v, uint8_t *o) {
+    h = fmodf(h + 720, 360) / 60;
+    float c = v * s, x = c * (1 - fabsf(fmodf(h, 2) - 1)), m = v - c, r = 0, g = 0, b = 0;
+    int i = (int)h;
+    if (i == 0) r = c, g = x; else if (i == 1) r = x, g = c; else if (i == 2) g = c, b = x;
+    else if (i == 3) g = x, b = c; else if (i == 4) r = x, b = c; else r = c, b = x;
+    o[0] = (uint8_t)((r + m) * 255 + .5f), o[1] = (uint8_t)((g + m) * 255 + .5f), o[2] = (uint8_t)((b + m) * 255 + .5f);
+}
+static float clamp1(float f) { return f < 0 ? 0 : f > 1 ? 1 : f; }
+// pixels within 25 degrees of src's hue (and not grey) take dst's hue, saturation and brightness, keeping their own
+// shading as ratios; a 10-degree soft edge. Only x0..x1, y0..y1.
+static void shift(uint8_t *px, int w, int x0, int y0, int x1, int y1, uint32_t src, uint32_t dst) {
+    uint8_t sc[3] = {(uint8_t)(src >> 16), (uint8_t)(src >> 8), (uint8_t)src}, dc[3] = {(uint8_t)(dst >> 16), (uint8_t)(dst >> 8), (uint8_t)dst};
+    float sh, ss, sv, dh, ds, dv;
+    hsv(sc, &sh, &ss, &sv), hsv(dc, &dh, &ds, &dv);
+    for (int y = y0; y < y1; y++)
+        for (int x = x0; x < x1; x++) {
+            uint8_t *p = px + ((size_t)y * w + x) * 4, n[3];
+            float h, s, v, d;
+            hsv(p, &h, &s, &v);
+            d = fabsf(fmodf(h - sh + 540, 360) - 180);
+            float k = s < .2f ? 0 : clamp1((25 - d) / 10);
+            if (k <= 0) continue;
+            rgb(dh + fmodf(h - sh + 540, 360) - 180, clamp1(s * ds / ss), clamp1(v * dv / sv), n);
+            for (int c = 0; c < 3; c++) p[c] = (uint8_t)(p[c] + k * (n[c] - p[c]) + .5f);
+        }
+}
+static int rc_on(int i) {
+    return RC[i].kind == K_SUIT ? g_suit[RC[i].arg] >= 0 : RC[i].kind == K_BODY ? g_shuffle : g_rainbow;
+}
+static void recolour(int i, uint8_t *px, int w, int h) {
+    if (RC[i].kind == K_SUIT) shift(px, w, 0, 0, w, h, SUIT_OWN[RC[i].arg], (uint32_t)g_suit[RC[i].arg]);
+    else if (RC[i].kind == K_BODY)   // red -> yellow -> blue -> red
+        shift(px, w, w * 24 / 64, 0, w * 38 / 64, h / 2, BODY_OWN[RC[i].arg], BODY_OWN[(RC[i].arg + 1) % 3]);
+    else
+        for (int y = 0; y < h; y++)   // the leaf's greens become a rainbow across it
+            for (int x = 0; x < w; x++) {
+                uint8_t *p = px + ((size_t)y * w + x) * 4;
+                float hu, s, v;
+                hsv(p, &hu, &s, &v);
+                if (hu > 50 && hu < 170 && s > .15f) rgb(360.f * x / w, s < .6f ? .6f : s, v < .45f ? .45f : v, p);
+            }
+}
+static void rc_init(void) {
+    static const char *const K[3] = {"suit_alph", "suit_brittany", "suit_charlie"};
+    char v[32];
+    for (int i = 0; i < 3; i++) {
+        char *e;
+        unsigned long c = ini_get(K[i], v, sizeof v) ? strtoul(v, &e, 16) : 0;
+        if (v[0] && strlen(v) == 6 && !*e && c != SUIT_OWN[i]) g_suit[i] = (int)c;
+    }
+    g_shuffle = ini_get("color_shuffle", v, sizeof v) && atoi(v);
+    g_rainbow = ini_get("rainbow_leaves", v, sizeof v) && atoi(v);
+    g_silly = g_suit[0] >= 0 || g_suit[1] >= 0 || g_suit[2] >= 0 || g_shuffle || g_rainbow;
+}
+
 void **texpack_find(const NvnTexture *t, void **rgba, uint32_t *w, uint32_t *h) {
     uint64_t hs = texpack_hash(t);
     if (g_dump) dump(t, hs);
+    for (int i = 0; i < NRC; i++) {   // (before packs, as the prompts: the menu's choice wins)
+        if (RC[i].hash != hs || !rc_on(i) || !t->width || !t->height) continue;
+        *rgba = NULL;
+        if (g_rcbk[i]) return &g_rcbk[i];
+        uint8_t *px = calloc((size_t)t->width * t->height, 4);
+        if (!px || !decode(t, px)) { free(px); return NULL; }
+        recolour(i, px, (int)t->width, (int)t->height);
+        LOG("[texpack] %016llx (%ux%u) recoloured (Silly colours)\n", (unsigned long long)hs, t->width, t->height);
+        if (g_dump) {
+            char path[MAX_PATH];
+            snprintf(path, sizeof path, "%stexture_dump\\%016llx_silly.png", g_dir, (unsigned long long)hs);
+            gfx_save_png_rgba(path, px, (int)t->width, (int)t->height);
+        }
+        *rgba = px, *w = t->width, *h = t->height;
+        return &g_rcbk[i];
+    }
     if (g_prompts && (hs == FONT_S || hs == FONT_L) && t->width * t->height) {   // (before packs: the menu's choice wins)
         static void *bk[2];
         void **slot = &bk[hs == FONT_L];

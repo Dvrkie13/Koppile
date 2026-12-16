@@ -253,9 +253,10 @@ static const Row SILLY_ROWS[] = {
     Seg("Captain size", "Silly", "captain_size", "normal", "Tiny|Small|Normal|Big", "tiny|small|normal|big"),
     Seg("Enemy size", "Silly", "enemy_size", "normal", "Normal|Big|HUGE", "normal|big|huge"),
     Head("Colors"),
-    Soon(mk(CAPS, "Captain suit colors", NULL, NULL, NULL, NULL)),
-    Soon(Tog("Pikmin color shuffle", "Silly", "color_shuffle", "0")),
-    Soon(Tog("Rainbow leaves", "Silly", "rainbow_leaves", "0")),
+    mk(CAPS, "Captain suit colors", NULL, NULL, NULL, NULL),
+    Tog("Pikmin color shuffle", "Silly", "color_shuffle", "0",
+        "1 = red Pikmin look yellow, yellow look blue, blue look red (looks only; read at start)"),
+    Tog("Rainbow leaves", "Silly", "rainbow_leaves", "0", "1 = Pikmin leaves in rainbow colours (read at start)"),
     Head("Just for fun"),
     Tog("Giant fruit", "Silly", "giant_fruit", "0", "1 = fruit drawn twice the size"),
     Soon(Tog("Big head mode", "Silly", "big_heads", "0")),
@@ -772,6 +773,7 @@ static void extras(void) {
     }
 }
 
+static int g_capsel;   // Captain suit colors: the swatch Enter / A changes
 struct Tab { const char *name; int ic; const Row *rows; int n; const char *note; };
 #define ROWS(a) a, (int)(sizeof a / sizeof *a)
 static const Tab TABS[] = {
@@ -783,7 +785,7 @@ static const Tab TABS[] = {
     {"Controls", IC_CONTROLS, ROWS(CONTROL_ROWS), "Keys and buttons: [Keys] and [Gamepad buttons] in Koppile.ini.\n"
      "Button prompts apply the next time the game starts."},
     {"Cheats", IC_CHEATS, ROWS(CHEAT_ROWS), NULL},
-    {"Silly", IC_SILLY, ROWS(SILLY_ROWS), NULL},
+    {"Silly", IC_SILLY, ROWS(SILLY_ROWS), "Captain suit colors, Pikmin color shuffle and Rainbow leaves apply the next time the game starts."},
     {"Extras", IC_EXTRAS, NULL, 0, NULL},
 };
 static const int NT = (int)(sizeof TABS / sizeof *TABS);
@@ -1089,17 +1091,39 @@ static void row(const Row &r, float x0, float x1, float y, bool first) {
             }
             x -= 8;
         }
-    } else if (r.type == CAPS) {                               // the five suit colours (settings.html's)
-        static const struct { const char *n; unsigned c; } caps[] = {
-            {"Alph", 0x3f7ed8}, {"Brittany", 0xe06aa0}, {"Charlie", 0xe0b020}, {"Olimar", 0xe85040}, {"Louie", 0x3fa060}};
+    } else if (r.type == CAPS) {                               // each suit swatch steps through the palette (texpack.c paints it)
+        // the game's own suit colours first; Olimar and Louie aren't offered (their suit textures weren't found)
+        static const struct { const char *n, *key; unsigned own; } caps[] = {
+            {"Alph", "suit_alph", 0x2091cd}, {"Brittany", "suit_brittany", 0xe65f73}, {"Charlie", "suit_charlie", 0x318d00}};
+        static const unsigned pal[] = {0xe53935, 0xfb8c00, 0xfdd835, 0x43a047, 0x00acc1, 0x1e88e5, 0x8e24aa, 0xec407a, 0xf5f5f5, 0x303030};
+        const int np = (int)(sizeof pal / sizeof *pal);
+        if (dir) g_capsel = g_capsel + dir < 0 ? 0 : g_capsel + dir > 2 ? 2 : g_capsel + dir;   // Left / Right: the captain
         float x = xr;
-        for (int i = 4; i >= 0; i--) {
+        for (int i = 2; i >= 0; i--) {
+            char v[16] = "";
+            ini_get(caps[i].key, v, sizeof v);
+            char *e;
+            unsigned c = (unsigned)strtoul(v, &e, 16);
+            if (strlen(v) != 6 || *e) c = caps[i].own;
             float w = fmaxf(26, tw(body(), 11, caps[i].n)), cx = x - w / 2;
             Box cb = B(cx - 13, cy - 21, cx + 13, cy + 5, 13);
             shadow(g_dl, cb, 0, 2, 5, 0, 0, .5f);
             g_dl->AddCircleFilled(S(cx, cy - 8), 15 * k, C(0xffffff, .85f));
-            g_dl->AddCircleFilled(S(cx, cy - 8), 13 * k, C(caps[i].c));
+            g_dl->AddCircleFilled(S(cx, cy - 8), 13 * k, C(c));
             text(body(), 11, cx - tw(body(), 11, caps[i].n) / 2, cy + 14, C(0xa9c2dc), caps[i].n);
+            float mx = (io.MousePos.x - g_o.x) / k;
+            bool hit = mouse ? fabsf(mx - cx) < 18 : pressed && i == g_capsel;   // a click on it, or Enter / A on the chosen one
+            if (!soon && hit) {
+                int at = -1;                                    // own -> palette -> own
+                for (int j = 0; j < np; j++) if (pal[j] == c) at = j;
+                char nv[16];
+                if (at + 1 >= np) snprintf(nv, sizeof nv, "default");
+                else snprintf(nv, sizeof nv, "%06x", pal[at + 1]);
+                ini_set_note("Silly", caps[i].key, nv, "rrggbb or default (the game's own); read at start");
+                rt_log("[menu] %s=%s\n", caps[i].key, nv);
+                g_capsel = i;
+            }
+            if (focus && i == g_capsel) g_dl->AddCircle(S(cx, cy - 8), 17 * k, C(g_ac), 0, 2 * k);
             x -= w + 10;
         }
     }

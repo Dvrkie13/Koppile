@@ -1693,6 +1693,8 @@ static void draw(uint32_t mode, int itype, uint32_t first, uint32_t count, uint6
             if (!t) continue;
             TexBk *b = sampled_bk(t);
             if (b && !b->uploaded && !b->gpu) upload(t, b);
+            if (g_trace) LOG("[trace]   tex stage %d unit %d: %08llx %ux%u fmt %#x hash %016llx\n", s, i, (unsigned long long)t->addr, t->width,
+                             t->height, t->format, t->layout.fmt ? (unsigned long long)texpack_hash(t) : 0ull);
             static const char *probe_tex = (const char *)-1;  // KOPPILE_VK_PROBE_TEX=<hex address>[,...]: dump them when sampled
             if (probe_tex == (const char *)-1) probe_tex = getenv("KOPPILE_VK_PROBE_TEX");
             int probed = 0;

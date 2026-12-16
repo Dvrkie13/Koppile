@@ -1756,6 +1756,40 @@ still open.
   brightness, frame_mode, fps_mode, overlay_*, depth_of_field, the size and cheat rows use the same values; no other
   clash.
 
+### Silly colours: suit colours, colour shuffle, rainbow leaves (eleventh run, 2026-12-16)
+
+Three Coming soon rows un-greyed: **Captain suit colors** (`[Silly] suit_alph / suit_brittany / suit_charlie`,
+rrggbb or `default`), **Pikmin color shuffle** (`color_shuffle`) and **Rainbow leaves** (`rainbow_leaves`). All read
+at start (the Silly tab's note says so). texpack.c recolours the game's own textures when they are first drawn (the
+path Button prompts use: decode, repaint, upload as RGBA8 with mips made by blits); nothing is written to disk.
+- Found by texture dumps (day-35 Story area, 747 textures; only 4 not decoded) and a new trace line: with
+  `KOPPILE_VK_TRACE=<present>` every texture a draw samples is logged with its hash (`tex stage s unit i: addr wxh fmt
+  hash`), so a shader pair from the ninth run's uniform traces leads to its textures.
+  - Suits: Alph `fab3db433e18e5b8` (256x512, blue #2091cd), Brittany `0a10d55e3300e4f0` (341x683, pink #e65f73),
+    Charlie `77873aa3d271c4cc` (512x1024, green #318d00); one hue a suit, buttons and dials other hues. A scratch
+    texture pack painting Alph's solid magenta changed his suit in the Story area and Mission stage 1.
+  - Pikmin bodies (draws fs_82c79200, unit 8): 64x64 atlases red `adc210bc144c32a2` / `a92fe7ba7fff0400`, yellow
+    `4b296a88a11c5d3b`, blue `f391594a100cec90`: eye, white, stem, and the body colour in the column x 24-37 of the
+    top half. Leaves (fs_82ca6f00, unit 8, 33 draws, nothing else samples it): `b71e9209f9177ca2`.
+  - Not Pikmin: the 128x128 flower atlases (`1b199b00...` red, `36278b7b...` yellow, `3bfa7f9c...` purple,
+    `26924483...` white; petals, honeycomb centre, leaf) didn't change the Pikmin when painted (probably Candypop
+    Buds); the 64x64 flower icons (`01653f7f...` etc.) are the HUD's.
+- Recolour: pixels within 25 degrees of the source hue (saturation > 0.2) take the target's hue, saturation and
+  brightness as ratios of their own (shading kept), 10-degree soft edge. Shuffle: red looks yellow, yellow blue, blue
+  red (looks only), body column only. Rainbow: the leaf's greens get a hue by x.
+- Menu: the suit row shows Alph / Brittany / Charlie; Left / Right picks one, Enter / A (or a click) steps it through
+  the game's own colour and ten others (red, orange, yellow, green, cyan, blue, purple, pink, white, black).
+- Proof (sandbox copies; scratch ini `build/tmp/sc1/Koppile.ini`; shots local in `build/tmp/sc2s`, `sc3s`):
+  Mission stage 1 at present 4300: Alph's suit red, the red Pikmin yellow, their leaves rainbow; Story area at 4000:
+  Alph red, Brittany white (hair still pink), Charlie blue. Log: `[texpack] <hash> recoloured (Silly colours)` for
+  all 7 textures. Menu by keys on the title (`build/tmp/mc.ini`): `[menu] suit_alph=e53935`, `suit_brittany=e53935`
+  then `fb8c00`, `suit_charlie=e53935`, `color_shuffle=1`, `rainbow_leaves=1`, in the ini, swatches shown in the
+  picked colours (`mc_1.png`).
+- **Not done:** Olimar and Louie (in settings.html's row) are not offered: their suits weren't in any dump (late Story
+  / Mission mode with them). Rock, winged, purple and white Pikmin keep their colours under shuffle (their textures
+  weren't found; they aren't in the routes we can script). First version stepped the body by the top 26 rows only and
+  gave striped bodies; now the top half. Not live: a texture's image is made once at first draw.
+
 ## M7 prep
 
 ### M7 prep: the engine built on the player's PC (2026-12-14)

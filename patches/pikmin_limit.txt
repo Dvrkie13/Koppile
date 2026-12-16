@@ -1,0 +1,18 @@
+# Koppile: the Pikmin limit (Gameplay > Pikmin limit, pikmin_limit in Koppile.ini), update 1.1.3 only. New engine only:
+# the classic build doesn't read this file. These lines only name the constants; engine/runtime/gameopts.c sets them
+# from the setting (live), so the "new" column is just the value for a limit of 150.
+# The Onion menu works out how many more Pikmin may come out as 100 (60 on the hardest difficulty) minus every count,
+# a constant in each of its five checks (main+BC3D.., found from the NumError sound the menu plays at the limit).
+# Our own patch, no game data: offsets into the game's main module and the 1.1.3 values they replace.
+
+[pikmin_limit]
+imm 00BC3E20 64 96   ; mov r4, #100
+imm 00BC3E2C 3C 5A   ; movne r4, #60
+imm 00BC3FD0 64 96
+imm 00BC3FD4 3C 5A
+imm 00BC41EC 64 96
+imm 00BC41F0 3C 5A
+imm 00BC440C 64 96
+imm 00BC4414 3C 5A
+imm 00BC4700 64 96
+imm 00BC4704 3C 5A

@@ -27,6 +27,7 @@ static uint32_t g_base;
 static volatile float g_day = 1, g_walk = 1, g_pik = 1, g_cap = 1, g_enemy = 1, g_fruit = 1;
 static volatile int g_safe, g_lowg, g_dof = 1, g_carry, g_immortal, g_sprays, g_juice;
 static volatile int g_bloom = 1, g_squeaky, g_skipcut;
+static volatile int g_plimit = 100, g_parea = 100;   // Pikmin limit: the setting; the one the pools were made with
 static volatile long g_skips;   // (cutscenes skipped: the report)
 static volatile int g_hud = 15;   // HUD parts shown: bit 0 timer, 1 radar, 2 squad count, 3 subtitles
 
@@ -67,6 +68,7 @@ void gameopts_setting(const char *k, const char *v) {
     else if (!strcmp(k, "bloom")) g_bloom = on(v);
     else if (!strcmp(k, "squeaky")) g_squeaky = on(v);
     else if (!strcmp(k, "skip_cutscenes")) g_skipcut = on(v);
+    else if (!strcmp(k, "pikmin_limit")) { int n = atoi(v); g_plimit = n < 100 ? 100 : n > 200 ? 200 : n; }   // (250 out crashed: the collision lists, see gameopts_pool)
 }
 // Skip seen cutscenes. The game lets any demo be skipped with + (its DemoSkipFlags set is all ones on every file,
 // so it keeps no "seen" record), so Koppile keeps one: the names of the demos that have played (3 letters, such as
@@ -616,6 +618,89 @@ int gameopts_unlock(void) {
     return r;
 }
 
+// ---- Pikmin limit (Gameplay). The game sizes everything a Pikmin needs for 100 Pikmin + 5 (the captains), so each
+// part gets (limit - 100) more:
+//   - pools an area makes through the shared virtual main+0x99DC88(manager, heap, ?, count): three ask 105 (the Pikmin
+//     and captains, and two per-Pikmin parts);
+//   - a singleton's free list of 105 items made with no out-of-items check (gameopts_pool, a hook site);
+//   - the game's own caps mMaxPikminNumEasy / Normal / Hard (100 / 100 / 60: named values made at boot that the
+//     constructor hook misses, found once by name pointer; Hard keeps its 60 %);
+//   - the Onion menu's room left, 100 (60) minus every count, built into its code (patches/pikmin_limit.txt).
+// Not raised: each physics worker's contact list (main+0xE9FB00: 0x2800 records, no full check). Pikmin leaving the
+// Onion pile up, about n^2/2 contacts shared by 3 workers: 200 out ran, 250 wrote through null. Hence 200 at most.
+static GuestFn g_pools;
+static uint32_t g_pmax[3];
+static void pools_wrap(Cpu *c) {
+    if (c->r[3] == 105 && g_plimit > 100) {
+        c->r[3] += g_plimit - 100;
+        LOG("[gameopts] Pikmin limit: a pool of 105 made with %u (vtable main+%x)\n", c->r[3], rd(c->r[0]) - g_base);
+    }
+    g_pools(c);
+}
+// the hook site: r1 = 105 about to be stored as the capacity, r9 the owner; +0x1ee8 its items (0x78 bytes, linked in
+// order, the last one's next 0). Ours are linked after the last; the game's teardown frees only its own block and empties
+// the list, so the same memory serves every area.
+void gameopts_pool(Cpu *c) {
+    int extra = g_plimit - 100;
+    static uint32_t mem;
+    if (c->r[1] != 105) return;
+    g_parea = 100;   // (the caps follow the pools: a limit changed in an area waits for the next one)
+    if (extra <= 0) return;
+    if (!mem) {
+        uint32_t a = kmem_find_free(KERNEL_BASE, KERNEL_BASE + KERNEL_SIZE, 0x5000);   // (170 items: room for 100 more)
+        if (!a || kmem_map(a, 0x5000, MS_NORMAL, PERM_RW)) { LOG("[gameopts] Pikmin limit: no memory for the pool\n"); return; }
+        mem = a;
+    }
+    uint32_t items = rd(c->r[9] + 0x1ee8);
+    if (!items || rd(items + 104 * 0x78)) { LOG("[gameopts] Pikmin limit: the pool isn't as expected, left at 105\n"); return; }
+    for (int i = 0; i < extra; i++) wr(mem + i * 0x78, i + 1 < extra ? mem + (i + 1) * 0x78 : 0);
+    wr(items + 104 * 0x78, mem);
+    c->r[1] = 105 + extra, g_parea = g_plimit;
+    LOG("[gameopts] Pikmin limit: the free-list pool made with %u\n", c->r[1]);
+}
+static void plimit_apply(void) {
+    if (!g_pools && (g_pools = dispatch_lookup(g_base + 0x99DC88u))) dispatch_override(g_base + 0x99DC88u, pools_wrap);
+    int lim = g_parea;
+    static const uint32_t NM[3] = {0x142674Bu, 0x146DCCAu, 0x143AD81u};   // the three names' strings in main
+    static int looks, wait;
+    // a scan of writable memory (obj+0x34 and +0x3C hold the name, +0x48 obj), every 10 s until found, 6 times at most
+    if (!g_pmax[1] && lim != 100 && g_rn > 100 && looks < 6 && wait-- <= 0) {
+        looks++, wait = 200;
+        ULONGLONG t0 = GetTickCount64();
+        for (uint64_t a = 0x08000000u; a < 0xF0000000u;) {
+            MemRegion r;
+            kmem_query((uint32_t)a, &r);
+            if (!r.size) break;
+            if (r.state != MS_FREE && r.state != MS_IO && r.state != MS_INACCESSIBLE && (r.perm & PERM_W))
+                for (uint64_t p = r.addr; p + 0x60 <= (uint64_t)r.addr + r.size; p += 4)
+                    for (int k = 0; k < 3; k++)
+                        if (rd((uint32_t)p + 0x34) == g_base + NM[k] && rd((uint32_t)p + 0x3C) == g_base + NM[k] && rd((uint32_t)p + 0x48) == (uint32_t)p)
+                            g_pmax[k] = (uint32_t)p;
+            a = (uint64_t)r.addr + r.size;
+        }
+        LOG("[gameopts] Pikmin caps at %08x %08x %08x (%llu ms): %d %d %d\n", g_pmax[0], g_pmax[1], g_pmax[2], GetTickCount64() - t0,
+            g_pmax[0] ? (int)rd(g_pmax[0] + 0x54) : -1, g_pmax[1] ? (int)rd(g_pmax[1] + 0x54) : -1, g_pmax[2] ? (int)rd(g_pmax[2] + 0x54) : -1);
+    }
+    for (int k = 0; k < 3; k++) {
+        uint32_t o = g_pmax[k], want = k == 2 ? lim * 60 / 100 : lim;
+        if (o && valid(o, g_base + NM[k]) && rd(o + 0x54) != want) wr(o + 0x54, want), LOG("[gameopts] Pikmin cap %d = %u\n", k, want);
+    }
+    // the Onion menu's own 100 / 60 (patches/pikmin_limit.txt names the sites; gen.py makes them rt_imm values)
+    static int menu = 100;
+    if (menu != lim) {
+        int n = 0;
+        for (int k = 0; k < koppile_imm_count; k++) {
+            uint32_t w, off = koppile_imm_sites[k];
+            if (off < 0xBC3E00u || off > 0xBC4800u) continue;
+            memcpy(&w, rt_mem + g_base + off, 4);
+            int v = w & 0xFFF;   // (100 and 60 encode with no rotation, as mov and as movw)
+            if (v == 100 || v == 60) rt_imm[k] = lim == 100 ? 0 : (uint32_t)(v == 100 ? lim : lim * 60 / 100), n++;
+        }
+        menu = lim;
+        LOG("[gameopts] Pikmin limit %d: %d Onion menu constants%s\n", lim, n, n == 10 ? "" : " (10 expected: run gen.py again)");
+    }
+}
+
 static DWORD WINAPI opts_thread(void *p) {
     (void)p;
     ULONGLONG t = 0;
@@ -631,6 +716,7 @@ static DWORD WINAPI opts_thread(void *p) {
         data_scan();
         bloom_apply();
         squeaky_apply();
+        plimit_apply();
         int sized = g_pik != 1 || g_cap != 1 || g_enemy != 1 || g_fruit != 1 || g_safe || g_classes > 0;
         if (sized || was) {
             if (GetTickCount64() - t > 1500) t = GetTickCount64(), movers_find();
@@ -645,7 +731,7 @@ static DWORD WINAPI opts_thread(void *p) {
 
 static const char *const KEYS[] = {"day_length", "walk_speed", "pikmin_size", "captain_size", "enemy_size",
     "captains_safe", "fast_carry", "immortal_pikmin", "infinite_sprays", "infinite_juice", "low_gravity", "depth_of_field",
-    "giant_fruit", "show_timer", "show_radar", "show_squad", "bloom", "squeaky", "subtitles", "skip_cutscenes"};
+    "giant_fruit", "show_timer", "show_radar", "show_squad", "bloom", "squeaky", "subtitles", "skip_cutscenes", "pikmin_limit"};
 void gameopts_start(uint32_t main_base) {
     g_base = main_base;
     g_classes = getenv("KOPPILE_GAMEOPTS_CLASSES") != NULL;

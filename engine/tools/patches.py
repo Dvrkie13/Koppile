@@ -26,6 +26,8 @@ def _define():
         GA.PARAM_CTOR: (0xE92D41F0, []),
         # the demo player's skip button read (mov r5, r0): Skip seen cutscenes reports it pressed (hooks.c)
         GA.DEMO_SKIP_BTN: (0xE1A05000, []),
+        # a 105-item pool's capacity store (str r1, [sb, r0]): the Pikmin limit adds items to it (gameopts.c)
+        GA.PIKI_POOL_CAP: (0xE7891000, []),
     }
     patches = {
         # the graphics lock (push {r4, lr}): our version re-checks the lock mode once it holds the lock (hooks.c)

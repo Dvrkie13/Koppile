@@ -207,7 +207,8 @@ static const Row GAMEPLAY_ROWS[] = {
     Head("Game"),
     Tog("Pause when window loses focus", "Gameplay", "pause_unfocused", "1",
         "1 = the game waits while its window isn't the active one"),
-    Soon(Sld("Pikmin limit", "Gameplay", "pikmin_limit", "100", 100, 250, 1, NULL)),
+    Sld("Pikmin limit", "Gameplay", "pikmin_limit", "100", 100, 200, 1, NULL,
+        "100 to 200 Pikmin out at once (the Onion menu lets more out); takes effect when an area loads"),
 };
 static const Row CONTROL_ROWS[] = {
     Head("Gamepad"),
@@ -781,7 +782,7 @@ static const Tab TABS[] = {
      "Motion smoothing and Legacy frame rate apply the next time the game starts.\n"
      "F11 or Alt+Enter switches the window mode for this run. F7 cycles the overlay. F3 saves a screenshot."},
     {"Graphics", IC_GRAPHICS, ROWS(GRAPHICS_ROWS), "Texture filtering and Texture packs apply the next time the game starts."},
-    {"Gameplay", IC_GAMEPLAY, ROWS(GAMEPLAY_ROWS), "Language applies the next time the game starts."},
+    {"Gameplay", IC_GAMEPLAY, ROWS(GAMEPLAY_ROWS), "Language applies the next time the game starts. Pikmin limit applies when an area loads."},
     {"Controls", IC_CONTROLS, ROWS(CONTROL_ROWS), "Keys and buttons: [Keys] and [Gamepad buttons] in Koppile.ini.\n"
      "Button prompts apply the next time the game starts."},
     {"Cheats", IC_CHEATS, ROWS(CHEAT_ROWS), NULL},

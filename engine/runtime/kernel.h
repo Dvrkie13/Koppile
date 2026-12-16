@@ -90,6 +90,7 @@ void frames_note(uint32_t obj);               // frames.c: a named tuning value 
 void gameopts_note(uint32_t obj);             // gameopts.c: the same, for the Cheats / Silly options
 void gameopts_start(uint32_t main_base);      // gameopts.c: the options from Koppile.ini, and their thread
 void gameopts_report(void);
+void gameopts_pool(Cpu *c);                  // gameopts.c: a 105-item pool made (hooks.c): the Pikmin limit's extra items
 int gameopts_demo(const char *name);         // gameopts.c: the demo playing (hooks.c, each frame); 1 = report skip pressed
 
 // ---- IPC (ipc.c)

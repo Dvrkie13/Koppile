@@ -3,6 +3,14 @@
 The plan is `docs/settings/KOPPILE_OWN_ENGINE_PLAN.md`; how the engine is built is `docs/ENGINE_ARCH.md`. Newest
 entries at the bottom of each milestone. Numbers are from the player's 1.1.3 exefs (main build ID d467f5ad…).
 
+**Fourteenth run (2026-12-16):** Pikmin limit un-greyed, 100 to 200 (see "Pikmin limit (fourteenth run)" before
+"M7 prep"): the Onion menu's cap is a constant in its code (now patchable), and four 105-sized pools are raised (one
+needed a new hook site); 250 crashed in the physics contact lists, so the slider stops at 200. Coming soon now: Text
+speed, Faster plucking (both Blocked, next steps written there), Draw distance (no cull / LOD distance found),
+Ultrawide (projection + HUD), Olimar / Louie suits; Extras' three cards on purpose.
+**Next run: start with** the KoppileSetup.exe clean install and M7 (the earlier plan). The player's gamebuild must
+regenerate the game code for the Pikmin limit (new constant and hook sites; gen.py does it from `patches/`): check
+the install's log shows `10 Onion menu constants` and the free-list line with a limit above 100.
 **Thirteenth run (2026-12-16):** no row un-greyed. Pikmin limit taken to its 2-hour box and put under "Blocked": the
 game's own caps (`mMaxPikminNum*`, found in memory by name) raised to 150 with 155 slots, and the Onion menu still
 stops at 100, so the menu's cap is another value. Built for it: a closed-loop route that opens the Onion menu every
@@ -573,21 +581,7 @@ measurements below are right but are about a different draw; kept for the record
   once, then copy it into sandboxes), turn the wrapper on, find the motion frame step, and scale it while the state
   is Nuku. `build/tmp/research/statenames.py <lo> <hi>` lists every class name getter in a vtable range (2,188 in
   main+0x16D0000..0x1760000).
-- **Pikmin limit (Gameplay; thirteenth run, 2026-12-16, 2-hour box on top of the seventh run's; stays Coming
-  soon).** Tried: the seventh run's slot wrapper (main+0xC0CF58, `105 asked, 155 made`) plus the game's own caps
-  `mMaxPikminNumEasy / Normal / Hard`. Those are named values made at boot (Normal at 0x33c4012c in the day-35 run:
-  +0x34 / +0x3C the name, +0x48 itself, +0x54 the value 100, then 1 and 200, likely its range) that the constructor
-  hook's ring never sees, so gameopts found them by scanning writable memory for the name pointers (0.9 s, once) and
-  wrote 150 / 150 / 90 at the title, before the area loaded. Proof run with a closed-loop route (below): the Onion
-  menu still stops at **Field 100** (red held out: 100 of 133, then OK, Squad 100 / Field 100 in the area). So the menu's
-  cap is another value (a copy made elsewhere, or a constant) and not these three; the code was taken back out (kept
-  local: `build/tmp/research/plimit.diff`). Next: find the menu's cap from its side: the Onion window's controller
-  (layout `OnyonWindow`) compares the field count with something when the stick asks for one more; a write watch
-  on the "Field" number's backing int while holding down (it stops changing at 100) would name the code, then its
-  compare. Route that now reaches the Onion menu every time: `build/tmp/onion.ps1 -Name x -Ini <ini>` (local): the
-  scripted walk, then window captures + keys, Enter until `research/isonion.py` sees the menu; stick down (S) held
-  takes the selected type out, A moves to the next type, ZL jumps to OK. D-pad up in the field opens Hints (that was
-  the "Hints window" of earlier route notes, not the first A).
+- (Was here:) Pikmin limit, done in the fourteenth run: see "Pikmin limit (fourteenth run)" before "M7 prep".
 - (Before:) nothing was blocked. (The title's idle movie crash found on 2026-12-14 is fixed: see "The title's idle
   movie, and a new game to the first area" under Recomp Achievements.)
 - (Before:) the pink frames that were here were never in the game's images: see "Pink frames: the dump reader,
@@ -1924,6 +1918,44 @@ path Button prompts use: decode, repaint, upload as RGBA8 with mips made by blit
   `fb8c00`; clicking Charlie wrote `suit_charlie=e53935` (each click steps the colour; the ini keeps them).
 - Onion route for tests (`build/tmp/onion.ps1`, local; see Pikmin limit under "Blocked"): the day-35 sandbox reaches
   the Onion menu every time now and takes Pikmin out (100 red out, Squad 100 / Field 100).
+
+### Pikmin limit (fourteenth run, 2026-12-16)
+
+**Pikmin limit** un-greyed (`[Gameplay] pikmin_limit = 100..200`, default 100; takes effect when an area loads).
+gameopts.c, "Pikmin limit"; the code sites in `patches/pikmin_limit.txt`.
+- The Onion menu's cap (the thirteenth run's open question) is no value: its five "how many more" checks
+  (main+0xBC3D00..0xBC4800) compute `100 (60 on the hardest difficulty) - every count` from constants built into the
+  code. Found from the menu's own "NumError" sound: the game's sound-name table (main+0x16AC4DC) puts
+  `OnyonWindow_00/SysNameCall/NumError` at index 0x2B7, and `movw r1, #0x2b7` sits in the menu's add-one function
+  (main+0xBC1ADC), whose check main+0xBC4238 holds the 100 / 60.
+- gen.py can now make `mov` / `movw rd, #imm` sites patchable (`rt_imm`, like the fps60 constants); the ten sites are
+  listed in `patches/pikmin_limit.txt` (a group the engine never applies itself: gameopts.c sets the values live).
+  The classic build doesn't read that file.
+- With only the menu changed, 133 asked gave 102 out: everything a Pikmin needs is sized 100 + 5 (the captains).
+  Logging every pool an area makes through the shared virtual main+0x99DC88 (count in r3) found three of 105 (the
+  Pikmin / captain slots, vtable main+0x16E35FC, and two per-Pikmin parts, main+0x162FB9C / 0x162FCB0); raising those
+  to 155 then **crashed** at the 106th: a singleton's free list of 105 items (0x78 bytes each, made at main+0xA40780,
+  capacity `mov r1, #0x69` at main+0xA40BA4) is popped with no empty check (main+0xBF7800). A new hook site on its
+  capacity store (`GA_PIKI_POOL_CAP`, main+0xA40BA8) links our own items (mapped once, 0x5000 bytes) after its last
+  one. The game's caps mMaxPikminNum* (the thirteenth run's) are raised too.
+- The menu constants and caps follow the limit the area's pools were made with (`g_parea`), never the live setting:
+  raising the limit inside an area would otherwise let the Onion hand out Pikmin there's no room for (the crash).
+- **Why 200 at most:** at 250 (133 red + 117 rock out) the game wrote through null in its physics workers' contact
+  lists (main+0xE9FB00: 0x2800 records of 0x58 bytes per worker, no full check; the add is main+0xEA01E4). Pikmin
+  leaving the Onion stand in one pile, about n^2/2 contacts over 3 workers: 250 is ~31,000 against 30,720, 200 is
+  ~20,000. Raising those lists would need an `add rd, rn, #imm` site in gen.py (the init loop's end) and wasn't tried.
+- Proof (day-35 sandbox copies, `build/tmp/onion.ps1`, shots local `build/tmp/pl150e/`, `pl200/`, `pl250b/`):
+  - limit 150: the menu goes to Field 133 (all red), OK: **Squad 133 / Field 133**, 29 a second, ran on 90 s.
+  - limit 200: red 133 + rock 67: **Squad 200 / Field 200**, 29 a second (8.8 ms recording, 3,250 draws), ran on.
+  - limit 250: Field 250 in the menu, then the contact-list crash above (so the slider stops at 200).
+  - limit 100 (default, a research build that logged every pool): all three pools stayed 105, no caps or menu
+    constants written (that run's route missed the Onion, so the menu itself wasn't seen at 100 this run).
+  - F1 menu by keys (`menutest.ps1`, scratch ini): Gameplay, last row, Right: `[menu] pikmin_limit=191` with its
+    ini note; after a restart from 191, Right x15 stops at `pikmin_limit=200`.
+- Not tested: the hardest difficulty (its cap is 60 % of the limit), Missions / Bingo with more than 100, a day's end
+  with more than 100 out (the sunset count), more than 200 by other routes (sprouts plucked past the limit).
+- `onion.ps1` (local) now nudges in four directions between tries (it only nudged toward the camera and missed the
+  beam three runs in a row) and takes `-All` (take out the selected type, A, the next one, twice).
 
 ## M7 prep
 

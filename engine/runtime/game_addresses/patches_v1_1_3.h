@@ -32,3 +32,6 @@ GA_ADDR(GAMEDATA_MGR, 0x1ea24bc)
 // Skip seen cutscenes (hooks.c, gameopts.c): in the demo player, `mov r5, r0` right after its skip button read
 // (bl 0xda9968, mask 0x400); the demo's name is a string at *(r4 + 0xc0)
 GA_ADDR(DEMO_SKIP_BTN, 0xa591c8)
+// Pikmin limit (gameopts.c): a 105-item free-list pool (items 0x78 bytes) of a singleton (sb); `str r1, [sb, r0]` stores
+// its capacity (r1 = 105, r0 = 0x1eec) right after linking the items; +0x1ee4 is the free list, +0x1ee8 the items
+GA_ADDR(PIKI_POOL_CAP, 0xa40ba8)

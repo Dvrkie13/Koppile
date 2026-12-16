@@ -418,8 +418,10 @@ class Module:
                     code += f' if (rt_imm[{k}]) {dest} = ({dest} & 0xFFFFu) | (rt_imm[{k}] & 0xFFFF0000u);'
                 elif ins.cls == 'vldr' and dest.startswith('c->s[') and 'LD32' in code:   # a float load: times a factor
                     code += f' if (rt_imm[{k}]) {dest} = rt_fmul_bits({dest}, rt_imm[{k}]);'
+                elif (self.word(a) & 0x0FF00000) in (0x03A00000, 0x03000000) and (self.word(a) >> 12) & 15 != 15:
+                    code += f' if (rt_imm[{k}]) c->r[{(self.word(a) >> 12) & 15}] = rt_imm[{k}];'   # mov / movw rd, #imm
                 else:
-                    raise ValueError(f'imm site {a:#x}: {code!r} is not a vmov.f32 #imm, movt or vldr s')
+                    raise ValueError(f'imm site {a:#x}: {code!r} is not a vmov.f32 #imm, movt, vldr s or mov(w) r, #imm')
                 if ins.cond != 14:
                     code = f'if ({COND_C[ins.cond]}) {{ {code} }}'
                 out.append(f'    {code}  /* imm {k} */')

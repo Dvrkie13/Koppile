@@ -11,7 +11,14 @@ backoff that also asks the screen. **180 with smoothing in exclusive / borderles
 back off to 90 after one uneven window); windowed stays compositor-bound. Nothing that passed before fails (full table
 in "True frames, twenty-first run" before "M7 prep"). The known risk was real (texture-pool slots rewritten during a
 replay at loads): replays now hold the pool lock. One device lost (m_i60m1, once in 6 runs, in ERRORS.md). B: Draw
-distance closed as "no such distance" (under "Blocked"). C: see the end of this entry.
+distance closed as "no such distance" (under "Blocked"). C: validation layer re-run with smoothing at 180 (the
+drawing code changed): title 0 messages, Mission 1 0 (the cassette ran at 111-141 in-betweens a second in two
+windows), Story only the known depth-only warning; 20 of 20 sandboxed boots good (`boots.ps1 -Count 20 -Tag n21`,
+sandbox `build/sandbox/boots_n21`). Text speed, Faster plucking and Ultrawide not started tonight.
+**Next run: start with** Text speed (`KOPPILE_WATCH` on the letter's animation frame, steps under "Blocked"), then
+Faster plucking (make a save with sprouts), Ultrawide (the GPU's projection uniform). For 180 later: record the
+cassette while the frame's own lists are walked (one pass, not two) so slot 0 / 1 stop being late; watch for the
+device lost in ERRORS.md. Build with `python -I engine/build.py --gamecode`.
 **Twentieth run (2026-12-17):** Start state: tree clean, exe built from HEAD's code (the prompt's `gameopts.c` change
 didn't exist, fourth night). A: not re-run; the eighteenth run's matrix is still this engine's (only the suit colours
 in `gameopts.c` changed since). The one failure left, 180 with smoothing, needs the replay re-architecture written

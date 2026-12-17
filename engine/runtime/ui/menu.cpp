@@ -1102,14 +1102,15 @@ static void row(const Row &r, float x0, float x1, float y, bool first) {
             x -= 8;
         }
     } else if (r.type == CAPS) {                               // each suit swatch steps through the palette (texpack.c paints it)
-        // the game's own suit colours first; Olimar and Louie aren't offered (their suit textures weren't found)
+        // the game's own suit colours first
         static const struct { const char *n, *key; unsigned own; } caps[] = {
-            {"Alph", "suit_alph", 0x2091cd}, {"Brittany", "suit_brittany", 0xe65f73}, {"Charlie", "suit_charlie", 0x318d00}};
+            {"Alph", "suit_alph", 0x2091cd}, {"Brittany", "suit_brittany", 0xe65f73}, {"Charlie", "suit_charlie", 0x318d00},
+            {"Olimar", "suit_olimar", 0xe64029}, {"Louie", "suit_louie", 0x005dcd}};
         static const unsigned pal[] = {0xe53935, 0xfb8c00, 0xfdd835, 0x43a047, 0x00acc1, 0x1e88e5, 0x8e24aa, 0xec407a, 0xf5f5f5, 0x303030};
         const int np = (int)(sizeof pal / sizeof *pal);
-        if (dir) g_capsel = g_capsel + dir < 0 ? 0 : g_capsel + dir > 2 ? 2 : g_capsel + dir;   // Left / Right: the captain
+        if (dir) g_capsel = g_capsel + dir < 0 ? 0 : g_capsel + dir > 4 ? 4 : g_capsel + dir;   // Left / Right: the captain
         float x = xr;
-        for (int i = 2; i >= 0; i--) {
+        for (int i = 4; i >= 0; i--) {
             char v[16] = "";
             ini_get(caps[i].key, v, sizeof v);
             char *e;
@@ -1126,9 +1127,16 @@ static void row(const Row &r, float x0, float x1, float y, bool first) {
             if (!soon && hit) {
                 int at = -1;                                    // own -> palette -> own
                 for (int j = 0; j < np; j++) if (pal[j] == c) at = j;
+                auto near_own = [&](unsigned p) {               // (a step to a colour like the suit's own looks like nothing)
+                    int d = 0;
+                    for (int s = 0; s < 24; s += 8) d += abs((int)(p >> s & 255) - (int)(caps[i].own >> s & 255));
+                    return d < 60;
+                };
+                int nx = at + 1;
+                while (nx < np && near_own(pal[nx])) nx++;
                 char nv[16];
-                if (at + 1 >= np) snprintf(nv, sizeof nv, "default");
-                else snprintf(nv, sizeof nv, "%06x", pal[at + 1]);
+                if (nx >= np) snprintf(nv, sizeof nv, "default");
+                else snprintf(nv, sizeof nv, "%06x", pal[nx]);
                 ini_set_note("Silly", caps[i].key, nv, "rrggbb or default (the game's own); read at start");
                 rt_log("[menu] %s=%s\n", caps[i].key, nv);
                 g_capsel = i;

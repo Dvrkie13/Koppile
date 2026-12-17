@@ -200,20 +200,24 @@ static void dump(const NvnTexture *t, uint64_t hash) {
         ok ? "" : " (no png: format not decoded)");
 }
 
-// ---- Silly colours ([Silly] suit_alph / suit_brittany / suit_charlie = rrggbb or default, color_shuffle,
+// ---- Silly colours ([Silly] suit_alph / suit_brittany / suit_charlie / suit_olimar / suit_louie = rrggbb or default, color_shuffle,
 // rainbow_leaves; read at start). The game's own textures, found by hash in texture dumps and draw traces: each
 // captain's suit (one hue a suit; the buttons and dials are other hues and stay), the Pikmin body atlases (64x64:
 // the body colour is the column at x 24-37 of the top half) and the Pikmin leaf (only the leaf draws sample it).
+// Olimar's and Louie's suits (romfs player/pikminAll.szs playerE_body / playerD_body:
+// the letters aren't the game's captain order; told apart on screen in Olimar's Assignment) were hashed from the romfs as
+// texpack_hash does (the same method gives Alph's, Brittany's and Charlie's hashes exactly).
 // Rock, winged, purple and white Pikmin have other textures (not found): Color shuffle leaves them as they are.
 enum { K_SUIT, K_BODY, K_LEAF };
 static const struct { uint64_t hash; int kind, arg; } RC[] = {
     {0xfab3db433e18e5b8ull, K_SUIT, 0}, {0x0a10d55e3300e4f0ull, K_SUIT, 1}, {0x77873aa3d271c4ccull, K_SUIT, 2},
+    {0x458e09fab6e26b8aull, K_SUIT, 3}, {0x6412e2305b625684ull, K_SUIT, 4},
     {0xadc210bc144c32a2ull, K_BODY, 0}, {0xa92fe7ba7fff0400ull, K_BODY, 0}, {0x4b296a88a11c5d3bull, K_BODY, 1},
     {0xf391594a100cec90ull, K_BODY, 2}, {0xb71e9209f9177ca2ull, K_LEAF, 0}};
 #define NRC (int)(sizeof RC / sizeof *RC)
-static const uint32_t SUIT_OWN[3] = {0x2091cd, 0xe65f73, 0x318d00};   // Alph, Brittany, Charlie as the game paints them
+static const uint32_t SUIT_OWN[5] = {0x2091cd, 0xe65f73, 0x318d00, 0xe64029, 0x005dcd};   // Alph, Brittany, Charlie, Olimar, Louie
 static const uint32_t BODY_OWN[3] = {0xff1c00, 0xffe200, 0x0855ff};   // red, yellow, blue Pikmin
-static int g_suit[3] = {-1, -1, -1}, g_shuffle, g_rainbow;
+static int g_suit[5] = {-1, -1, -1, -1, -1}, g_shuffle, g_rainbow;
 static void *g_rcbk[NRC];
 
 static void hsv(const uint8_t *p, float *h, float *s, float *v) {
@@ -266,16 +270,16 @@ static void recolour(int i, uint8_t *px, int w, int h) {
             }
 }
 static void rc_init(void) {
-    static const char *const K[3] = {"suit_alph", "suit_brittany", "suit_charlie"};
+    static const char *const K[5] = {"suit_alph", "suit_brittany", "suit_charlie", "suit_olimar", "suit_louie"};
     char v[32];
-    for (int i = 0; i < 3; i++) {
+    for (int i = 0; i < 5; i++) {
         char *e;
         unsigned long c = ini_get(K[i], v, sizeof v) ? strtoul(v, &e, 16) : 0;
         if (v[0] && strlen(v) == 6 && !*e && c != SUIT_OWN[i]) g_suit[i] = (int)c;
     }
     g_shuffle = ini_get("color_shuffle", v, sizeof v) && atoi(v);
     g_rainbow = ini_get("rainbow_leaves", v, sizeof v) && atoi(v);
-    g_silly = g_suit[0] >= 0 || g_suit[1] >= 0 || g_suit[2] >= 0 || g_shuffle || g_rainbow;
+    g_silly = g_suit[0] >= 0 || g_suit[1] >= 0 || g_suit[2] >= 0 || g_suit[3] >= 0 || g_suit[4] >= 0 || g_shuffle || g_rainbow;
 }
 
 void **texpack_find(const NvnTexture *t, void **rgba, uint32_t *w, uint32_t *h) {

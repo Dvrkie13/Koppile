@@ -56,6 +56,9 @@ to reproduce - status. Newest at the bottom of each section. Logs and shots stay
 - **The F7 counter counted images handed over, not images shown** (smoothing's in-betweens that blend nothing, e.g.
   the title on a fresh save, counted as new frames: 180 "FPS" for 30 different pictures) - fixed in a86a995 (true
   frames).
+- **Captain suit colors: the first press on a swatch seemed to do nothing** (Alph's own blue -> palette blue,
+  Brittany's pink -> palette pink, Olimar's red -> palette red: near-identical) - F1, Silly, Enter on a swatch - fixed
+  in the Olimar / Louie commit (nineteenth run): a step skips palette colours near the suit's own.
 
 ## Not a bug
 

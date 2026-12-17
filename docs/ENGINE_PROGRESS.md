@@ -3,6 +3,9 @@
 The plan is `docs/settings/KOPPILE_OWN_ENGINE_PLAN.md`; how the engine is built is `docs/ENGINE_ARCH.md`. Newest
 entries at the bottom of each milestone. Numbers are from the player's 1.1.3 exefs (main build ID d467f5ad…).
 
+**Nineteenth run (2026-12-17):** C: Olimar / Louie in Captain suit colors done (see "Olimar and Louie in Captain
+suit colors" before "M7 prep"). A not re-run (no engine change since the eighteenth run's matrix; 180 needs the replay
+re-architecture written there).
 **Eighteenth run (2026-12-17):** A only (C not started: A took the night's time box). Start state: tree clean, exe =
 HEAD (the prompt's gameopts.c change didn't exist). Found why 180 with smoothing slowed the game: its fence after each
 present waited for all 5 in-betweens (7.2 s of every 10 s). Now replays run from a copy of the frame's commands (a
@@ -2233,6 +2236,39 @@ headless boots good (`build/tmp/boots.ps1 -Count 20 -Tag n18`, `KOPPILE_SANDBOX`
 `KOPPILE_INI` a scratch copy).
 **Next for 180:** fewer Vulkan calls a draw in a replay (the driver is a third of it): descriptor sets kept across
 replays (uniform buffers as dynamic offsets), vertex buffers bound in one call, then 5 should fit.
+
+### Olimar and Louie in Captain suit colors (nineteenth run, 2026-12-17)
+
+Start state: tree clean, exe = HEAD (the prompt's "uncommitted gameopts.c change" didn't exist, third night running).
+**A this run:** no engine change since the eighteenth run's full matrix, validation runs and 20 boots, so they weren't
+re-run. 180 with smoothing stays the one failing target; last night's render-thread profile (`build/tmp/prof/`, local)
+has no single hotspot (AMD driver 33%, draw 14%, stage_set 10.5%, exec_rec 8%, ntdll 10%, ucrt 6%), so the fix is
+the re-architecture already written down (record each list's Vulkan commands once, re-bind blended uniforms by dynamic
+offset), not a one-night change. Decided: go to C.
+
+**What changed** (texpack.c, menu.cpp): the suit row now has five swatches, Alph, Brittany, Charlie, **Olimar**,
+**Louie** (`[Silly] suit_olimar`, `suit_louie`, rrggbb or default, read at start like the others).
+- Found offline: the five suits are `playerA..E_body` in romfs `player/pikminAll.szs` (one BFRES; the BNTX inside
+  read by local `build/tmp/research/bntxls.py`). texpack_hash over each texture's bytes, with NVN format 0x48 (BC3),
+  gives Alph's, Brittany's and Charlie's known hashes exactly, so Olimar `458e09fab6e26b8a` (playerE_body, own colour
+  #e64029 red) and Louie `6412e2305b625684` (playerD_body, #005dcd blue) are the same method. The cutscene copies
+  (`demo_share/playerD_demo`, `playerE_demo`) have the same bytes. The letters are not the captain order: the first
+  try had them swapped, and a shot showed it.
+- The suit's own colour: the median of the most common hue among the BC3 blocks' end colours (the same method gives
+  Alph's #2091cd and Charlie's #318d00 exactly).
+- Menu fix: a step skips palette colours near the suit's own (Olimar's red, Alph's blue and Brittany's pink used to
+  step to a palette colour that looked the same: the first press seemed to do nothing; in ERRORS.md).
+
+**Proof** (sandbox copies of the day-35 save, which has Side Stories unlocked; route `KOPPILE_INPUT=50:l+r;56:down;
+58:a;64:a;...;88:a` = main menu, Side Stories, Olimar's Assignment, solo; shots at presents 4400 / 4700 / 5000;
+local `build/tmp/ol/`, `captures/`):
+- `suit_olimar=43a047`, `suit_louie=00acc1`: Olimar (the one with the cursor, red bubble on the HUD) in green, Louie in
+  cyan; the same presents with no suit settings: Olimar red, Louie blue (`build/tmp/ol/cmp.png`). Log:
+  `[texpack] 458e09fab6e26b8a / 6412e2305b625684 (512x1024) recoloured (Silly colours)`.
+- Menu by keys on the title (F1, E x5, Down x3, Right / Left, Enter): `[menu] suit_olimar=fb8c00`, `suit_olimar=fdd835`,
+  `suit_alph=e53935`, `suit_louie=e53935`, written to the scratch ini; five swatches drawn in the chosen colours.
+**Not done:** `playerD2_body` (`b897c5bcdf98763b`, a second Louie / special-scene body) isn't recoloured (not seen on
+screen).
 
 ## M7 prep
 

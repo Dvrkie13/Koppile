@@ -85,6 +85,23 @@ void gfx_note_hash(uint64_t id, uint32_t hash) {
 
 static int cmp_f(const void *a, const void *b) { float x = *(const float *)a, y = *(const float *)b; return (x > y) - (x < y); }
 
+// The screen's gaps between distinct images since the pacer last asked (exec.c's backoff judges its own 10 s window
+// on them as well as on its hand-off gaps): p99 / median, 0 when the driver doesn't tell or too few
+static SRWLOCK g_pj_lock = SRWLOCK_INIT;
+static float g_pj_gap[PW_N];
+static int g_pj_n;
+double gfx_true_p99x(void) {
+    static float g[PW_N];
+    AcquireSRWLockExclusive(&g_pj_lock);
+    int n = g_pj_n;
+    memcpy(g, g_pj_gap, (size_t)n * sizeof g[0]);
+    g_pj_n = 0;
+    ReleaseSRWLockExclusive(&g_pj_lock);
+    if (n < 16) return 0;
+    qsort(g, (size_t)n, sizeof g[0], cmp_f);
+    return g[n / 2] > 0 ? g[n * 99 / 100] / g[n / 2] : 0;
+}
+
 // (waiter thread) entry n's verdict, 8 behind the newest shown (its hash is read back by then)
 static void pw_judge(uint64_t n) {
     static struct { int pres, shown, repl, unk, again, again_differs, hashed, same_in, same_across, own_same; float gap[PW_N], lat[PW_N]; int ng, nl; } w;
@@ -106,6 +123,11 @@ static void pw_judge(uint64_t n) {
         if (again) w.again++;
         else {
             if (last_t && w.ng < PW_N) w.gap[w.ng++] = (float)(e->t - last_t);
+            if (last_t) {
+                AcquireSRWLockExclusive(&g_pj_lock);
+                if (g_pj_n < PW_N) g_pj_gap[g_pj_n++] = (float)(e->t - last_t);
+                ReleaseSRWLockExclusive(&g_pj_lock);
+            }
             last_t = e->t;
             ui_display_time(e->t);
         }

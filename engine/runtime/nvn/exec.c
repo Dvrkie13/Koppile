@@ -310,12 +310,15 @@ void pace_note_present(void) {
         gaps[j] = v;
     }
     float med = gaps[n / 2], p99 = gaps[n * 99 / 100], mx = gaps[n - 1];
+    double gfx_true_p99x(void);   // gfx.c: the screen's own gaps in this window (0: unknown)
+    double scr = gfx_true_p99x();
     extern double g_lag_ms, rep_ns, g_extra_ms;
     extern int g_lag_n;
     LOG("[pace] %d images in %.1f s: gap median %.2f ms, p99 %.2f ms (%.2fx), max %.2f ms | render thread %.1f ms behind the "
         "game's presents, a replay %.1f ms, latency a game frame + %.1f ms | the game waited for it %.0f ms (fences) + %.0f ms "
         "(presents)\n", n + 1, (t - t0) / 1e9, med, p99, med > 0 ? p99 / med : 0, mx, g_lag_n ? g_lag_ms / g_lag_n : 0,
         rep_ns / 1e6, g_extra_ms, g_gwait_ms[0], g_gwait_ms[1]);
+    if (scr > 0) LOG("[pace]   on screen: p99 %.2fx\n", scr);
     g_gwait_ms[0] = g_gwait_ms[1] = 0;
     g_lag_ms = 0, g_lag_n = 0;
     n = 0, t0 = t;
@@ -329,7 +332,10 @@ void pace_note_present(void) {
     // off). (Skipping every window where the budget's count changed skipped them all at 144 Hz.)
     static int fresh;
     if (fresh) fresh = 0, LOG("[pace] a try's first window: not judged\n");
-    else if (g_win_made > 0 && med > 0 && p99 / med > 1.6 && mx < 50) {   // (a gap over 50 ms: a load or a hitch, not them)
+    // Uneven only when the screen shows it too (when the driver tells): at 180 Hz with 5 in-betweens in exclusive
+    // fullscreen the hand-offs read 2.7x while the screen showed 178 a second at 1.27x (the swapchain's queue takes up
+    // hand-off jitter); the reverse (even hand-offs, an uneven screen) is the desktop compositor's, not the pacing's.
+    else if (g_win_made > 0 && med > 0 && p99 / med > 1.6 && (scr <= 0 || scr > 1.6) && mx < 50) {   // (a gap over 50 ms: a load or a hitch)
         if (tried) wait_s = wait_s * 2 > 480 ? 480 : wait_s * 2;
         // the window's most, one usable count down (it took the last frame's count: a 5 tried and failed at 180 Hz
         // dropped to 1, 60 a second, when that frame happened to make 2)

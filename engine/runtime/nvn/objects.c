@@ -380,7 +380,7 @@ NVN(nvnSamplerCompare, "ii") {
 
 // ================================================================== descriptor pools
 NvnDescPool *g_texture_pools[64], *g_sampler_pools[64];
-static SRWLOCK g_pool_lock = SRWLOCK_INIT;
+SRWLOCK g_pool_lock = SRWLOCK_INIT;   // (vk.c's replays hold it shared: see register_texture)
 static void desc_pool_init(uint32_t guest, uint32_t pool, uint32_t off, int count, size_t entry, NvnDescPool **reg) {
     NvnDescPool *d = calloc(1, sizeof *d);
     NvnPool *p = HOST(NvnPool, pool);
@@ -407,7 +407,14 @@ static void register_texture(NvnArgs *a) {                    // (pool, id, text
     int id = (int)A(1);
     if (!d || id < 0 || id >= d->count) return;
     NvnTexEntry *e = &((NvnTexEntry *)d->entries)[id];
-    AcquireSRWLockExclusive(&g_pool_lock);
+    // A replay (frame interpolation, vk.c) reads the pool after the game's frame counts as done: a slot given another
+    // texture meanwhile could show the next frame's texture in that in-between (seen: bursts of slots at a load, while a
+    // title in-between replayed). The replay holds this lock shared, so the game waits for it then (rare).
+    if (!TryAcquireSRWLockExclusive(&g_pool_lock)) {
+        static int n;
+        if (n++ < 4) LOG("[interp] a texture registration waited for a replay (%d so far)\n", n);
+        AcquireSRWLockExclusive(&g_pool_lock);
+    }
     if (e->tex && e->tex->pool_refs) e->tex->pool_refs--;
     e->tex = A(2) ? HOST(NvnTexture, A(2)) : NULL;
     if (e->tex) e->tex->pool_refs++;

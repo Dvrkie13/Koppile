@@ -9,9 +9,13 @@ to reproduce - status. Newest at the bottom of each section. Logs and shots stay
 - **Validation warning: a fragment shader writes colour 0 with no colour attachment**
   (`Undefined-Value-ShaderOutputNotConsumed-DynamicRendering`, Story only: depth-only passes) - open, harmless (the write is
   dropped).
-- **Smoothing at 180 Hz doesn't hold 180** (Mission 1: with 5 in-betweens 135-168 distinct a second but uneven, p99
-  2.5-3x, so it backs off to 90; average 111; title 60; Story 45) - m_i180 - open: the render thread's replays (~4.3 ms
-  each, a third of it the AMD driver). See "True frames, eighteenth run" in ENGINE_PROGRESS.md.
+- **Smoothing at 180 Hz holds 180 only in some runs** (exclusive / borderless fullscreen: 179 a second at 1.17-1.27x
+  once 5 hold, but in 4 of 7 runs one window reads 2.2-3x on screen and it backs off to 90 for 20-40 s; windowed: the
+  compositor, 2-3x; title 60 and Story ~43, CPU-bound) - m_fs1 / m_fs2 / m_i180 - open: the late images are the game's own
+  and the first in-between (it records the cassette). See "True frames, twenty-first run" in ENGINE_PROGRESS.md.
+- **GPU device lost once** (`[vk] vkQueueSubmit: -4 (frame 384)`, smoothing on the 60 Hz monitor, during the load from
+  the title into Mission 1, the matrix's m_i60m1 with the new cassette) - `tf.ps1 -Ini i60m1.ini -Route mission` - open:
+  5 re-runs didn't repeat it; the texture-pool fix below came after 2 of them.
 - **Windowed, ~11% of images reach the screen a refresh early / late in pairs** (180 Hz screen, smoothing on;
   hand-off-to-screen 12-24 ms) - `KOPPILE_TRUE_TRACE` + `build/tmp/tf/tran.py` on any windowed smoothing run - open, the
   desktop compositor's (exclusive fullscreen: 2.6 ms, gaps exact).
@@ -26,6 +30,10 @@ to reproduce - status. Newest at the bottom of each section. Logs and shots stay
   see "True frames" in ENGINE_PROGRESS.md.
 
 ## Fixed
+- **Texture-pool slots rewritten while a replay read the pool** (bursts of ~20 consecutive slots at the load from the
+  title into Mission 1, every run; an in-between could show the next frame's texture) - a temporary detector in
+  objects.c, i60m1 mission route - fixed (twenty-first run): a replay holds the pool lock shared, a registration waits
+  for it (`[interp] a texture registration waited for a replay`, 4 a run); the cassette's later plays read no pool.
 - **Smoothing at 180 slowed the game** (5 in-betweens: the game's fence after each present waited for all of them,
   7.2 s of every 10 s; clock 0.93) - Mission 1, `KOPPILE_WAIT_LOG` - fixed (eighteenth run): replays from the frame's
   tape, the present done before them; 0 ms waited, clock 1.000.

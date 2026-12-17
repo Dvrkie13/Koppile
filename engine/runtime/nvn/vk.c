@@ -88,6 +88,18 @@ typedef struct {
 } Frame;
 static Frame fr[FRAMES];
 static int cur;
+// The frame's cassette (frame interpolation): its first in-between's replay recorded once into a secondary command
+// buffer with a ring and descriptor pool of its own, then executed again for the frame's other in-betweens with only
+// the blended uniform copies rewritten (g_patch: a GPU copy from the in-between's own ring). A replay re-walked every
+// draw (~4.3 ms of render-thread time at 180 Hz, a third of it the driver); a played cassette is a copy and a call.
+// KOPPILE_INTERP_CASSETTE=0: every in-between replays as before.
+static Frame g_cas;
+static int g_cas_rec, g_cas_bad, g_cas_ok;   // recording into it now; it failed (ring / pool full); it holds this frame
+#define FRC (g_cas_rec ? &g_cas : &fr[cur])  // the frame whose ring and descriptor pool a draw uses
+typedef struct { VkDeviceSize off; int32_t cb; uint32_t size; } Patch;
+static Patch *g_patch;
+static uint32_t g_npatch, g_patch_cap;
+static uint64_t g_grave_adds, g_cas_graves;   // images replaced since the cassette was recorded: it is not played
 static VkSemaphore g_rendered[8];
 static int g_ring_full;
 static uint64_t g_submits;   // submissions so far
@@ -113,9 +125,10 @@ static VkDeviceSize ring_alloc_in(Ring *r, VkDeviceSize size, VkDeviceSize align
     return off;
 }
 static VkDeviceSize ring_alloc(VkDeviceSize size, VkDeviceSize align, void **ptr) {
-    Ring *r = &fr[cur].ring;
+    Ring *r = &FRC->ring;
     VkDeviceSize off = (r->used + align - 1) & ~(align - 1);
     if (off + size > r->size) {
+        if (g_cas_rec) { g_cas_bad = 1; return UINT64_MAX; }   // (the cassette's ring: that in-between replays as before)
         if (!g_ring_full++) LOG("[vk] frame memory full (%llu MB): dropping draws this frame\n", (unsigned long long)(r->size >> 20));
         return UINT64_MAX;
     }
@@ -164,7 +177,7 @@ static void grave_sweep(void) {
 
 static double g_part_ms;   // GPU time of render_flush's submissions since the game's last (added to its frame's)
 // the frame's command buffer, begun on first use (waits for the frame that last used these resources)
-static VkCommandBuffer cmd(void) {
+static VkCommandBuffer frame_cmd(void) {
     Frame *f = &fr[cur];
     if (!f->open) {
         double t0 = now_ms();
@@ -204,8 +217,9 @@ static VkCommandBuffer cmd(void) {
     }
     return f->cmd;
 }
+static VkCommandBuffer cmd(void) { return g_cas_rec ? g_cas.cmd : frame_cmd(); }
 static VkCommandBuffer init_cmd(void) {
-    cmd();                                                     // (the slot open: its last use is done)
+    frame_cmd();                                               // (the slot open: its last use is done)
     Frame *f = &fr[cur];
     if (!f->init_open) {
         VkCommandBufferBeginInfo bi = {.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
@@ -667,7 +681,7 @@ static TexBk *pack_bk(NvnTexture *t) {
     memcpy(dst, px, (size_t)w * h * 4);
     free(px);
     VkBufferImageCopy r = {.bufferOffset = off, .imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, .imageExtent = {w, h, 1}};
-    vkCmdCopyBufferToImage(cmd(), fr[cur].ring.buf, b->img, VK_IMAGE_LAYOUT_GENERAL, 1, &r);
+    vkCmdCopyBufferToImage(cmd(), FRC->ring.buf, b->img, VK_IMAGE_LAYOUT_GENERAL, 1, &r);
     for (uint32_t i = 1; i < lv; i++) {
         barrier_all();
         int32_t sw = (int32_t)(w >> (i - 1)), sh = (int32_t)(h >> (i - 1));
@@ -812,13 +826,13 @@ static void upload(NvnTexture *t, TexBk *b) {
                                      .imageSubresource = {b->aspect & VK_IMAGE_ASPECT_DEPTH_BIT ? VK_IMAGE_ASPECT_DEPTH_BIT : b->aspect, lv, b->is3d ? 0 : ly, 1},
                                      .imageExtent = {l.w ? l.w : 1, l.h ? l.h : 1, b->is3d ? (l.d ? l.d : 1) : 1}};
             if (nreg == (int)(sizeof regs / sizeof regs[0])) {
-                vkCmdCopyBufferToImage(cmd(), fr[cur].ring.buf, b->img, VK_IMAGE_LAYOUT_GENERAL, (uint32_t)nreg, regs);
+                vkCmdCopyBufferToImage(cmd(), FRC->ring.buf, b->img, VK_IMAGE_LAYOUT_GENERAL, (uint32_t)nreg, regs);
                 nreg = 0;
             }
         }
     }
     if (b->aspect != VK_IMAGE_ASPECT_COLOR_BIT && b->aspect != VK_IMAGE_ASPECT_DEPTH_BIT) nreg = 0;  // (depth-stencil: later)
-    if (nreg) vkCmdCopyBufferToImage(cmd(), fr[cur].ring.buf, b->img, VK_IMAGE_LAYOUT_GENERAL, (uint32_t)nreg, regs);
+    if (nreg) vkCmdCopyBufferToImage(cmd(), FRC->ring.buf, b->img, VK_IMAGE_LAYOUT_GENERAL, (uint32_t)nreg, regs);
     barrier_all();
     g_uploads++;
 }
@@ -1000,6 +1014,7 @@ static void fit_scale(NvnTexture *t) {
         barrier_all();
     }
     g_grave[g_ngrave++] = (Grave){b->img, b->mem, b->views, g_opens};
+    g_grave_adds++;
     b->img = n->img, b->mem = n->mem, b->w = n->w, b->h = n->h, b->views = NULL, b->sc = s, b->gpu = b->uploaded = 1;
     free(n);
     static int nlog;
@@ -1177,7 +1192,7 @@ static VkDeviceSize geo_copy(uint64_t addr, uint64_t size, uint64_t pad_to, VkBu
         VkDeviceSize off = table_copy(g_gd, g_geo_gen, &g_geo[g_geo_cur], addr, size, pad_to);
         if (off != UINT64_MAX) { *buf = g_geo[g_geo_cur].buf; return off; }
     }
-    *buf = fr[cur].ring.buf;
+    *buf = FRC->ring.buf;
     return guest_copy(addr, size, pad_to);
 }
 // (render thread) waits until the GPU has done submission k; 0 when it isn't submitted yet
@@ -1228,7 +1243,7 @@ static VkDeviceSize index_copy(uint64_t addr, uint32_t count, int itype, int res
     if (off == UINT64_MAX) {                                   // (the geometry ring is full or can't be used)
         type &= ~(1u << 5), gen = g_dd_gen;
         off = ring_alloc((sz + 3) & ~3ull, 256, &p);
-        *buf = fr[cur].ring.buf;
+        *buf = FRC->ring.buf;
     }
     if (off == UINT64_MAX) return off;
     g_copy_bytes += (sz + 3) & ~3ull;
@@ -1273,6 +1288,16 @@ static VkDeviceSize ubo_copy(int stage, int slot, uint64_t addr, uint64_t size, 
     if (off == UINT64_MAX) return off;
     memcpy(d, p, size);
     if (pad_to > size) memset((uint8_t *)d + size, 0, pad_to - size);
+    int32_t i = g_cas_rec ? interp_last_cb() : -1;
+    if (i >= 0 && interp_tape_cb(i)) {                         // (blended: each in-between its own bytes)
+        if (g_npatch == g_patch_cap) {
+            uint32_t c = g_patch_cap ? g_patch_cap * 2 : 4096;
+            Patch *n = realloc(g_patch, c * sizeof *n);
+            if (!n) { g_cas_bad = 1; return off; }
+            g_patch = n, g_patch_cap = c;
+        }
+        g_patch[g_npatch++] = (Patch){off, i, (uint32_t)size};
+    }
     return off;
 }
 
@@ -1540,10 +1565,10 @@ static double g_prof_ms[10];
 static double now_ms(void);
 static VkDescriptorSet stage_set(Prog *pr, int stage, ShMod *m) {
     double pt_ = g_prof > 0 ? now_ms() : 0;   // (KOPPILE_VK_PROFILE: slot 8 the set's allocation, 9 its writes)
-    VkDescriptorSetAllocateInfo ai = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO, .descriptorPool = fr[cur].dpool,
+    VkDescriptorSetAllocateInfo ai = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO, .descriptorPool = FRC->dpool,
                                       .descriptorSetCount = 1, .pSetLayouts = &m->dsl};
     VkDescriptorSet set;
-    if (vkAllocateDescriptorSets(V->dev, &ai, &set) != VK_SUCCESS) return VK_NULL_HANDLE;
+    if (vkAllocateDescriptorSets(V->dev, &ai, &set) != VK_SUCCESS) { g_cas_bad |= g_cas_rec; return VK_NULL_HANDLE; }
     if (g_prof > 0) g_prof_ms[8] += now_ms() - pt_;
     const ShaderInfo *si = m->si;
     VkWriteDescriptorSet w[96];
@@ -1601,15 +1626,15 @@ static VkDescriptorSet stage_set(Prog *pr, int stage, ShMod *m) {
         }
         if (off == UINT64_MAX) return VK_NULL_HANDLE;
         uint64_t range = decl;
-        if (off + range > fr[cur].ring.size) range = fr[cur].ring.size - off;
-        bi[nb] = (VkDescriptorBufferInfo){fr[cur].ring.buf, off, range};
+        if (off + range > FRC->ring.size) range = FRC->ring.size - off;
+        bi[nb] = (VkDescriptorBufferInfo){FRC->ring.buf, off, range};
         w[nw++] = (VkWriteDescriptorSet){.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = set, .dstBinding = (uint32_t)k,
                                          .descriptorCount = 1, .descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, .pBufferInfo = &bi[nb++]};
     }
     if (si->uses_gmem) {
         static int told;
         if (!told++) LOG("[vk] %s reads global memory (copies of its storage buffers)\n", m->name);
-        bi[nb] = (VkDescriptorBufferInfo){fr[cur].ring.buf, 0, VK_WHOLE_SIZE};
+        bi[nb] = (VkDescriptorBufferInfo){FRC->ring.buf, 0, VK_WHOLE_SIZE};
         w[nw++] = (VkWriteDescriptorSet){.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = set, .dstBinding = GMEM_BUFFER_INDEX,
                                          .descriptorCount = 1, .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .pBufferInfo = &bi[nb++]};
     }
@@ -1686,7 +1711,7 @@ static VkDescriptorSet stage_set(Prog *pr, int stage, ShMod *m) {
             tb[0] = tb[1] = k;
             for (int i = 0; i < si->ntex && i < 64; i++) tb[(1 + i) * 4] = tb[(1 + i) * 4 + 1] = tscale[i];
             tb[65 * 4] = tb[65 * 4 + 1] = tb[65 * 4 + 2] = tb[65 * 4 + 3] = 0;
-            bi[nb] = (VkDescriptorBufferInfo){fr[cur].ring.buf, o, 66 * 16};
+            bi[nb] = (VkDescriptorBufferInfo){FRC->ring.buf, o, 66 * 16};
         }
         w[nw++] = (VkWriteDescriptorSet){.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = set, .dstBinding = 18,
                                          .descriptorCount = 1, .descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, .pBufferInfo = &bi[nb++]};
@@ -1877,7 +1902,7 @@ static void draw(uint32_t mode, int itype, uint32_t first, uint32_t count, uint6
     // indices (into the ring as u16 / u32; quads become triangle lists)
     VkIndexType ivt = VK_INDEX_TYPE_UINT32;
     VkDeviceSize ioff = 0;
-    VkBuffer ibufv = fr[cur].ring.buf;
+    VkBuffer ibufv = FRC->ring.buf;
     uint32_t icount = count, maxv = first + count;
     uint64_t cbi = g_copy_bytes;
     if (itype >= 1 && !quads) {
@@ -2311,7 +2336,7 @@ static void copy_buf_tex(const CmdRec *r) {
                            .imageSubresource = {b->aspect & VK_IMAGE_ASPECT_DEPTH_BIT ? VK_IMAGE_ASPECT_DEPTH_BIT : b->aspect, lv, b->is3d ? 0 : ly + (uint32_t)d->region[2], 1},
                            .imageOffset = {d->region[0], d->region[1], b->is3d ? d->region[2] : 0},
                            .imageExtent = {w, h, b->is3d ? dd : 1}};
-    vkCmdCopyBufferToImage(cmd(), fr[cur].ring.buf, b->img, VK_IMAGE_LAYOUT_GENERAL, 1, &c);
+    vkCmdCopyBufferToImage(cmd(), FRC->ring.buf, b->img, VK_IMAGE_LAYOUT_GENERAL, 1, &c);
     barrier_all();
 }
 
@@ -2598,6 +2623,22 @@ static int start(void) {
                                              VK_BUFFER_USAGE_INDEX_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT |
                                              VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
     }
+    {   // the cassette (frame interpolation): a secondary command buffer, its own descriptor pool and ring
+        VkCommandPoolCreateInfo pci = {.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO,
+                                       .flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT, .queueFamilyIndex = V->qfam};
+        VKC(vkCreateCommandPool(V->dev, &pci, NULL, &g_cas.pool));
+        VkCommandBufferAllocateInfo cai = {.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO, .commandPool = g_cas.pool,
+                                           .level = VK_COMMAND_BUFFER_LEVEL_SECONDARY, .commandBufferCount = 1};
+        VKC(vkAllocateCommandBuffers(V->dev, &cai, &g_cas.cmd));
+        VkDescriptorPoolSize ps[] = {{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 160000}, {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 160000},
+                                     {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 16000}};
+        VkDescriptorPoolCreateInfo dci = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO, .maxSets = 40000,
+                                          .poolSizeCount = 3, .pPoolSizes = ps};
+        VKC(vkCreateDescriptorPool(V->dev, &dci, NULL, &g_cas.dpool));
+        make_buffer(&g_cas.ring, RING_SIZE, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | VK_BUFFER_USAGE_VERTEX_BUFFER_BIT |
+                                                VK_BUFFER_USAGE_INDEX_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT |
+                                                VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+    }
     for (int i = 0; i < GEO_N; i++) make_buffer(&g_geo[i], GEO_SIZE, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT);
     g_geo_ok = 1;
     VkSemaphoreCreateInfo sci = {.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
@@ -2681,7 +2722,18 @@ static void copy_color(TexBk *from, TexBk *to) {
 }
 void pace_poll(void);   // exec.c
 int pace_due(void);
+// a held image due now goes out (pace_poll presents with the frame's own command buffer: a cassette being recorded
+// is left for it, its pass ended, and taken up again after)
+static void replay_poll(void) {
+    __typeof__(st) keep = st;
+    int rec = g_cas_rec;
+    if (rec) pass_end(), g_cas_rec = 0, g_dyn_ok = 0, dedupe_reset();
+    pace_poll();
+    if (rec) pass_end(), g_cas_rec = 1, g_dyn_ok = 0, dedupe_reset();
+    st = keep;
+}
 // The frame's lists again, from the state at its first list, with the logged (blended) uniforms; the game's state after.
+extern SRWLOCK g_pool_lock;   // objects.c: held shared by a replay (the game's texture registrations wait for it)
 static void replay(void) {
     const uint64_t *h;
     uint32_t n = interp_handles(&h);
@@ -2689,6 +2741,7 @@ static void replay(void) {
     __typeof__(st) st_end = st;
     st = st_frame_begin;
     interp_replay_begin();
+    AcquireSRWLockShared(&g_pool_lock);
     if (render_tape_ok()) n = g_ntape_lists;   // (the tape: the same commands, in the same order)
     for (uint32_t i = 0; i < n; i++) {
         if (!render_tape_ok()) walk((uint32_t)h[i], 0);
@@ -2697,19 +2750,12 @@ static void replay(void) {
                 const CmdRec *r = (const CmdRec *)(g_tape + o);
                 o += r->size;
                 exec_rec(r);
-                if ((r->op == CMD_DRAW_ARRAYS || r->op == CMD_DRAW_ELEMENTS) && pace_due()) {   // (as walk does)
-                    __typeof__(st) keep = st;
-                    pace_poll();
-                    st = keep;
-                }
+                if ((r->op == CMD_DRAW_ARRAYS || r->op == CMD_DRAW_ELEMENTS) && pace_due()) replay_poll();   // (as walk does)
             }
-        if (pace_due()) {                                      // (an earlier image's time came: out between lists)
-            __typeof__(st) keep = st;
-            pace_poll();
-            st = keep;
-        }
+        if (pace_due()) replay_poll();                         // (an earlier image's time came: out between lists)
     }
     pass_end();
+    ReleaseSRWLockShared(&g_pool_lock);
     interp_replay_end();
     st = st_end;
 }
@@ -2752,6 +2798,67 @@ void render_show(int slot) {
     render_present(NULL);
     g_shown = NULL;
 }
+static int cassette_on(void) {
+    static int on = -1;
+    if (on < 0) { const char *e = getenv("KOPPILE_INTERP_CASSETTE"); on = !e || atoi(e); }
+    return on && g_cas.cmd && render_tape_ok();
+}
+// the replay for the frame's first in-between, recorded into the cassette (0: it failed; nothing of it is used)
+static int cassette_record(void) {
+    submission_done(g_cas.subno);                              // (its last play is done: its ring and sets are free)
+    VKC(vkResetCommandBuffer(g_cas.cmd, 0));
+    VKC(vkResetDescriptorPool(V->dev, g_cas.dpool, 0));
+    g_cas.ring.used = 0, g_npatch = 0, g_cas_bad = 0;
+    VkCommandBufferInheritanceInfo ih = {.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_INHERITANCE_INFO};
+    VkCommandBufferBeginInfo bi = {.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
+                                   .flags = VK_COMMAND_BUFFER_USAGE_SIMULTANEOUS_USE_BIT, .pInheritanceInfo = &ih};
+    pass_end();
+    VKC(vkBeginCommandBuffer(g_cas.cmd, &bi));
+    g_cas_rec = 1, g_dyn_ok = 0, g_cas_graves = g_grave_adds;
+    dedupe_reset();
+    replay();                                                  // (ends its last pass inside the cassette)
+    VKC(vkEndCommandBuffer(g_cas.cmd));
+    g_cas_rec = 0, g_dyn_ok = 0;
+    dedupe_reset();
+    // shortcut: a texture first uploaded inside a failed record counts as uploaded but its copy is dropped (seen
+    // never: needs the cassette's ring or pool full); mark such uploads undone if a failed record ever shows
+    return !g_cas_bad;
+}
+// the cassette into the frame's command buffer; patch: the blended copies for this in-between (interp_prepare's) first
+static void cassette_play(int patch) {
+    if (patch) interp_replay_begin();                          // (its render-thread time is an in-between's, for the budget)
+    pass_end();
+    VkCommandBuffer cb = cmd();
+    if (patch && g_npatch) {
+        uint64_t total = 0;
+        for (uint32_t i = 0; i < g_npatch; i++) total += g_patch[i].size;
+        uint8_t *p;
+        VkDeviceSize base = ring_alloc(total, 16, (void **)&p);
+        static VkBufferCopy *rg;
+        static uint32_t rg_cap;
+        if (g_npatch > rg_cap) { rg_cap = g_npatch * 2; rg = realloc(rg, rg_cap * sizeof *rg); }
+        if (base == UINT64_MAX || !rg) {
+            static int told;
+            if (!told++) LOG("[vk] the cassette's patches didn't fit the frame's ring: an in-between shows the first one's blend\n");
+        } else {
+            uint32_t n = 0;
+            for (uint32_t i = 0; i < g_npatch; i++) {
+                const void *src = interp_tape_cb(g_patch[i].cb);
+                if (!src) continue;                            // (not blended at this t: the recorded copy stands)
+                memcpy(p, src, g_patch[i].size);
+                rg[n++] = (VkBufferCopy){base, g_patch[i].off, g_patch[i].size};
+                base += g_patch[i].size, p += g_patch[i].size;
+            }
+            barrier_all();                                     // (the last play's reads of the cassette's ring first)
+            if (n) vkCmdCopyBuffer(cb, fr[cur].ring.buf, g_cas.ring.buf, n, rg);
+            barrier_all();
+        }
+    }
+    vkCmdExecuteCommands(cb, 1, &g_cas.cmd);
+    g_dyn_ok = 0;
+    g_cas.subno = g_submits + 1;                               // (render_interp submits this command buffer next)
+    if (patch) interp_replay_end();
+}
 // n in-betweens of the frame just drawn into tex (shots: each one's t), each into a held copy (slots[m]); own: the
 // frame's own image, held before (render_hold), put back into tex after. The replays draw into the game's own targets,
 // as LAS's do. Returns how many were made.
@@ -2761,9 +2868,15 @@ int render_interp(NvnTexture *tex, int own, const InterpShot *shots, int n, int 
     if (!b) return 0;
     int made = 0;
     if (interp_replay_lock()) {
+        g_cas_ok = 0;
         for (int m = 0; m < n; m++) {
             if (!interp_prepare(shots[m].t)) break;
-            replay();
+            if (m == 0 && cassette_on()) {
+                g_cas_ok = cassette_record();
+                if (g_cas_ok) cassette_play(0);
+                else replay();
+            } else if (g_cas_ok && g_cas_graves == g_grave_adds) cassette_play(1);
+            else replay();
             int i = g_hold_next;
             TexBk *h = g_hold[i];
             if (!h || h->w != b->w || h->h != b->h || h->fmt != b->fmt)

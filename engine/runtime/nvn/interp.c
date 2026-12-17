@@ -631,7 +631,7 @@ const void *interp_cbuf(int stage, int k, int slot, const void *src, uint64_t si
         if (rp_cb >= d->first_cb + d->ncb) { st_replay_cb_miss++; return src; }
         CbRec *c = &cur->cbs[rp_cb];
         if (c->stage != stage || c->slot != slot || c->size != size) { st_replay_cb_miss++; return src; }
-        rp_cb++;
+        last_cb = (int32_t)rp_cb++;   // (vk.c's cassette: which copy to rewrite for a later in-between)
         return c->blend >= 0 ? blend_bytes + c->blend : cur->bytes + c->off;
     }
     if (!frame_open || !cur->ndraws) return src;

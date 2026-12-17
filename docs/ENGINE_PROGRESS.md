@@ -3,6 +3,15 @@
 The plan is `docs/settings/KOPPILE_OWN_ENGINE_PLAN.md`; how the engine is built is `docs/ENGINE_ARCH.md`. Newest
 entries at the bottom of each milestone. Numbers are from the player's 1.1.3 exefs (main build ID d467f5ad…).
 
+**Twenty-first run (2026-12-17):** Start state: tree clean (only the owner's untracked prompt / tool files), exe = HEAD.
+A (4-hour box, used): **the cassette** (each frame's first in-between recorded once into a secondary command buffer,
+the others replayed with only the blended uniforms copied in: render-thread time per in-between 4.3 -> 1.3 ms) and a
+backoff that also asks the screen. **180 with smoothing in exclusive / borderless fullscreen: 179 a second, screen p99
+1.17-1.27x, clock 1.000, F7 = `[true]`, no ghosting in a 24-image dump**, but not every run holds it (3 of 7; the rest
+back off to 90 after one uneven window); windowed stays compositor-bound. Nothing that passed before fails (full table
+in "True frames, twenty-first run" before "M7 prep"). The known risk was real (texture-pool slots rewritten during a
+replay at loads): replays now hold the pool lock. One device lost (m_i60m1, once in 6 runs, in ERRORS.md). B: Draw
+distance closed as "no such distance" (under "Blocked"). C: see the end of this entry.
 **Twentieth run (2026-12-17):** Start state: tree clean, exe built from HEAD's code (the prompt's `gameopts.c` change
 didn't exist, fourth night). A: not re-run; the eighteenth run's matrix is still this engine's (only the suit colours
 in `gameopts.c` changed since). The one failure left, 180 with smoothing, needs the replay re-architecture written
@@ -701,6 +710,16 @@ measurements below are right but are about a different draw; kept for the record
   holding the frame's projection (vk.c's cbuf copy for the main 3D pass: a 4x4 with [1][1] / [0][0] = 16/9 and a -1),
   note its guest address, `KOPPILE_WATCH` it: the writer's call chain is the code that builds the projection, and its
   aspect argument comes from upstream there.
+- **Draw distance (Graphics; twenty-first run; stays Coming soon: there is no such distance to change).** The game's
+  strings name only these LOD / cull values, each traced to the code that registers it (local
+  `build/tmp/research/pstrs.py <lo> <hi>` lists the parameter names a function makes pc-relative): `mLodDist1` /
+  `mLodDist2` / `mLodDist1_2P` / `mLodDist2_2P` (default 1200, range 0-10000) are `ConveyorClassParams`, the conveyor
+  gimmick's (with its `mAnimSpeedFactor`, `mMinAcc`, `mMaxAcc`, `mNoSERatio`); `mCullRadius` is the light bulb
+  object's; `mDisableCulling` is a cutscene cast parameter (with `mCastType`, `mCameraID`); `calcFrustumCulling` is a
+  profiler label. Map pieces cull by their own spheres against the camera's frustum (`cull_info_*.txt`, fifth run) and
+  fog is per light set. So there is no far clip or LOD distance for the world: the frustum decides what is drawn, and
+  pushing fog out is not draw distance. The row stays Coming soon; only a wider frustum (Ultrawide's work) would draw
+  more.
 - (Was here:) Pikmin limit, done in the fourteenth run: see "Pikmin limit (fourteenth run)" before "M7 prep".
 - (Before:) nothing was blocked. (The title's idle movie crash found on 2026-12-14 is fixed: see "The title's idle
   movie, and a new game to the first area" under Recomp Achievements.)
@@ -2339,6 +2358,89 @@ unit), such as one line per writer per pooled object; at most 400 lines. Limits:
 while it is open for one write is missed; writes done by a host helper (memcpy in the runtime) name the nearest guest
 function, not the real one. It slows the game (two exceptions a write) on pages written every frame. Used for Text
 speed (see "Blocked"); meant next for Ultrawide's aspect value.
+
+### True frames, twenty-first run: the cassette, and a screen-side judge (2026-12-17)
+
+Start state: tree clean (only the owner's untracked prompt / tool files), exe = HEAD. Goal A: 180 with smoothing.
+
+**What changed** (vk.c, exec.c, gfx.c, interp.c, objects.c):
+- **The cassette.** A frame's first in-between replays the tape as before, but into a secondary command buffer
+  (`SIMULTANEOUS_USE`) with a ring and descriptor pool of its own (`g_cas`, `FRC` picks them while it records). Its
+  other in-betweens don't replay: `interp_prepare` blends for their t, the blended uniform copies (`g_patch`: ring
+  offset + the log's copy index, `interp_last_cb` now also names the replayed copy) go into the frame's ring and one
+  `vkCmdCopyBuffer` puts them over the cassette's, then `vkCmdExecuteCommands`. Only uniform buffers differ between a
+  frame's in-betweens (geometry, texture entries, storage snapshots are the frame's), so that is all a play rewrites.
+  A held image due mid-record goes out as before (`replay_poll` steps out of the cassette for it). Falls back to the old
+  replay when the cassette's ring / pool fills, when an image was replaced since it was recorded (render-scale change),
+  or with `KOPPILE_INTERP_CASSETTE=0`.
+  Render-thread time per in-between at 180 in Mission stage 1: **avg 1.3 ms (max ~4), was ~4.3**; the first one (it
+  records) ~4 ms, the plays ~0.5 ms.
+- **The backoff also asks the screen.** `gfx_true_p99x()` gives the screen's own gap p99 / median over the pacer's
+  window (present_wait2 times); a window counts as uneven only when the hand-offs **and** the screen are over 1.6x.
+  With the cassette, exclusive fullscreen showed 178 a second at 1.27x on screen while the hand-offs read 2.7x (the
+  swapchain's queue takes up the jitter), and the old judge backed off. New `[pace]   on screen: p99 ..x` line.
+- **The known risk, checked:** a temporary detector (game-thread `register_texture` writing a slot while a replay
+  read the pool) **fired**: bursts of ~20 consecutive slots at the load from the title into Mission 1, each run. Now a
+  replay holds the pool lock shared, so a registration waits for it (`[interp] a texture registration waited for a
+  replay`, 4 a run, at loads only). The cassette's plays read no pool at all, so the exposure is the first in-between
+  only. Copy buffers: a replay's buffer-to-texture copies read guest memory when recorded; plays repeat the GPU copy
+  from the cassette's ring (the same bytes), so a source the game rewrites meanwhile doesn't reach them.
+- Tried and taken back out: planning the latency on the first in-between's own cost (it records) rather than the
+  average (two exclusive / borderless runs then backed off from 5 both times).
+
+**Proof, Mission stage 1 at 180 (walking, camera turning):**
+- Exclusive fullscreen (`fs2.ini`), once 5 held: **179.2 / 179.6 / 179.4 / 178.5 distinct a second, screen p99
+  1.17-1.27x**, 0 shown again, the hashes found no repeated picture, game clock 1.000, F7 `180 FPS (real 30)`
+  matching `[true]`. Borderless (`fs1.ini`): 178.5-179.6 at 1.16-1.26x for 40 s in one run.
+- Ghosting: 24 images in a row dumped at presents 17000-17023 (exclusive, 5 held; local `build/tmp/ghost/cas180/`,
+  sheet `cas180_sheet.png`): mean change image to image 13.0-13.3, then 16.5-16.8 as the turn sped up, the same within
+  a game frame as across frames; no repeat, no jump; the sheet shows no doubled edges (leaf, mushrooms, captain).
+- Per-image trace (`KOPPILE_TRUE_TRACE`, borderless): the few late images are the game's own (slot 0) and the first
+  in-between (the one that records): 9-17 of ~3,500 per 20 s.
+- **Not stable yet:** of 7 exclusive / borderless runs, 3 held 5 to the end; in the others a window after the try read
+  2.2-3.0x on screen (151-174 a second; one exclusive run had 33 images replaced in it) and it backed off to 2 (90 a
+  second, 1.2-1.4x) for 20-40 s. The trace of such a run (`m_fs2g.csv`): the replaced and late images are again mostly
+  slot 0 (the game's own) and slot 1 (the in-between that records). Windowed stays
+  compositor-bound (30-42 images replaced per 10 s at 5: screen 2.1-3.0x), as found before.
+
+**The full table again** (`matrix.ps1`, same routes and columns; last windows of each run, so the 180 rows average in
+the 90 ramp before the try; 0 shown again and 0 repeated pictures everywhere):
+
+| test | distinct/s | p99 | F7 FPS (real) | clock | eighteenth run |
+|---|---|---|---|---|---|
+| t_off | 30.1 | 1.19x | 29 x3 (30) | - | 30.0: pass |
+| t_i180 | 60.0 | 1.71x | 60 x3 (30) | - | 59.9 (CPU-bound title, as before) |
+| t_leg60 | 60.0 | 1.39x | 60 x3 (59-61) | - | 60.0: pass |
+| t_i60m1 | 56.8 | 2.01x | 51-60 (30) | - | 51.9 (compositor) |
+| m_off | 30.0 | 1.19x | 29 x5 (30) | 0.997-1.000 | pass |
+| m_i180 | 118.9 | 3.05x | 90 x3, 173, 153 (30) | 0.997-1.000 | 110.7 (windowed: compositor) |
+| m_i60m1 | 57.1-60.0 | 1.33-1.5x | (re-runs, see below) | 1.000 | 55.4 |
+| m_i120s (simulated) | 81.4 | 2.59x | 60/118/119/60/60 (30) | 1.000 | 80.8 |
+| m_i144s (simulated) | 71.2 | 1.39x | 72 x5 (30) | 1.000 | 58.1 |
+| m_leg60 | 60.1 | 1.32x | 60 x5 (60) | 1.000 | pass |
+| m_leg120 | 118.9 | 1.35x | 116-120 (117-120) | 0.985-0.997 | 117.6 at 1.88x |
+| m_vs0 | 119.9 | 2.92x | 89-176 (30) | 1.000 | 109.9 |
+| m_rs15 | 112.6 | 3.06x | 89-157 (30) | 1.000 | 109.3 |
+| m_fs1 | 156.7 | 2.36x | 89, **180 x4** (30) | 1.000 | 115.6 |
+| m_fs2 | 157.5 | 2.34x | 90/164/177/**180/180** (30) | 1.000 | 101.2 |
+| m_fs2m1 | 60.1 | 1.09x | 60 x5 (30) | 1.000 | 60.1 at 1.34x: pass |
+| s_off | 30.0 | 1.70x | 28 x4 (30) | 0.997-1.000 | same (the game's hitches) |
+| s_i180 | 43.0 | 2.39x | 28-60 (30) | 0.993-1.000 | 44.6 (CPU-bound) |
+| s_i60m1 | 36.8 | 2.34x | 29-56 (30) | 1.000 | 40.1 |
+| s_i120s (simulated) | 37.3 | 2.33x | 28-58 (30) | 0.993-1.000 | 51.7 |
+| s_leg60 | 58.1 | 2.70x | 58 x4 (58) | 0.963-0.973 | same |
+
+m_i60m1 in the matrix ended at 17 s with **`vkQueueSubmit: -4` (device lost)** during the load into Mission 1; 5
+re-runs (with and without the pool lock) didn't repeat it (in ERRORS.md, open). Its re-runs: 60.0 a second at
+1.33x, and 57.1 with 20-31 replaced per 10 s (the compositor, run to run).
+
+**Verdict:** everything that passed still passes (30, Legacy 60, 60 on the 60 Hz monitor in exclusive fullscreen, now
+1.09x). **180 with smoothing passes in exclusive and borderless fullscreen when 5 holds** (179 a second, 1.17-1.27x,
+clock 1.000, F7 = `[true]`, no ghosting), but in half the runs one uneven window still backs it off to 90 for a while;
+windowed it doesn't pass (the compositor). Story stays CPU-bound (its own lists). 120 / 144 still need such a screen.
+**Next for 180:** find what makes the odd uneven window (the trace's late images are slot 0 and 1: the frame's own
+lists plus the cassette's record share one game frame; recording the cassette while the frame's own lists are walked,
+the same pass, would take the record's ~4 ms off), and the device lost if it shows again.
 
 ## M7 prep
 

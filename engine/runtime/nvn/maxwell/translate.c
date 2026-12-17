@@ -2327,7 +2327,10 @@ static ShaderInfo *glsl_finish(Ctx *c, bool any_branch, bool dbg) {
         sp(&s, "  gl_Position = vec4(0, 0, 0, 1);\n");
         for (int i = 0; i < 32; i++)
             if (c->out_attr_mask & (1u << i)) sp(&s, "  v%d = vec4(0, 0, 0, 1);\n", i);
-        if (info->writes_point_size) sp(&s, "  gl_PointSize = 0.0f;\n");
+        // shortcut: a shader that doesn't write it gets NVN's default 1.0 (point draws read it: undefined unwritten,
+        // validation VUID-vkCmdDrawIndexed-primitiveTopology-10748); nvnCommandBufferSetPointSize is still ignored,
+        // use it here if a point draw ever looks the wrong size
+        sp(&s, info->writes_point_size ? "  gl_PointSize = 0.0f;\n" : "  gl_PointSize = 1.0f;\n");
     }
     for (int i = 0; i < 256; i++)
         if (c->reg_used[i]) sp(&s, "  uint r%d = 0u;\n", i);

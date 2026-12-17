@@ -75,6 +75,8 @@ static void make_buffer(Ring *r, VkDeviceSize size, VkBufferUsageFlags usage) {
 typedef struct {
     VkCommandPool pool;
     VkCommandBuffer cmd;
+    VkCommandBuffer init;   // new images' first layout change, submitted just before cmd (init_cmd)
+    int init_open;
     VkFence fence;
     VkSemaphore acquired;
     VkDescriptorPool dpool;
@@ -91,6 +93,7 @@ static int g_ring_full;
 static uint64_t g_submits;   // submissions so far
 
 static VkCommandBuffer cmd(void);
+static VkCommandBuffer init_cmd(void);
 static int g_trace;  // KOPPILE_VK_TRACE=n[,m...]: log every command of presents n, m
 static double now_ms(void);
 static double g_fence_ms;   // time this present spent waiting for an older frame's GPU work
@@ -197,6 +200,27 @@ static VkCommandBuffer cmd(void) {
         dedupe_reset();
     }
     return f->cmd;
+}
+static VkCommandBuffer init_cmd(void) {
+    cmd();                                                     // (the slot open: its last use is done)
+    Frame *f = &fr[cur];
+    if (!f->init_open) {
+        VkCommandBufferBeginInfo bi = {.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
+                                       .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
+        VKC(vkBeginCommandBuffer(f->init, &bi));
+        f->init_open = 1;
+    }
+    return f->init;
+}
+// the slot's command buffers for its submission: the init buffer (if used) first
+static uint32_t frame_cbs(Frame *f, VkCommandBuffer out[2]) {
+    uint32_t n = 0;
+    if (f->init_open) {
+        VKC(vkEndCommandBuffer(f->init));
+        out[n++] = f->init, f->init_open = 0;
+    }
+    out[n++] = f->cmd;
+    return n;
 }
 
 // ================================================================== formats (tables after LAS Recomp textures.c / exec.c)
@@ -529,7 +553,13 @@ static TexBk *make_image(uint32_t nvnfmt, VkFormat vf, uint32_t target, uint32_t
     if ((nimg & 255) == 0) LOG("[vk] %llu images made so far, %llu MB\n", (unsigned long long)nimg, (unsigned long long)(img_bytes >> 20));
     b->mem = alloc_mem(rq, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, 0);
     VKC(vkBindImageMemory(V->dev, b->img, b->mem, 0));
-    image_barrier(b->img, b->aspect, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL);
+    // (into the init buffer: an image first made mid-draw is made inside a render pass, where a layout change isn't
+    // allowed - the validation layer's VUID-vkCmdPipelineBarrier-None-09553 / oldLayout-01181)
+    VkImageMemoryBarrier ib = {.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER, .dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT,
+                               .oldLayout = VK_IMAGE_LAYOUT_UNDEFINED, .newLayout = VK_IMAGE_LAYOUT_GENERAL,
+                               .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED, .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED, .image = b->img,
+                               .subresourceRange = {b->aspect, 0, VK_REMAINING_MIP_LEVELS, 0, VK_REMAINING_ARRAY_LAYERS}};
+    vkCmdPipelineBarrier(init_cmd(), VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, NULL, 0, NULL, 1, &ib);
     return b;
 }
 
@@ -2464,6 +2494,7 @@ static int start(void) {
         VkCommandBufferAllocateInfo cai = {.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO, .commandPool = f->pool,
                                            .level = VK_COMMAND_BUFFER_LEVEL_PRIMARY, .commandBufferCount = 1};
         VKC(vkAllocateCommandBuffers(V->dev, &cai, &f->cmd));
+        VKC(vkAllocateCommandBuffers(V->dev, &cai, &f->init));
         VkFenceCreateInfo fci = {.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO, .flags = VK_FENCE_CREATE_SIGNALED_BIT};
         VKC(vkCreateFence(V->dev, &fci, NULL, &f->fence));
         VkSemaphoreCreateInfo sci = {.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
@@ -2537,7 +2568,9 @@ static void submit(int kind) {
     f->open = 0;
     f->kind = kind;
     f->subno = ++g_submits;
-    VkSubmitInfo si = {.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO, .commandBufferCount = 1, .pCommandBuffers = &f->cmd};
+    VkCommandBuffer cbs[2];
+    VkSubmitInfo si = {.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO, .pCommandBuffers = cbs};
+    si.commandBufferCount = frame_cbs(f, cbs);
     VKC(vkQueueSubmit(V->queue, 1, &si, f->fence));
     cur = (cur + 1) % FRAMES;
 }
@@ -3028,7 +3061,9 @@ void render_present(NvnTexture *tex) {
     f->kind = g_frame_kind;
     g_frame_kind = 0;
     VkPipelineStageFlags ws = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
-    VkSubmitInfo si = {.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO, .commandBufferCount = 1, .pCommandBuffers = &cb};
+    VkCommandBuffer cbs[2];
+    VkSubmitInfo si = {.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO, .pCommandBuffers = cbs};
+    si.commandBufferCount = frame_cbs(f, cbs);
     if (idx >= 0) {
         si.waitSemaphoreCount = 1; si.pWaitSemaphores = &f->acquired; si.pWaitDstStageMask = &ws;
         si.signalSemaphoreCount = 1; si.pSignalSemaphores = &g_rendered[idx & 7];

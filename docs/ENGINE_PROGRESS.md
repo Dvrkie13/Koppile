@@ -6,6 +6,8 @@ entries at the bottom of each milestone. Numbers are from the player's 1.1.3 exe
 **Nineteenth run (2026-12-17):** C: Olimar / Louie in Captain suit colors done (see "Olimar and Louie in Captain
 suit colors" before "M7 prep"). A not re-run (no engine change since the eighteenth run's matrix; 180 needs the replay
 re-architecture written there).
+Text speed: 2 more hours, stays Coming soon (under "Blocked": the letters are a pool of objects started one every 2
+box draws; the starter wasn't found by heap scans; next is a write breakpoint on a letter object).
 **Eighteenth run (2026-12-17):** A only (C not started: A took the night's time box). Start state: tree clean, exe =
 HEAD (the prompt's gameopts.c change didn't exist). Found why 180 with smoothing slowed the game: its fence after each
 present waited for all 5 in-betweens (7.2 s of every 10 s). Now replays run from a copy of the frame's commands (a
@@ -618,6 +620,21 @@ measurements below are right but are about a different draw; kept for the record
   not the ui2d objects. Next: find the code that draws the box (lr of slot +0x50 Pane::Draw for that box, or the
   callers of the tag processor's vtable functions) and look for a count compared there; or watch the game heap for a
   u16/u32 that steps by one each frame during "Ugh..." and stops at 6.
+  **Nineteenth run (2 more hours, still Coming soon):** the heap was watched (research diff
+  `build/tmp/research/typescan2_gameopts.diff`, local: `KOPPILE_TYPESCAN=1` with `KOPPILE_TS_HALF`, `KOPPILE_TS_PTR`,
+  `KOPPILE_TS_POKE=<addr>,<value>,<step>,<letters>`; heap addresses repeat run to run on the `ach_new` copy with the
+  same inputs). Found: each letter is a pane from a pool under `birthCharPane_Parent` (in `N_OrimerDown_00`), and a
+  pool of letter objects 0x230 apart (first at 0x4649f278 on that route) each counts its own pop-in 0..5; a new one
+  starts every 2 box draws, evenly, with no pause after "Ugh..." (13 letters by step 26). Ruled out by forcing them
+  (no change to the letters): a float at 0x5f79c6a8 that counts 1..16 and stops (the window's opening), an int pair
+  at 0x59cd22e8 / ec (count / target 3, 25, 5, 9, 20: something else). Three pointers (0x339f6cf0, 6d1c, 6d48, and
+  objects with vtable main+0x16BA544 at 0x46e78304 / 0x46e80174 / 0x46e80284) step one letter object every 2 draws but
+  sit 0x230 apart: the ~3 letters still animating, not the one that starts them. A whole-heap scan for a word
+  rising 3-7 per 10 draws found only heap-block tags (`KCMD`, 0x444d434b) and animation values. Next: a write
+  breakpoint instead of scans: make the guest page of letter object 0x4649f4a8 read-only for the host
+  (VirtualProtect) when the box opens, and log the guest function (the host fault address mapped back through the
+  dispatch table) that first writes a new letter's counter; its caller is the code that starts letters, where the
+  rate is.
 - **Faster plucking (Cheats; twelfth run, 2026-12-16, 2-hour box; stays Coming soon).** Found: the captains run
   the Pikmin FSM (same owner class), and its state `Nuku` (name getter main+0xC71408, vtable main+0x16EDF08) is the
   captain's pluck: exec (slot +0x4C) main+0xC554BC returns to the everyday state (main+0xC4E158) once byte

@@ -2226,6 +2226,11 @@ second at clock 1.000 (it was 0.90), so the 10 s windows the try keeps average 1
 those images aren't even (p99 2.5-3x): the render thread now runs ~16 ms behind the game's presents, and 5 replays of
 ~4.3 ms plus the frame's own lists don't fit a game frame with room left. 120 / 144 still need a real 120 / 144 Hz
 screen; Legacy 144 / 180 don't exist (Legacy is 60 / 120).
+**B (errors):** the validation layer on Mission 1 at 180 with this change (`VK_ADD_LAYER_PATH` = the SDK's Bin, as
+the earlier runs): 0 messages; with the layer the render thread is too slow for most replays (frames reach it late, so
+in-betweens are skipped as designed): one 2 s window ran them at 79 a second, also 0 messages. 20 of 20 sandboxed
+headless boots good (`build/tmp/boots.ps1 -Count 20 -Tag n18`, `KOPPILE_SANDBOX` on a copy of the title save,
+`KOPPILE_INI` a scratch copy).
 **Next for 180:** fewer Vulkan calls a draw in a replay (the driver is a third of it): descriptor sets kept across
 replays (uniform buffers as dynamic offsets), vertex buffers bound in one call, then 5 should fit.
 

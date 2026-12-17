@@ -3,6 +3,22 @@
 The plan is `docs/settings/KOPPILE_OWN_ENGINE_PLAN.md`; how the engine is built is `docs/ENGINE_ARCH.md`. Newest
 entries at the bottom of each milestone. Numbers are from the player's 1.1.3 exefs (main build ID d467f5ad…).
 
+**Twenty-third run (2026-12-17):** Start state: HEAD had the twenty-second run's 180 work and Text speed, but that
+run ended before writing up its 180 work and table (only `docs/ERRORS.md` was changed, uncommitted): written up from
+its commit and logs ("True frames, twenty-second run" before "M7 prep") and committed with ERRORS.md. Its table had **two
+rows die with `vkQueueSubmit: -4` (device lost)**, xm_i60m1 and xm_i120s, a few seconds into Mission 1 with 1-3
+in-betweens (a GPU hang: the game clock stalls first). Not repeated in 4 re-runs, so a device lost now logs the
+driver's fault report (VK_EXT_device_fault: kind, address, vendor records; on for this AMD driver). A: not re-run
+(only the fault logging and an off-by-default research scan changed the drawing code). B: **Faster plucking** stays
+Coming soon (the Side Story start has no sprouts; the sprout's AI action and who makes it are under "Blocked").
+**Ultrawide** got far: the GPU's 3D projection is sead's cached `PerspectiveProjection` matrix, and writing a wider
+m00 into the cache widens the 3D picture and pulls the HUD to the centre (shown on screen); the rebuild main+0x10E6E3C
+reads the aspect at +0xAC (under "Blocked", with the plan). C: 20 of 20 sandboxed boots good (`boots.ps1 -Count 20
+-Tag n23`, sandbox `build/sandbox/boots_n23`); validation layer, smoothing at 180: title 0, Mission 1 0, Story only
+the known depth-only warning (`val4.txt`).
+**Next run: start with** Ultrawide: the `dispatch_override` wrapper on main+0x10E6E3C (steps under "Blocked"), then
+the wider render targets / present (non-uniform render scale). If a device lost shows up in any run, read its `[gfx]
+device lost` lines first. Faster plucking needs a save with sprouts (or the planting path under "Blocked").
 **Twenty-first run (2026-12-17):** Start state: tree clean (only the owner's untracked prompt / tool files), exe = HEAD.
 A (4-hour box, used): **the cassette** (each frame's first in-between recorded once into a secondary command buffer,
 the others replayed with only the blended uniforms copied in: render-thread time per in-between 4.3 -> 1.3 ms) and a

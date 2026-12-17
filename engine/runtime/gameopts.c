@@ -801,6 +801,8 @@ void gameopts_report(void) {
                     int o = 0;
                     for (int k = -16; k < 32; k++) o += snprintf(line + o, sizeof line - o, " %08x", rd((uint32_t)p + k * 4));
                     LOG("[proj] %08x m00 %g m11 %g:%s\n", (uint32_t)p, m00, m11, line);
+                    const char *uw = getenv("KOPPILE_UW_TEST");   // research: widen it to this aspect (m00 = m11 / aspect)
+                    if (uw && atof(uw) > 1) wf((uint32_t)p, m11 / (float)atof(uw)), LOG("[proj]   widened to %s\n", uw);
                     found++;
                 }
             a = (uint64_t)r.addr + r.size;

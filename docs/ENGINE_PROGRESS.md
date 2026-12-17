@@ -691,6 +691,19 @@ measurements below are right but are about a different draw; kept for the record
   gameplay camera's. The scan stops at 24 hits a pass, so it can't list them all. Next: from vk.c, scan the uniform
   data the main 3D pass's draws actually bind for a 4x4 with a -1 at [2][3] and log its guest address (that is the
   one the GPU uses), then `KOPPILE_WATCH` it.
+  **Done the same run (`KOPPILE_UBO_PROJ=1`, vk.c, research, off by default):** the 3D draws' vertex uniform
+  buffer slot 5 holds that same fovy-40 projection at +0x40 (and a projection-derived matrix at +0x80), per-draw copies
+  from the title on. So the projection is computed once and cached, which is why nothing rewrites it.
+  **Proof that the cache is the source:** `KOPPILE_UW_TEST=2.3333` (gameopts.c, research: with the scan on, writes
+  m00 = m11 / 2.3333 into each 16:9 perspective it finds every 10 s) on the Mission route, shot at present 4300 against
+  the same run without it (local `build/tmp/uw_cmp.png`): the 3D picture is squeezed horizontally with more of the
+  scene on each side, and **the HUD (timer, squad box, spray, captain icon) moves toward the centre with it**: the
+  layouts use the same cached cameras. Shown on a 21:9 screen, that is the wanted picture (HUD in the middle 16:9).
+  Not done, all needed before the row can un-grey: patch the aspect where the cameras are made (the function that
+  fills the cache, found by `KOPPILE_WATCH` on 0x4544ea34 from start, before the title makes it) instead of the 10 s
+  scan (it reaches only 24 matrices a pass); the render targets and present at the wider size (non-uniform render
+  scale: `TexBk.sc` / `pass.sc` as x / y, 37 sites in vk.c); check that edge objects aren't culled (the game's frustum
+  test may read the camera's own aspect field: the fifteenth run's `near, far, aspect, fovy`).
 - **Draw distance (Graphics; twenty-first run; stays Coming soon: there is no such distance to change).** The game's
   strings name only these LOD / cull values, each traced to the code that registers it (local
   `build/tmp/research/pstrs.py <lo> <hi>` lists the parameter names a function makes pc-relative): `mLodDist1` /

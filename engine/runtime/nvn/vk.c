@@ -1849,6 +1849,27 @@ static void draw(uint32_t mode, int itype, uint32_t first, uint32_t count, uint6
                 for (uint32_t i = 12; i < (uint32_t)more && i < r.size / 4; i += 4)
                     LOG("[trace]     +%03x: %g %g %g %g\n", i * 4, *(const float *)&w[i], *(const float *)&w[i + 1], *(const float *)&w[i + 2], *(const float *)&w[i + 3]);
             }
+    static int uproj = -1;                                     // KOPPILE_UBO_PROJ=1 (research, off): logs each bound uniform buffer holding a 16:9 perspective (Ultrawide)
+    if (uproj < 0) uproj = getenv("KOPPILE_UBO_PROJ") != NULL;
+    if (uproj)
+        for (int s = 0; s < 2; s++)
+            for (int u = 0; u < 18; u++) {
+                Range r = st.ubo[s][u];
+                static uint32_t seen[64]; static int ns;
+                if (!r.addr || r.addr + r.size > 0x100000000ull || ns >= 64) continue;
+                const float *f = (const float *)(rt_mem + (uint32_t)r.addr);
+                for (uint32_t o = 0; o + 16 <= r.size / 4; o++) {
+                    const float *m = f + o;
+                    if (!(m[0] > 0.2f && m[0] < 8 && fabsf(m[5] / m[0] - 16.f / 9) < 2e-3f && (m[11] == -1.f || m[14] == -1.f))) continue;
+                    uint32_t ga = (uint32_t)r.addr + o * 4;
+                    int i = 0;
+                    while (i < ns && seen[i] != ga) i++;
+                    if (i < ns) continue;
+                    seen[ns++] = ga;
+                    LOG("[uboproj] draw %llu stage %d slot %d: matrix at %08x (ubo %08llx +%#x): m00 %g m11 %g [10] %g [11] %g [14] %g [15] %g\n",
+                        (unsigned long long)g_draws, s, u, ga, (unsigned long long)r.addr, o * 4, m[0], m[5], m[10], m[11], m[14], m[15]);
+                }
+            }
     if (!pr) { skip(SKIP_PROG); return; }
     // textures may need uploading: before the pass begins (copies can't run inside it)
     int bh_cap = 0;   // (Big head mode: a draw of a captain's head: 1..3)

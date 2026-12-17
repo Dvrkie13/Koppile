@@ -704,6 +704,16 @@ measurements below are right but are about a different draw; kept for the record
   scan (it reaches only 24 matrices a pass); the render targets and present at the wider size (non-uniform render
   scale: `TexBk.sc` / `pass.sc` as x / y, 37 sites in vk.c); check that edge objects aren't culled (the game's frustum
   test may read the camera's own aspect field: the fifteenth run's `near, far, aspect, fovy`).
+  **The patch point (same run):** `KOPPILE_WATCH=4544ea34,40,1500` on the title route: the cache is written once at
+  ~2.9 s by main+0x10E69A4, called from main+0x10E6770. These are sead's `Projection` (vtable main+0x1745074 for the
+  perspective one): main+0x10E6770 is getDeviceProjectionMatrix (if byte +4 is set, vtable +0x30 rebuilds the matrix
+  at +8; if byte +5, vtable +0x34 = main+0x10E69A4 makes the device matrix at +0x48 from it with the posture at +0x88;
+  returns +0x48). The rebuild, **main+0x10E6E3C, reads near +0x94, far +0x98, tan(fovy/2) +0xA8, aspect +0xAC** and
+  offsets +0xB0 / +0xB4. So the fifteenth run's aspect write did nothing for two reasons: that camera was unused, and
+  nothing set the dirty byte +4. The setting: a `dispatch_override` wrapper on main+0x10E6E3C (as Text speed's) that,
+  when +0xAC is 16/9, calls through with it at the wanted aspect and puts it back (other readers keep 16/9), so every
+  perspective camera, 3D and layout, widens the moment it rebuilds; on a change at run time, set byte +4 of each one
+  seen. Then the wider targets / present above.
 - **Draw distance (Graphics; twenty-first run; stays Coming soon: there is no such distance to change).** The game's
   strings name only these LOD / cull values, each traced to the code that registers it (local
   `build/tmp/research/pstrs.py <lo> <hi>` lists the parameter names a function makes pc-relative): `mLodDist1` /

@@ -32,6 +32,7 @@ add_library(koppile_rt STATIC
   runtime/patch.c
   runtime/frames.c
   runtime/gameopts.c
+  runtime/watch.c
   runtime/romfs_build.c
   runtime/fs.c
   runtime/am.c

@@ -3,6 +3,17 @@
 The plan is `docs/settings/KOPPILE_OWN_ENGINE_PLAN.md`; how the engine is built is `docs/ENGINE_ARCH.md`. Newest
 entries at the bottom of each milestone. Numbers are from the player's 1.1.3 exefs (main build ID d467f5ad…).
 
+**Twentieth run (2026-12-17):** Start state: tree clean, exe built from HEAD's code (the prompt's `gameopts.c` change
+didn't exist, fourth night). A: not re-run; the eighteenth run's matrix is still this engine's (only the suit colours
+in `gameopts.c` changed since). The one failure left, 180 with smoothing, needs the replay re-architecture written
+there (the sampled profile's top address is 6%: nothing small to trim), so the night went to C instead of a fourth
+measurement. C: **Text speed** got a third box with a new research aid, a write breakpoint (`KOPPILE_WATCH`, see "Write
+breakpoint" before "M7 prep"); it stays Coming soon (under "Blocked": the nineteenth run's "letter objects" were an
+effect pool, the letters are pooled panes animated by the layout, and their start is still not found). Faster plucking
+not tried (no save with sprouts). B: 20 of 20 sandboxed boots good (`boots.ps1 -Count 20 -Tag n20`); no new errors.
+**Next run: start with** Ultrawide with `KOPPILE_WATCH` on a camera's aspect field (Story area, the field after the
+projection: `KOPPILE_GAMEOPTS_PROJ=1` logs its address; the call chain names the code that puts 16/9 back each frame).
+Then Faster plucking (a save with sprouts, made by hand once), Draw distance.
 **Nineteenth run (2026-12-17):** Start state: tree clean, exe = HEAD (the prompt's `gameopts.c` change didn't exist,
 third night running). A: not re-run (no engine change since the eighteenth run's matrix, validation runs and boots);
 180 with smoothing needs the replay re-architecture written there (record each list's Vulkan commands once, re-bind
@@ -642,6 +653,20 @@ measurements below are right but are about a different draw; kept for the record
   (VirtualProtect) when the box opens, and log the guest function (the host fault address mapped back through the
   dispatch table) that first writes a new letter's counter; its caller is the code that starts letters, where the
   rate is.
+  **Twentieth run (third box, still Coming soon):** the write breakpoint was built (`KOPPILE_WATCH`, with each writer's
+  guest call chain) and run on the same route (`ach_new` copy, `build/tmp/sub_input.txt`, box opens ~209 s). Found:
+  (1) the "letter objects" at 0x4649f278 are not letters: they are made by main+0xFEBE50 via main+0x100A1C0 /
+  0x8E44B0 (a spawner with ~300 callers) from main+0xD942A0 (17 callers) in main+0xDB2E28, a virtual update doing 3D
+  vector maths off an actor (r4+0x90 -> +0x378): an effect emitter, which is why forcing them changed nothing. (2) The
+  letters are a pool of ~41 `T_TextType_00` panes 0x250 apart under `birthCharPane_Parent` (0x808db9d0..0x808e1650
+  on that route; ui2d pane vtable main+0x1740434), built at layout load (~198 s, chain main+0x9AF5B0 / 0x9AC250 <-
+  main+0x9ABB3C <- 0xA0CC98) and all drawn with the visible flag set from the start. (3) Every frame the layout's
+  animation pass (main+0xFCAED0 <- 0xFCAD24 <- 0xFD4FC8 <- 0xE22058 <- 0xE49F58) rewrites each letter pane's
+  +0x30 (a float, 1.0) and the bytes at +0x41, so a letter's pop-in is an animation frame kept outside the pane: watching
+  panes only shows that pass. Next: watch the animation's frame instead: the object main+0xFCAED0 reads for one letter
+  pane (log its r0 / r1 for a pane of the pool with a temporary dispatch wrapper of main+0xFD4FC8 if it is called
+  through a vtable, else follow `KOPPILE_WATCH` on the pane's animation-link list), then the writer of that frame's
+  start is the letter starter.
 - **Faster plucking (Cheats; twelfth run, 2026-12-16, 2-hour box; stays Coming soon).** Found: the captains run
   the Pikmin FSM (same owner class), and its state `Nuku` (name getter main+0xC71408, vtable main+0x16EDF08) is the
   captain's pluck: exec (slot +0x4C) main+0xC554BC returns to the everyday state (main+0xC4E158) once byte
@@ -2293,6 +2318,18 @@ local `build/tmp/ol/`, `captures/`):
   `suit_alph=e53935`, `suit_louie=e53935`, written to the scratch ini; five swatches drawn in the chosen colours.
 **Not done:** `playerD2_body` (`b897c5bcdf98763b`, a second Louie / special-scene body) isn't recoloured (not seen on
 screen).
+
+### Write breakpoint for research (twentieth run, 2026-12-17)
+
+`engine/runtime/watch.c`, off by default: `KOPPILE_WATCH=<guest addr hex>,<bytes hex>,<ms>[,<unit hex>]` makes the host
+pages holding that guest range read-only `<ms>` after start; a vectored handler logs each write inside the range as
+`[watch] +<offset> written by main+<fn> ... now <value>, <ms>; from <callers>` and steps over it with the trap flag.
+The writer is the recompiled function nearest below the faulting host code; the callers come from unwinding the host
+stack (guest calls are host calls), so the chain is the guest call chain. `<unit>` logs once per (writer, offset /
+unit), such as one line per writer per pooled object; at most 400 lines. Limits: another thread writing the page
+while it is open for one write is missed; writes done by a host helper (memcpy in the runtime) name the nearest guest
+function, not the real one. It slows the game (two exceptions a write) on pages written every frame. Used for Text
+speed (see "Blocked"); meant next for Ultrawide's aspect value.
 
 ## M7 prep
 

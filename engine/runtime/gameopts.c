@@ -734,6 +734,8 @@ static const char *const KEYS[] = {"day_length", "walk_speed", "pikmin_size", "c
     "giant_fruit", "show_timer", "show_radar", "show_squad", "bloom", "squeaky", "subtitles", "skip_cutscenes", "pikmin_limit"};
 void gameopts_start(uint32_t main_base) {
     g_base = main_base;
+    void watch_start(void);   // watch.c (research, KOPPILE_WATCH)
+    watch_start();
     g_classes = getenv("KOPPILE_GAMEOPTS_CLASSES") != NULL;
     char v[32];
     for (size_t i = 0; i < sizeof KEYS / sizeof *KEYS; i++)

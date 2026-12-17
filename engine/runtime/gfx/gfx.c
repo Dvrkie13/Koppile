@@ -31,8 +31,127 @@ static struct {
     VkImageView sc_view[SC_MAX];   // for the menu (it draws with dynamic rendering)
     volatile LONG resized;
     int ok;
+    int pw;                        // VK_KHR_present_id2 + present_wait2 on: true frames (below)
 } g;
 static volatile LONG64 g_shown;
+static SRWLOCK g_sc_lock = SRWLOCK_INIT;   // (true frames: the waiter's swapchain is not destroyed under it)
+
+// ---- true frames: when each image really reached the screen, from the swapchain's own present wait
+// (VK_KHR_present_id2 + present_wait2; SDL's Vulkan headers predate them, so their few types are here)
+#ifndef VK_KHR_present_wait2
+typedef struct { VkStructureType sType; const void *pNext; uint32_t swapchainCount; const uint64_t *pPresentIds; } VkPresentId2KHR;
+typedef struct { VkStructureType sType; void *pNext; VkBool32 supported; } VkSurfaceCapabilitiesPresentId2KHR, VkSurfaceCapabilitiesPresentWait2KHR,
+    VkPhysicalDevicePresentId2FeaturesKHR, VkPhysicalDevicePresentWait2FeaturesKHR;
+typedef struct { VkStructureType sType; const void *pNext; uint64_t presentId, timeout; } VkPresentWait2InfoKHR;
+typedef VkResult (VKAPI_PTR *PFN_vkWaitForPresent2KHR)(VkDevice, VkSwapchainKHR, const VkPresentWait2InfoKHR *);
+#endif
+#define ST_SURF_PID2 ((VkStructureType)1000479000)
+#define ST_PID2 ((VkStructureType)1000479001)
+#define ST_FEAT_PID2 ((VkStructureType)1000479002)
+#define ST_SURF_PW2 ((VkStructureType)1000480000)
+#define ST_FEAT_PW2 ((VkStructureType)1000480001)
+#define ST_PW2_INFO ((VkStructureType)1000480002)
+#define SC_PID2_PW2 ((VkSwapchainCreateFlagsKHR)0xC0)   // VK_SWAPCHAIN_CREATE_PRESENT_ID_2_BIT | PRESENT_WAIT_2_BIT
+static PFN_vkWaitForPresent2KHR wait_present2;
+static PFN_vkGetPhysicalDeviceSurfaceCapabilities2KHR surface_caps2;
+
+static double now_ms(void) {
+    static LARGE_INTEGER f;
+    LARGE_INTEGER t;
+    if (!f.QuadPart) QueryPerformanceFrequency(&f);
+    QueryPerformanceCounter(&t);
+    return (double)t.QuadPart * 1000.0 / (double)f.QuadPart;
+}
+
+// Each present gets an id (gfx_queue_present) and what it shows (`content`: vk.c's image serial, the same for the same
+// picture); a thread waits for each id in turn and notes when it was put on screen. An image whose next one reached
+// the screen less than half a refresh later was replaced before it was shown (mailbox, vsync off). Every 10 s a
+// [true] line: images presented, shown, replaced, shown again (same content), distinct ones a second, their gaps.
+// With KOPPILE_TRUEFRAMES=1 vk.c also hashes a 480x270 copy of each image (gfx_note_hash): the independent proof
+// that the distinct ones differ. The F7 overlay counts the distinct ones (ui_display_time).
+#define PW_N 4096
+typedef struct { uint64_t id, content; VkSwapchainKHR sc; double t, t_sub; uint32_t hash; volatile LONG hashed; } PwEnt;
+static PwEnt g_pwe[PW_N];
+static volatile LONG64 g_pid;
+static HANDLE g_pw_ev;
+static volatile double g_hz_now = 60;
+volatile int g_true_frames;        // 1: the F7 overlay's FPS is from the screen's own timing
+void ui_display_time(double t_ms);   // ui/overlay.cpp
+
+void gfx_note_hash(uint64_t id, uint32_t hash) {
+    PwEnt *e = &g_pwe[id % PW_N];
+    if (id && e->id == id) e->hash = hash, e->hashed = 1;
+}
+
+static int cmp_f(const void *a, const void *b) { float x = *(const float *)a, y = *(const float *)b; return (x > y) - (x < y); }
+
+// (waiter thread) entry n's verdict, 8 behind the newest shown (its hash is read back by then)
+static void pw_judge(uint64_t n) {
+    static struct { int pres, shown, repl, unk, again, again_differs, hashed, same_in, same_across, own_same; float gap[PW_N], lat[PW_N]; int ng, nl; } w;
+    static PwEnt last, last_own;
+    static double t0, last_t;
+    PwEnt *e = &g_pwe[n % PW_N], *nx = &g_pwe[(n + 1) % PW_N];
+    double period = 1000.0 / g_hz_now;
+    if (!t0) t0 = now_ms();
+    w.pres++;
+    if (e->t < 0) w.unk++;
+    else if (nx->t >= 0 && nx->t - e->t < period * 0.5) w.repl++;
+    else {
+        w.shown++;
+        if (w.nl < PW_N) w.lat[w.nl++] = (float)(e->t - e->t_sub);   // hand-off to screen
+        int again = last.id && e->content == last.content;   // the same image again: not a true frame
+        if (again) w.again++;
+        else {
+            if (last_t && w.ng < PW_N) w.gap[w.ng++] = (float)(e->t - last_t);
+            last_t = e->t;
+            ui_display_time(e->t);
+        }
+        if (e->hashed) {
+            w.hashed++;
+            if (again && last.hashed && e->hash != last.hash) w.again_differs++;   // (would be a wrong "again")
+            if (!again && last.hashed && e->hash == last.hash)
+                *(e->content >> 3 == last.content >> 3 ? &w.same_in : &w.same_across) += 1;
+            if (!again && !(e->content & 7)) {   // the game's own image unchanged from its last one: the game didn't move
+                if (last_own.hashed && e->hash == last_own.hash) w.own_same++;
+                last_own = *e;
+            }
+        }
+        last = *e;
+    }
+    double t = now_ms();
+    if (t - t0 < 10000) return;
+    float med = 0, p99 = 0, mx = 0;
+    if (w.ng) qsort(w.gap, w.ng, sizeof w.gap[0], cmp_f), med = w.gap[w.ng / 2], p99 = w.gap[w.ng * 99 / 100], mx = w.gap[w.ng - 1];
+    int distinct = w.shown - w.again;
+    LOG("[true] %.1f s at %.0f Hz: %d presented, %d shown (%d replaced before a refresh, %d unknown), %d shown again; "
+        "%d distinct = %.1f a second; gap median %.2f ms, p99 %.2f (%.2fx), max %.2f", (t - t0) / 1000, g_hz_now, w.pres,
+        w.shown, w.repl, w.unk, w.again, distinct, distinct * 1000.0 / (t - t0), med, p99, med > 0 ? p99 / med : 0, mx);
+    if (w.hashed) LOG(" | pictures hashed %d: a distinct one the same as the one before %d times (within a game frame %d, "
+                      "across frames %d), the game's own image unchanged %d times, shown-again ones that differ %d", w.hashed,
+                      w.same_in + w.same_across, w.same_in, w.same_across, w.own_same, w.again_differs);
+    if (w.nl) qsort(w.lat, w.nl, sizeof w.lat[0], cmp_f),
+        LOG(" | hand-off to screen %.2f / %.2f / %.2f ms (1%% / median / 99%%)", w.lat[w.nl / 100], w.lat[w.nl / 2], w.lat[w.nl * 99 / 100]);
+    LOG("\n");
+    memset(&w, 0, sizeof w);
+    t0 = t;
+}
+
+static DWORD WINAPI pw_thread(void *u) {
+    (void)u;
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);   // (a late wake-up would read as a replaced image)
+    for (uint64_t next = 1;;) {
+        if ((uint64_t)g_pid < next) { WaitForSingleObject(g_pw_ev, 100); continue; }
+        PwEnt *e = &g_pwe[next % PW_N];
+        AcquireSRWLockShared(&g_sc_lock);
+        VkPresentWait2InfoKHR wi = {ST_PW2_INFO, NULL, next, 20000000};
+        VkResult r = e->sc == g.sc ? wait_present2(g.vk.dev, e->sc, &wi) : VK_ERROR_OUT_OF_DATE_KHR;
+        ReleaseSRWLockShared(&g_sc_lock);
+        if (r == VK_TIMEOUT && (uint64_t)g_pid - next < 16) continue;   // not on screen yet
+        e->t = r == VK_SUCCESS ? now_ms() : -1;                          // (-1: never shown, or its swapchain gone)
+        if (next > 8) pw_judge(next - 8);
+        next++;
+    }
+}
 
 #define VKC(x) do { VkResult r_ = (x); if (r_ != VK_SUCCESS) FATAL("[gfx] %s failed: %d\n", #x, (int)r_); } while (0)
 
@@ -111,11 +230,15 @@ static void make_swapchain(void) {
                       (caps.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_SRC_BIT),   // (F3 screenshots read it)
         .imageSharingMode = VK_SHARING_MODE_EXCLUSIVE, .preTransform = caps.currentTransform,
         .compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR, .presentMode = present_mode(),
-        .clipped = VK_TRUE, .oldSwapchain = old,
+        .clipped = VK_TRUE, .oldSwapchain = old, .flags = g.pw ? SC_PID2_PW2 : 0,
     };
-    VKC(vkCreateSwapchainKHR(g.vk.dev, &ci, NULL, &g.sc));
+    VkSwapchainKHR sc;
+    VKC(vkCreateSwapchainKHR(g.vk.dev, &ci, NULL, &sc));
     for (uint32_t i = 0; i < g.sc_n; i++) vkDestroyImageView(g.vk.dev, g.sc_view[i], NULL);
+    AcquireSRWLockExclusive(&g_sc_lock);
+    g.sc = sc;
     if (old) vkDestroySwapchainKHR(g.vk.dev, old, NULL);
+    ReleaseSRWLockExclusive(&g_sc_lock);
     g.sc_fmt = f.format;
     g.sc_ext = caps.currentExtent;
     g.sc_n = SC_MAX;
@@ -136,7 +259,17 @@ static int vk_init(void) {
 #define VKG(n) n = (PFN_##n)gipa(NULL, #n);
 #include "vkfn.h"
     Uint32 next = 0;
-    const char *const *exts = SDL_Vulkan_GetInstanceExtensions(&next);
+    const char *const *sdl_exts = SDL_Vulkan_GetInstanceExtensions(&next);
+    const char *exts[32];
+    for (Uint32 i = 0; i < next && i < 31; i++) exts[i] = sdl_exts[i];
+    if (next > 31) next = 31;
+    {   // true frames' present id2 needs the surface's capabilities2 (for the swapchain's support of it)
+        VkExtensionProperties ie[64];
+        uint32_t nie = 64;
+        if (vkEnumerateInstanceExtensionProperties(NULL, &nie, ie) < 0) nie = 0;
+        for (uint32_t i = 0; i < nie; i++)
+            if (!strcmp(ie[i].extensionName, VK_KHR_GET_SURFACE_CAPABILITIES_2_EXTENSION_NAME)) exts[next++] = VK_KHR_GET_SURFACE_CAPABILITIES_2_EXTENSION_NAME;
+    }
     VkApplicationInfo app = {.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO, .pApplicationName = "Koppile",
                              .pEngineName = "Koppile engine", .apiVersion = VK_API_VERSION_1_3};
     VkInstanceCreateInfo ici = {.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO, .pApplicationInfo = &app,
@@ -144,6 +277,7 @@ static int vk_init(void) {
     VKC(vkCreateInstance(&ici, NULL, &g.vk.inst));
 #define VKI(n) n = (PFN_##n)gipa(g.vk.inst, #n);
 #include "vkfn.h"
+    surface_caps2 = (PFN_vkGetPhysicalDeviceSurfaceCapabilities2KHR)gipa(g.vk.inst, "vkGetPhysicalDeviceSurfaceCapabilities2KHR");
     if (!SDL_Vulkan_CreateSurface(g.win, g.vk.inst, NULL, &g.surf)) { LOG("[gfx] no surface: %s\n", SDL_GetError()); return 0; }
     // the first discrete GPU (Vulkan 1.3) with a graphics queue that can present, else the first that can
     uint32_t np = 16;
@@ -179,20 +313,45 @@ static int vk_init(void) {
     VkPhysicalDeviceVulkan12Features f12 = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES, .pNext = &f13};
     VkPhysicalDeviceVulkan11Features f11 = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES, .pNext = &f12};
     VkPhysicalDeviceFeatures2 f2 = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, .pNext = &f11};
+    // true frames: present id2 + wait2 when the device, its features and this window's surface all have them
+    VkPhysicalDevicePresentWait2FeaturesKHR fw2 = {ST_FEAT_PW2};
+    VkPhysicalDevicePresentId2FeaturesKHR fi2 = {ST_FEAT_PID2, &fw2};
+    const char *dext[3] = {VK_KHR_SWAPCHAIN_EXTENSION_NAME, "VK_KHR_present_id2", "VK_KHR_present_wait2"};
+    {
+        VkExtensionProperties de[512];
+        uint32_t nde = 512, have = 0;
+        if (vkEnumerateDeviceExtensionProperties(g.vk.phys, NULL, &nde, de) < 0) nde = 0;
+        for (uint32_t i = 0; i < nde; i++) have |= !strcmp(de[i].extensionName, dext[1]) | !strcmp(de[i].extensionName, dext[2]) << 1;
+        if (have == 3 && surface_caps2) f13.pNext = &fi2;
+    }
     vkGetPhysicalDeviceFeatures2(g.vk.phys, &f2);
+    if (f13.pNext && fi2.supported && fw2.supported) {
+        VkSurfaceCapabilitiesPresentWait2KHR sw = {ST_SURF_PW2};
+        VkSurfaceCapabilitiesPresentId2KHR si = {ST_SURF_PID2, &sw};
+        VkSurfaceCapabilities2KHR c2 = {.sType = VK_STRUCTURE_TYPE_SURFACE_CAPABILITIES_2_KHR, .pNext = &si};
+        VkPhysicalDeviceSurfaceInfo2KHR s2 = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SURFACE_INFO_2_KHR, .surface = g.surf};
+        g.pw = surface_caps2(g.vk.phys, &s2, &c2) == VK_SUCCESS && si.supported && sw.supported;
+    }
+    if (!g.pw) f13.pNext = NULL;
+    LOG("[gfx] true frames (present id2 + wait2): %s\n", g.pw ? "on" : "not offered, the F7 overlay counts images handed over");
     if (!f13.dynamicRendering) { LOG("[gfx] the GPU has no dynamic rendering\n"); return 0; }
     f2.features.robustBufferAccess = VK_FALSE;                   // (speed; draws read inside what is bound)
     float prio = 1.0f;
     VkDeviceQueueCreateInfo qci = {.sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO, .queueFamilyIndex = g.vk.qfam,
                                    .queueCount = 1, .pQueuePriorities = &prio};
-    const char *dext[] = {VK_KHR_SWAPCHAIN_EXTENSION_NAME};
     VkDeviceCreateInfo dci = {.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, .pNext = &f2, .queueCreateInfoCount = 1,
-                              .pQueueCreateInfos = &qci, .enabledExtensionCount = 1, .ppEnabledExtensionNames = dext};
+                              .pQueueCreateInfos = &qci, .enabledExtensionCount = g.pw ? 3 : 1, .ppEnabledExtensionNames = dext};
     VKC(vkCreateDevice(g.vk.phys, &dci, NULL, &g.vk.dev));
 #define VKD(n) n = (PFN_##n)vkGetDeviceProcAddr(g.vk.dev, #n);
 #include "vkfn.h"
     vkGetDeviceQueue(g.vk.dev, g.vk.qfam, 0, &g.vk.queue);
+    if (g.pw && !(wait_present2 = (PFN_vkWaitForPresent2KHR)vkGetDeviceProcAddr(g.vk.dev, "vkWaitForPresent2KHR"))) g.pw = 0;
     make_swapchain();
+    if (g.pw) {
+        g_pw_ev = CreateEventA(NULL, FALSE, FALSE, NULL);
+        CloseHandle(CreateThread(NULL, 0, pw_thread, NULL, 0, NULL));
+        g_true_frames = 1;
+    }
     return 1;
 }
 
@@ -214,16 +373,27 @@ int gfx_acquire(VkSemaphore sem, GfxTarget *out) {
     return (int)idx;
 }
 
-void gfx_queue_present(int index, VkSemaphore wait) {
+uint64_t gfx_queue_present(int index, VkSemaphore wait, uint64_t content) {
     uint32_t idx = (uint32_t)index;
     VkPresentInfoKHR pi = {.sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR, .waitSemaphoreCount = 1, .pWaitSemaphores = &wait,
                            .swapchainCount = 1, .pSwapchains = &g.sc, .pImageIndices = &idx};
+    uint64_t id = 0;
+    VkPresentId2KHR pid = {ST_PID2, NULL, 1, &id};
+    if (g.pw) {
+        g_hz_now = gfx_refresh_hz();
+        id = (uint64_t)g_pid + 1;
+        PwEnt *e = &g_pwe[id % PW_N];
+        e->hashed = 0, e->id = id, e->content = content, e->sc = g.sc, e->t = 0, e->t_sub = now_ms();
+        pi.pNext = &pid;
+    }
     VkResult r = vkQueuePresentKHR(g.vk.queue, &pi);
+    if (id) InterlockedExchange64(&g_pid, (LONG64)id), SetEvent(g_pw_ev);
     if (r == VK_ERROR_OUT_OF_DATE_KHR || r == VK_SUBOPTIMAL_KHR) g.resized = 1;
     else if (r != VK_SUCCESS) FATAL("[gfx] vkQueuePresentKHR: %d\n", (int)r);
     LONG64 n = InterlockedIncrement64(&g_shown);
     if (n == 1) LOG("[gfx] first frame shown\n");
     else if (n % 600 == 0) LOG("[gfx] %lld frames shown\n", (long long)n);
+    return id;
 }
 
 // The display's refresh rate (frame interpolation: how many in-betweens a game frame gets), looked up every 2 s

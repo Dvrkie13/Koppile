@@ -46,6 +46,7 @@ void interp_force_cut(void);              // the next frame is a cut (the backen
 // (its parity-double-buffered memory is being rewritten under the replays) or the render thread reached its present
 // over 100 ms late (a load, a hitch: Dusklight's epochs).
 bool interp_replays_allowed(uint64_t frame, uint64_t game_frame, uint64_t now);
+uint64_t interp_frame_blends(void);       // buffers the last frame's in-betweens blend (0: they are copies of it)
 bool interp_prepare(float t);             // blends for an image at t (0 = previous frame, 1 = this one)
 bool interp_replay_lock(void);            // before replays: false when an object the frame used was freed
 void interp_replay_unlock(void);

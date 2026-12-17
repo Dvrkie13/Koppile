@@ -54,6 +54,8 @@ static VkDeviceMemory alloc_mem(VkMemoryRequirements rq, VkMemoryPropertyFlags w
 }
 
 typedef struct { VkBuffer buf; VkDeviceMemory mem; uint8_t *ptr; VkDeviceSize size, used; } Ring;
+// what each image shows, for true frames (gfx.c): the game frame's serial << 3, + 1..5 for its in-betweens
+static uint64_t g_serial = 1;
 
 static void make_buffer(Ring *r, VkDeviceSize size, VkBufferUsageFlags usage) {
     VkBufferCreateInfo bi = {.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = size, .usage = usage};
@@ -1145,6 +1147,7 @@ static int submission_done(uint64_t k) {
 }
 // (exec.c, after a game frame's present and its in-betweens) the next game frame's geometry ring
 void render_geo_next(void) {
+    g_serial++;
     if (g_state != 1) return;
     g_geo_last[g_geo_cur] = g_submits + (fr[cur].open ? 1 : 0);
     g_geo_cur = (g_geo_cur + 1) % GEO_N;
@@ -2571,6 +2574,7 @@ static void replay(void) {
 // with up to 9 waiting (exec.c shows the oldest at once rather than reuse one waiting).
 #define HOLDS 16
 static TexBk *g_hold[HOLDS], *g_shown;   // g_shown: the held image render_present shows (render_show)
+static uint64_t g_hold_content[HOLDS], g_shown_content;
 static int g_hold_next;
 static TexBk *window_bk(NvnTexture *tex) {
     TexBk *b = tex ? tex_bk(tex) : NULL;
@@ -2589,6 +2593,7 @@ int render_hold(NvnTexture *tex) {
         if (!h) return -1;
     }
     g_hold_next = (i + 1) % HOLDS;
+    g_hold_content[i] = g_serial << 3;
     pass_end();
     copy_color(b, h);
     submit(0);
@@ -2598,6 +2603,7 @@ int render_hold(NvnTexture *tex) {
 void render_show(int slot) {
     if (slot < 0 || slot >= HOLDS || !g_hold[slot]) return;
     g_shown = g_hold[slot];
+    g_shown_content = g_hold_content[slot];
     g_frame_kind = 2;
     render_present(NULL);
     g_shown = NULL;
@@ -2620,6 +2626,8 @@ int render_interp(NvnTexture *tex, int own, const InterpShot *shots, int n, int 
                 h = g_hold[i] = make_image(tex->format, b->fmt, 1, b->w, b->h, 1, 1, 1, 1);
             if (!h) break;
             g_hold_next = (i + 1) % HOLDS;
+            // (nothing blended, e.g. the title's movie: the same picture as the frame's own, not a true frame)
+            g_hold_content[i] = g_serial << 3 | (interp_frame_blends() ? (uint64_t)(m + 1) : 0);
             copy_color(b, h);
             submit(1);                                         // (its GPU time: an in-between's, for the budget)
             slots[made++] = i;
@@ -2899,6 +2907,43 @@ static void shot_copy(VkCommandBuffer cb, const GfxTarget *tg, VkImageLayout lay
     image_barrier(tg->image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, layout);
 }
 
+// KOPPILE_TRUEFRAMES=1 (tests): each image's picture, a 480x270 copy of the game's image (no menu / overlay), hashed
+// when its frame slot comes round and handed to gfx.c's true-frame count: the proof that "distinct" images differ.
+#define HASH_W 480
+#define HASH_H 270
+static int g_hashing = -1;
+static VkImage g_hash_img;
+static Ring g_hash_buf[FRAMES];
+static uint64_t g_hash_id[FRAMES];
+static void hash_copy(VkCommandBuffer cb, const TexBk *b) {
+    if (!g_hash_img) {
+        VkImageCreateInfo ii = {.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, .imageType = VK_IMAGE_TYPE_2D,
+                                .format = VK_FORMAT_R8G8B8A8_UNORM, .extent = {HASH_W, HASH_H, 1}, .mipLevels = 1,
+                                .arrayLayers = 1, .samples = VK_SAMPLE_COUNT_1_BIT, .tiling = VK_IMAGE_TILING_OPTIMAL,
+                                .usage = VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT};
+        VKC(vkCreateImage(V->dev, &ii, NULL, &g_hash_img));
+        VkMemoryRequirements rq;
+        vkGetImageMemoryRequirements(V->dev, g_hash_img, &rq);
+        VKC(vkBindImageMemory(V->dev, g_hash_img, alloc_mem(rq, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, 0), 0));
+        for (int i = 0; i < FRAMES; i++) make_buffer(&g_hash_buf[i], HASH_W * HASH_H * 4, VK_BUFFER_USAGE_TRANSFER_DST_BIT);
+    }
+    image_barrier(g_hash_img, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+    VkImageBlit bl = {{VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {{0, 0, 0}, {(int32_t)b->w, (int32_t)b->h, 1}},
+                      {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {{0, 0, 0}, {HASH_W, HASH_H, 1}}};
+    vkCmdBlitImage(cb, b->img, VK_IMAGE_LAYOUT_GENERAL, g_hash_img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &bl, VK_FILTER_LINEAR);
+    image_barrier(g_hash_img, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+    VkBufferImageCopy c = {.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, .imageExtent = {HASH_W, HASH_H, 1}};
+    vkCmdCopyImageToBuffer(cb, g_hash_img, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, g_hash_buf[cur].buf, 1, &c);
+}
+static void hash_done(void) {   // (this slot's fence waited: its copy is in memory)
+    if (!g_hash_id[cur]) return;
+    const uint32_t *p = (const uint32_t *)g_hash_buf[cur].ptr;
+    uint32_t h = 2166136261u;                                  // FNV-1a over the words
+    for (int i = 0; i < HASH_W * HASH_H; i++) h = (h ^ p[i]) * 16777619u;
+    gfx_note_hash(g_hash_id[cur], h);
+    g_hash_id[cur] = 0;
+}
+
 void render_present(NvnTexture *tex) {
     if (!start()) return;
     static int log_last = -1;                                  // KOPPILE_VK_LOG_LAST=1: each present's last fragment shader
@@ -2954,6 +2999,10 @@ void render_present(NvnTexture *tex) {
     static Ring dump[FRAMES];
     static struct { uint64_t no; uint32_t w, h; int bgr; } pend[FRAMES];
     if (pend[cur].no) dump_write(&dump[cur], pend[cur].no, pend[cur].w, pend[cur].h, pend[cur].bgr), pend[cur].no = 0;
+    hash_done();
+    if (g_hashing < 0) g_hashing = getenv("KOPPILE_TRUEFRAMES") != NULL;
+    int hashed = g_hashing && idx >= 0 && b && b->aspect == VK_IMAGE_ASPECT_COLOR_BIT && b->samples == 1 && !b->is3d;
+    if (hashed) hash_copy(cb, b);
     int dumping = 0;
     const char *dl = getenv("KOPPILE_VK_DUMP");
     if (dl && b && b->aspect == VK_IMAGE_ASPECT_COLOR_BIT && b->samples == 1 && b->w <= 4096 && b->h <= 4096) {
@@ -2987,7 +3036,11 @@ void render_present(NvnTexture *tex) {
     f->subno = ++g_submits;
     VkResult r = vkQueueSubmit(V->queue, 1, &si, f->fence);
     if (r != VK_SUCCESS) FATAL("[vk] vkQueueSubmit: %d (frame %llu, %llu draws so far)\n", (int)r, (unsigned long long)g_frame_no, (unsigned long long)g_draws);
-    if (idx >= 0) gfx_queue_present(idx, g_rendered[idx & 7]);
+    if (idx >= 0) {
+        static uint64_t menu;   // (the game paused under the F1 menu: the menu's picture is new each time)
+        uint64_t id = gfx_queue_present(idx, g_rendered[idx & 7], g_shown ? g_shown_content : ui_open() ? 1ull << 63 | ++menu : g_serial << 3);
+        if (hashed) g_hash_id[cur] = id;
+    }
     if (shot) {   // (one wait for this frame: a screenshot is rare)
         VKC(vkWaitForFences(V->dev, 1, &f->fence, VK_TRUE, UINT64_MAX));
         Shot *s = malloc(sizeof *s);

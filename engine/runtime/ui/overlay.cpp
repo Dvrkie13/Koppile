@@ -2,6 +2,9 @@
 // The F7 performance overlay (design: docs/settings/fps-overlay.html), drawn with the menu's Dear ImGui context.
 // Koppile.ini [Performance overlay]: show_fps 0 off / 1 compact / 2 detailed (F7 cycles and saves it), overlay_corner
 // 0-3 (top left, top right, bottom left, bottom right), overlay_size 75-150 (%), overlay_opacity 40-100 (%).
+// FPS counts true frames when the driver tells when images reach the screen (gfx.c, present wait): distinct images
+// shown a second (not ones replaced before a refresh, not the same picture again, not smoothing's in-betweens that
+// blend nothing); "real N" is the game's own frames a second with Motion smoothing; red under 97% of the target.
 // Detailed: FPS, 1% and 0.1% lows (last 10 s), the frame-time graph against the target (60 / the game's present
 // interval), where a frame's time went (Game: the presenting thread's busy time minus recording; Graphics: recording
 // the game's command lists; GPU: timestamps around the frame's commands), and this PC: CPU % (GetSystemTimes), GPU %
@@ -31,6 +34,7 @@ extern volatile int g_pace_hz;              // patch.c: 60, 120 with legacy 120 
 extern volatile int g_image_hz;             // nvn/exec.c: images a second aimed at with frame_mode=interp, else 0
 extern volatile double g_pace_wait_ms;
 extern volatile uint64_t g_game_frames;      // nvn/exec.c: the game's own frames (smoothing's in-betweens not counted)
+extern volatile int g_true_frames;           // gfx.c: 1 when the screen's own timing is known (present wait)
 }
 
 static double now_ms(void) {
@@ -70,6 +74,15 @@ extern "C" void ui_frame_times(double record_ms, double gpu_ms) {
     g_n++;
 }
 
+// (gfx.c's waiter thread) a distinct image reached the screen at t_ms: what FPS and the lows count when known
+static double g_d[N];
+static volatile unsigned g_dn;
+extern "C" void ui_display_time(double t_ms) {
+    g_d[g_dn % N] = t_ms;
+    MemoryBarrier();
+    g_dn = g_dn + 1;
+}
+
 static int cmp_desc(const void *a, const void *b) {
     double x = *(const double *)a, y = *(const double *)b;
     return x < y ? 1 : x > y ? -1 : 0;
@@ -80,17 +93,29 @@ struct Stats { int fps, real, low1, low01, target; double game, gfx, gpu, last; 
 // the numbers shown, from the frames so far (recomputed 4 times a second so they can be read)
 static void compute(Stats &s) {
     s.target = g_image_hz ? g_image_hz : g_pace_hz / g_present_interval;   // (smoothing: its in-betweens count too)
-    unsigned have = g_n < N ? g_n : N;
-    if (have < 2) return;
-    double now = g_t[(g_n - 1) % N];
+    // what FPS and the lows count: distinct images by when the screen showed them (gfx.c's true frames) when the
+    // driver tells, else when each image was handed to the window
+    const double *T = g_true_frames ? g_d : g_t;
+    unsigned TN = g_true_frames ? g_dn : g_n, have = TN < N ? TN : N;
+    if (have < 2 || g_n < 2) return;
+    double now = T[(TN - 1) % N], wall = now_ms();
+    // (no new image for a while: the rate falls, not frozen; the newest image on screen is up to a few frames behind
+    // the one being drawn, 70+ ms at 30)
+    if (wall - now > 250) now = wall - 250;
     static double iv[N];
-    int k = 0, last1 = 0;
+    int k = 0, last1 = 0, n1 = 0;
     double busy = 0, rec = 0, gpu = 0;
     for (unsigned j = 1; j < have; j++) {                      // newest first
+        unsigned i = (TN - j) % N;
+        if (now - T[i] > 10000) break;
+        iv[k++] = T[i] - T[(i + N - 1) % N];
+        if (now - T[i] < 1000) last1++;
+    }
+    double tn = g_t[(g_n - 1) % N];
+    for (unsigned j = 1; j < (g_n < N ? g_n : N); j++) {       // where the time of the presents in the last second went
         unsigned i = (g_n - j) % N;
-        if (now - g_t[i] > 10000) break;
-        iv[k++] = g_t[i] - g_t[(i + N - 1) % N];
-        if (now - g_t[i] < 1000) last1++, busy += g_busy[i], rec += g_rec[i], gpu += g_gpu[i];
+        if (tn - g_t[i] >= 1000) break;
+        n1++, busy += g_busy[i], rec += g_rec[i], gpu += g_gpu[i];
     }
     if (!k) return;
     s.last = iv[0];
@@ -99,9 +124,9 @@ static void compute(Stats &s) {
     for (int j = 0; j < s.ngraph; j++) s.graph[j] = (float)iv[s.ngraph - 1 - j];   // oldest first
     // images shown a second: the intervals ending in the last second over the time they span (not clamped to the
     // target: a 144 Hz target the PC doesn't reach shows what it does reach)
-    double span = now - g_t[(g_n - last1 - 1) % N];
+    double span = now - T[(TN - last1 - 1) % N];
     s.fps = last1 && span > 0 ? (int)(last1 * 1000.0 / span + 0.5) : 0;
-    if (last1) s.game = (busy - rec) / last1, s.gfx = rec / last1, s.gpu = gpu / last1;
+    if (n1) s.game = (busy - rec) / n1, s.gfx = rec / n1, s.gpu = gpu / n1;
     if (s.game < 0) s.game = 0;
     qsort(iv, k, sizeof iv[0], cmp_desc);
     s.low1 = (int)(1000.0 / iv[k / 100] + 0.5);
@@ -326,7 +351,7 @@ void overlay_draw(void) {
     g_k = overlay_k(io.DisplaySize.y);
     unsigned ac = ui_accent();
     double r = s.target ? (double)s.fps / s.target : 1;        // (the page's 57 and 45 at 60)
-    unsigned st = r >= 0.95 ? 0x7fe36a : r >= 0.75 ? 0xffd257 : 0xff7a5c;
+    unsigned st = r >= 0.97 ? 0x7fe36a : 0xff7a5c;              // (under the target by more than 3%: red)
     char num[16], b[64];
     snprintf(num, sizeof num, "%d", s.fps);
     char real[24] = "";                                        // (smoothing on: the game's own frames, after "FPS")

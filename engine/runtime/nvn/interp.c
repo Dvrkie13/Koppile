@@ -700,6 +700,8 @@ static int blend_stages(void) {
 }
 
 // ---- stats (per log period)
+static uint64_t s_frame_blends;   // buffers this frame's in-betweens blend (0: each one is this frame's own picture)
+uint64_t interp_frame_blends(void) { return s_frame_blends; }
 static uint64_t s_frames, s_draws, s_matched, s_changed, s_cut_cbs, s_blended_cbs, s_cuts[9], s_frame_no;
 static uint64_t s_shots, s_mids, s_late, s_skipped, s_gave_way, s_no_gpu;
 static double s_replay_cpu, s_replay_cpu_max, s_prep, s_L, s_replay_gpu, s_compose_gpu;
@@ -1194,6 +1196,7 @@ bool interp_frame_end(bool log_next) {
             }
     }
     s_draws += cur->ndraws, s_matched += matched, s_changed += changed, s_cut_cbs += cuts, s_blended_cbs += changed - cuts;
+    s_frame_blends = changed - cuts;
     s_prep += plat_now_ns() / 1e6 - t0;
     char why[96];
     if (matched < cur->ndraws * 8 / 10) {

@@ -3,6 +3,17 @@
 The plan is `docs/settings/KOPPILE_OWN_ENGINE_PLAN.md`; how the engine is built is `docs/ENGINE_ARCH.md`. Newest
 entries at the bottom of each milestone. Numbers are from the player's 1.1.3 exefs (main build ID d467f5ad…).
 
+**Seventeenth run (2026-12-17):** A and B worked; C not started. Start state: tree clean (the Text speed scan was
+saved last night). A (see "True frames, continued" before "M7 prep", table there): the budget now steps between usable
+counts with hysteresis; the game's own image no longer waits on the GPU behind the next frame's lists (`render_flush`:
+exclusive fullscreen 90 a second p99 1.23x, 60 Hz monitor exclusive now passes at 60.0 / 1.33x); a guard keeps the game
+clock at 1.000 (5 in-betweens at 180 had taken it to 0.90). 180 with smoothing still doesn't pass: Mission 1 holds 90
+even with stretches of 180 (71-104 a second). The cause is the render thread's replay cost; windowed misses are the
+desktop compositor's (per-image trace, `KOPPILE_TRUE_TRACE`). B: the cube-view validation error fixed (title / Mission 1
+/ Story re-run under the layer: only the known depth-only warning left), 20 of 20 boots good (sandboxed).
+**Next run: start with** C as asked (Text speed, Faster plucking: next steps under "Blocked"; Draw distance, Ultrawide,
+Olimar / Louie suits; Big head mode is already done, twelfth run), 2 hours each at most. For 180 later: cheaper replays
+(record each list's Vulkan commands once, re-play with the blended uniforms).
 **Sixteenth run (2026-12-17):** goals A and B done as far as they go tonight; C (the Coming soon rows) not started. Start
 state: the uncommitted `gameopts.c` change was the Text speed research scan (`KOPPILE_TYPESCAN`, half done): saved as
 `build/tmp/research/typescan_gameopts.diff` and the file restored. A: the F7 counter now counts true frames (distinct

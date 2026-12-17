@@ -642,48 +642,6 @@ measurements below are right but are about a different draw; kept for the record
 
 ## Blocked
 
-- **Text speed (Gameplay; ninth run, 2026-12-15, over the 2-hour box across two runs; stays Coming soon).** The
-  dialogue ("Ugh... What happened?") is drawn by MsgWindow_00.bflyt's parts `Pa_Message_00` / `Pa_Message_01` (two
-  windows taking turns), each holding PaTextType_14's TextBox `T_TextType_00` under `N_OrimerDown_00` (game TextBox
-  class, vtable main+0x170A290). Ruled out with temporary traces in gameopts.c (taken back out): the box's SetString
-  overrides (slots +0x7C / +0x84, main+0xE6EFCC / 0xE6F004) only run when a window is loaded, not per letter; nothing
-  in the box (0x400 bytes, the length at +0xD6 too), in its tag processor (+0xAC: the game's own, its data names the
-  `WSD_MV_` letter sounds) or in any object those point to changes while the letters type, only the visible flag
-  (+0x40); PaTextType_14's animations (In / Loop / Out .bflan) have no per-character curve; the subclass's draw
-  (slot +0x4C, main+0xE6E750) only shrinks text to fit. (The `T_TextType_00` in `Pa_CourseInTitle_00` is the
-  "Exploration Day 1" banner, a different box.) So the letters-shown count is in the message window's controller,
-  not the ui2d objects. Next: find the code that draws the box (lr of slot +0x50 Pane::Draw for that box, or the
-  callers of the tag processor's vtable functions) and look for a count compared there; or watch the game heap for a
-  u16/u32 that steps by one each frame during "Ugh..." and stops at 6.
-  **Nineteenth run (2 more hours, still Coming soon):** the heap was watched (research diff
-  `build/tmp/research/typescan2_gameopts.diff`, local: `KOPPILE_TYPESCAN=1` with `KOPPILE_TS_HALF`, `KOPPILE_TS_PTR`,
-  `KOPPILE_TS_POKE=<addr>,<value>,<step>,<letters>`; heap addresses repeat run to run on the `ach_new` copy with the
-  same inputs). Found: each letter is a pane from a pool under `birthCharPane_Parent` (in `N_OrimerDown_00`), and a
-  pool of letter objects 0x230 apart (first at 0x4649f278 on that route) each counts its own pop-in 0..5; a new one
-  starts every 2 box draws, evenly, with no pause after "Ugh..." (13 letters by step 26). Ruled out by forcing them
-  (no change to the letters): a float at 0x5f79c6a8 that counts 1..16 and stops (the window's opening), an int pair
-  at 0x59cd22e8 / ec (count / target 3, 25, 5, 9, 20: something else). Three pointers (0x339f6cf0, 6d1c, 6d48, and
-  objects with vtable main+0x16BA544 at 0x46e78304 / 0x46e80174 / 0x46e80284) step one letter object every 2 draws but
-  sit 0x230 apart: the ~3 letters still animating, not the one that starts them. A whole-heap scan for a word
-  rising 3-7 per 10 draws found only heap-block tags (`KCMD`, 0x444d434b) and animation values. Next: a write
-  breakpoint instead of scans: make the guest page of letter object 0x4649f4a8 read-only for the host
-  (VirtualProtect) when the box opens, and log the guest function (the host fault address mapped back through the
-  dispatch table) that first writes a new letter's counter; its caller is the code that starts letters, where the
-  rate is.
-  **Twentieth run (third box, still Coming soon):** the write breakpoint was built (`KOPPILE_WATCH`, with each writer's
-  guest call chain) and run on the same route (`ach_new` copy, `build/tmp/sub_input.txt`, box opens ~209 s). Found:
-  (1) the "letter objects" at 0x4649f278 are not letters: they are made by main+0xFEBE50 via main+0x100A1C0 /
-  0x8E44B0 (a spawner with ~300 callers) from main+0xD942A0 (17 callers) in main+0xDB2E28, a virtual update doing 3D
-  vector maths off an actor (r4+0x90 -> +0x378): an effect emitter, which is why forcing them changed nothing. (2) The
-  letters are a pool of ~41 `T_TextType_00` panes 0x250 apart under `birthCharPane_Parent` (0x808db9d0..0x808e1650
-  on that route; ui2d pane vtable main+0x1740434), built at layout load (~198 s, chain main+0x9AF5B0 / 0x9AC250 <-
-  main+0x9ABB3C <- 0xA0CC98) and all drawn with the visible flag set from the start. (3) Every frame the layout's
-  animation pass (main+0xFCAED0 <- 0xFCAD24 <- 0xFD4FC8 <- 0xE22058 <- 0xE49F58) rewrites each letter pane's
-  +0x30 (a float, 1.0) and the bytes at +0x41, so a letter's pop-in is an animation frame kept outside the pane: watching
-  panes only shows that pass. Next: watch the animation's frame instead: the object main+0xFCAED0 reads for one letter
-  pane (log its r0 / r1 for a pane of the pool with a temporary dispatch wrapper of main+0xFD4FC8 if it is called
-  through a vtable, else follow `KOPPILE_WATCH` on the pane's animation-link list), then the writer of that frame's
-  start is the letter starter.
 - **Faster plucking (Cheats; twelfth run, 2026-12-16, 2-hour box; stays Coming soon).** Found: the captains run
   the Pikmin FSM (same owner class), and its state `Nuku` (name getter main+0xC71408, vtable main+0x16EDF08) is the
   captain's pluck: exec (slot +0x4C) main+0xC554BC returns to the everyday state (main+0xC4E158) once byte
@@ -727,6 +685,8 @@ measurements below are right but are about a different draw; kept for the record
   fog is per light set. So there is no far clip or LOD distance for the world: the frustum decides what is drawn, and
   pushing fog out is not draw distance. The row stays Coming soon; only a wider frustum (Ultrawide's work) would draw
   more.
+- (Was here:) Text speed, done in the twenty-second run after four boxes: see "Text speed (twenty-second run)" before
+  "M7 prep" (the earlier findings are in git history, `git show 684ac81:docs/ENGINE_PROGRESS.md`).
 - (Was here:) Pikmin limit, done in the fourteenth run: see "Pikmin limit (fourteenth run)" before "M7 prep".
 - (Before:) nothing was blocked. (The title's idle movie crash found on 2026-12-14 is fixed: see "The title's idle
   movie, and a new game to the first area" under Recomp Achievements.)
@@ -2448,6 +2408,32 @@ windowed it doesn't pass (the compositor). Story stays CPU-bound (its own lists)
 **Next for 180:** find what makes the odd uneven window (the trace's late images are slot 0 and 1: the frame's own
 lists plus the cassette's record share one game frame; recording the cassette while the frame's own lists are walked,
 the same pass, would take the record's ~4 ms off), and the device lost if it shows again.
+
+### Text speed (twenty-second run, 2026-12-17)
+
+**Done: the row is live (Gameplay, Slow / Normal / Fast; `text_speed=slow|normal|fast`).** Found in one more box, from the
+twentieth run's lead (the letters are pooled panes animated by the layout):
+- A temporary wrapper on the layout's `AnimTransformBasic::Animate` (main+0xFCAD24: enabled byte +0x14, binds +0x1C /
+  count +0x20, so the frame float is +0x10) logged every transform bound to a `T_TextType_00` pane: **one transform per
+  letter** (0x64 apart, parent `birthCharPane_Parent`), all at frame 0 when the window loads, each going 0 -> 1 when its
+  letter starts, one every 94-109 ms (3 game frames). (Local: `build/tmp/research/animtr_probe.c`, `letters.py`.)
+- `KOPPILE_WATCH=80876c10,c8,198400,4` (two letters' transforms, armed between the layout's load at ~198 s and the
+  first letter at ~199.2 s on the `ach_new` / `sub_input.txt` route): each letter's start is main+0xFCC178 writing its
+  frame, called from **main+0x9AD434**, the message window's typewriter, then main+0xFCC380 (the layout's animate) steps it.
+- main+0x9AD434 (`this` = the window part's +0x208): returns early while a pause counter (+0xF4) counts down; else a
+  tick (+0xBC) steps once a call, letter i starts when the tick equals ceil(start[i]) (floats at +0xD0, +0xC8 letters;
+  start = vtable +0x10 enable, +0x58 play at 1.0), and the run ends when the tick passes +0xC0 (a callback at +0xFC). It
+  is reached only through one vtable slot, main+0x9AD42C (`ldr r0, [r0, #0x208]; b 0x9AD434`, in the vtable at
+  main+0x16C1A78, no other vtable holds it), so `dispatch_override` there changes this window only.
+- **gameopts.c `type_wrap`:** Fast runs the typewriter twice an update, Slow every other update. The tick compare is
+  `==`, so letters can't be skipped by adding to the tick: running it is the safe way; pauses scale the same way, and
+  each letter's pop-in animation plays as before. Installed from the options thread when the setting isn't Normal (a
+  change in the F1 menu applies at once; back to Normal the wrapper just calls through).
+
+**Proof** (new-game route, `build/tmp/tsrun.ps1`, the probe on; 48 letters started in each run, 0 errors, the game at
+30): Normal a letter every 94 / 109 ms (median 94), **Fast median 47 ms** (31-79: two letters some frames), **Slow
+median 203 ms** (187-219). Not checked: a screenshot of the box mid-typing at Fast (the timing is the proof), and
+other message windows than the opening's (the same part class draws them).
 
 ## M7 prep
 

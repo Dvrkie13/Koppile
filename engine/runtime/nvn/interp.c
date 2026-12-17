@@ -793,7 +793,7 @@ void interp_present_gpu(double ms) {
 #define KEEP_LATE 2      // ... and kept in-betweens in any TRY_FRAMES (more: a stutter that shows)
 static _Atomic bool budget_reset;
 void interp_budget_reset(void) { atomic_store(&budget_reset, true); }
-int interp_gpu_allowed(int mids, double interval_ms) {
+int interp_gpu_allowed(int mids, double interval_ms, int ratio) {
     static int budget_on = -1;
     if (budget_on < 0) { const char *e = getenv("KOPPILE_INTERP_GPU_BUDGET"); budget_on = !e || atoi(e); }
     if (mids <= 0 || !budget_on) return mids;
@@ -807,6 +807,7 @@ int interp_gpu_allowed(int mids, double interval_ms) {
     extern bool pace_is_slow(void);
     bool slow = pace_is_slow();  // (the game held in its 30 fps mode)
     int late = gap > 100.0 ? TRY_LATE + 1 : gap > (slow ? 50.0 : 25.0);
+    static uint64_t settle_until;   // (a new situation's first 5 s: loading hitches, not the in-betweens)
     enum { EST, TRYING, KEPT };
     static int state = EST, n, nlate, wait, wait_for = 60, made, cap, on;
     static bool slow_at_start;
@@ -818,7 +819,7 @@ int interp_gpu_allowed(int mids, double interval_ms) {
         bool fresh = atomic_exchange(&budget_reset, false) || gap > 1000.0;
         if (strncmp(lv, level, sizeof level - 1)) snprintf(level, sizeof level, "%s", lv), fresh = true;
         if (fresh) {
-            wait_for = 60, wait = 0;
+            wait_for = 60, wait = 0, settle_until = now + 5000000000ull;
             if (gap > 1000.0) late = 0, n = nlate = 0, win_t0 = now;  // (the pause isn't the game falling behind)
         }
     }
@@ -876,20 +877,44 @@ int interp_gpu_allowed(int mids, double interval_ms) {
     double game = pace_gpu_frame_ms(), img = interp_image_gpu_ms();
     double D = fmin(fmax(interval_ms, 16.667), 50);
     if (game < 0 || img <= 0) return mids;
-    double frac = on ? 0.92 : 0.85;
-    double left = frac * D - game - pres;
-    int allowed = left > 0 ? (int)(left / img) : 0;
-    if (rcpu >= 0 && img_cpu_ms > 0) {  // (the render thread's)
-        // (80%, not the GPU's 85/92: the render thread also shows every image between its lists; at 180 Hz with 5
-        // in-betweens it was ~95% busy and the images came in clumps, p99 2.9x)
-        double cleft = 0.80 * D - rcpu;
-        int c = cleft > 0 ? (int)(cleft / img_cpu_ms) : 0;
-        if (c < allowed) allowed = c;
+    static int held = -1, away;
+    // how many fit: made within 85% of the GPU's interval and 80% of the render thread's, kept within 92% / 88%
+    // (the render thread's 80%, not the GPU's 85: it also shows every image between its lists; at 180 Hz with 5
+    // in-betweens it was ~95% busy and the images came in clumps, p99 2.9x)
+    int fits[2];
+    for (int k = 0; k < 2; k++) {
+        double left = (k ? 0.92 : 0.85) * D - game - pres;
+        int a = left > 0 ? (int)(left / img) : 0;
+        if (rcpu >= 0 && img_cpu_ms > 0) {  // (the render thread's)
+            double cleft = (k ? 0.88 : 0.80) * D - rcpu;
+            int c = cleft > 0 ? (int)(cleft / img_cpu_ms) : 0;
+            if (c < a) a = c;
+        }
+        if (a > mids) a = mids;
+        // on a display a whole multiple of the game only counts that divide it are even (180 / 30: 5, 2, 1): 4 is 2
+        while (ratio && a > 0 && ratio % (a + 1)) a--;
+        fits[k] = a;
     }
-    if (allowed > mids) allowed = mids;
+    // (the estimate at 180 Hz sat at the 4 / 5 line: 5, then 2, every few seconds, the images between 90 and 180)
+    int allowed = held > fits[0] && fits[1] >= held ? held : fits[0];
+    (void)on;
+    // The game slower than its rate (its frame gaps averaged over ~30 frames 4% over the interval): one usable count
+    // fewer at once, and no step up for 10 s. The estimate kept 5 at 180 Hz in Mission stage 1 while the game ran at
+    // 27-28 a second (clock 0.90), each frame only a little late (37 ms: under the 50 ms `late` line).
+    static double gap_avg;
+    static uint64_t no_up_until;
+    if (now < settle_until) gap_avg = interval_ms;
+    else if (gap > 0 && gap < interval_ms * 2) gap_avg = gap_avg ? gap_avg + (gap - gap_avg) * 0.03 : gap;
+    if (held > 0 && gap_avg > interval_ms * 1.04) {
+        int a = held - 1;
+        while (ratio && a > 0 && ratio % (a + 1)) a--;
+        held = a, away = 0, gap_avg = interval_ms, no_up_until = now + 10000000000ull;
+        static int said;
+        if (said++ < 20) LOG("[interp] the game's frames late with in-betweens: %d at most for 10 s\n", held);
+    }
+    if (now < no_up_until && allowed > held) allowed = held;
     {   // a change only once it holds: down after 8 frames, up after 60 (each frame's estimate flickered 4/5 at 180 Hz,
         // and every flicker was a frame at half the images: p99 2.6x)
-        static int held = -1, away;
         if (held < 0 || allowed == held) away = 0, held = held < 0 ? allowed : held;
         else if (++away >= (allowed < held ? 8 : 60)) held = allowed, away = 0;
         allowed = held > mids ? mids : held;

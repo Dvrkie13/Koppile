@@ -171,6 +171,7 @@ struct InterpShot;
 int render_interp(NvnTexture *tex, int own, const struct InterpShot *shots, int n, int *slots);
 int render_hold(NvnTexture *tex);             // tex's image into a held copy (-1: none), shown later by render_show
 void render_show(int slot);
+void render_flush(void);   // (render thread) the work recorded so far to the GPU now (a held image due soon)
 double render_wait_ms(void);                  // the render thread's waits for the GPU and the window so far
 void render_texture_written(NvnTexture *tex);   // the CPU wrote its texels (WriteTexels): upload again
 void render_range_written(uint32_t addr, uint32_t size);   // the CPU wrote guest memory (FlushMappedRange): textures there upload again

@@ -2079,6 +2079,72 @@ command list: ~4 us a draw).
 **Not checked tonight:** a ghosting dump sequence (no target passed at 180 to dump), the game clock at the title (no
 timer runs there). Everything else in the table ran with `KOPPILE_GAMECLOCK` (1.000 except where noted).
 
+### True frames, continued: 180 Hz pacing (seventeenth run, 2026-12-17)
+
+Start state: the tree was clean (last night's `gameopts.c` change was already saved as
+`build/tmp/research/typescan_gameopts.diff` and restored); the exe was built before the last commit.
+
+**What changed** (exec.c, interp.c, vk.c, gfx.c):
+- **The budget steps between usable counts only, with hysteresis.** At 180 / 30 only 5, 2 and 1 in-betweens are even;
+  the estimate sat at the 4 / 5 line and every 4 became 2 (images swinging 90 / 180). Now the count is rounded down to
+  one that divides the ratio, made within 85% (GPU) / 80% (render thread) of the interval and kept within 92% / 88%.
+- **The game's own image no longer waits behind the next frame's lists.** A per-image trace (`KOPPILE_TRUE_TRACE=<csv>`:
+  id, content, hand-off ms, screen ms; `build/tmp/tf/tran.py` reads it) showed at 90 a second the hand-offs exactly 2
+  refreshes apart (299 of 299) but the game's own image reaching the screen ~5.5 ms later than its in-betweens (18.5 ms
+  against 13): its present carried everything the render thread had recorded of the next frame meanwhile, and the GPU did
+  that first. Now `render_flush` sends the recorded work as a submission of its own when a held image is due within
+  3 ms (its GPU time added to the game frame's). After: all images the same hand-off-to-screen spread.
+- **A guard for the game's clock.** With 5 in-betweens at 180 Mission stage 1 ran at 27-28 game frames a second
+  (clock 0.900-0.96: the render thread's replays starve the game thread; each frame only ~37 ms, under the 50 ms
+  "late" line). Now when the game's frame gaps average 4% over its interval (not in a level's first 5 s, hitches over 2
+  intervals left out) the budget drops one usable count at once and doesn't step up for 10 s
+  (`[interp] the game's frames late with in-betweens`).
+- Tried and taken back out: hand-offs aligned to the middle of a refresh from the screen's times (no change windowed:
+  the misses there are the compositor's, below).
+
+**Windowed vs exclusive, found with the trace:** windowed, hand-off-to-screen is 12-24 ms and ~11% of images land a
+refresh early / late in compensating pairs, at any hand-off phase: the desktop compositor (DWM), not our pacing. In
+exclusive fullscreen the same route shows 90 a second with 290-297 of 299 gaps exactly 2 refreshes, hand-off-to-screen
+2.6 ms; 180 a second 281-296 of 299 exactly 1.
+
+**Results** (same routes and columns as the sixteenth run's table; rows marked * ran before the clock guard: the
+guard only lowers counts, so those are upper bounds; `-` clock at the title: no timer runs there):
+
+| test | distinct/s | p99 | F7 FPS (real) | clock | vs sixteenth run |
+|---|---|---|---|---|---|
+| t_off | 30.1 | 1.24x | 29/29/29 (30) | - | same: pass |
+| t_i180 | 40.1 | 1.97x | 29/29/60 (30) | - | 61: the guard saw the game late (replays 9.7 ms each), back to 60 at 1.49x at the run's end |
+| t_leg60 * | 60.0 | 1.44x | 60/60/60 (60) | - | same: pass |
+| t_i60m1 * | 47.7 | 2.11x | 40/52/47 (30) | - | ~same: compositor |
+| m_off * | 30.1 | 1.26x | 29 x5 (30) | 1.000 | same: pass |
+| m_i180 | 70.9 | 1.99x | 60/60/60/90/88 (30) | 0.997-1.000 | ~same average; without the guard 111.4 but clock 0.900 |
+| m_i60m1 | 54.2 | 1.73x | 54/54/56/56/56 (30) | 1.000 | 51.2: compositor |
+| m_i120s (simulated) | 81.4 | 2.05x | 60/60/60/120/117 (30) | 0.993-1.007 | 105.7 (without the guard 118.9); can't be even on 180 Hz |
+| m_i144s (simulated) | 50.9 | 1.38x | 60/48/48/48/48 (30) | 1.000 | 58.1; can't be even on 180 Hz |
+| m_leg60 * | 60.1 | 1.37x | 60 x5 (60) | 1.000 | same: pass |
+| m_leg120 * | 117.2 | 1.81x | 114-119 (116-119) | 0.967-0.990 | ~same: 120 isn't even on 180 Hz |
+| m_vs0 | 97.4 | 1.80x | 87-169 (28-30) | 0.993-1.000 | 106.0 at 2.93x, clock 0.984 |
+| m_rs15 | 92.5 | 1.79x | 89-90 (30) | 0.993-1.000 | 70.8 at 1.70x |
+| m_fs1 | 104.0 | 2.31x | 89-175 (29-30) | 0.993-1.000 | 70.9 at 1.58x |
+| m_fs2 | 84.1 | 1.57x | 60/90/90/90/90 (30) | 1.000 | 71.3 at 1.56x |
+| m_fs2m1 * | 60.0 | 1.33x | 60 x5 (30) | 1.000 | 54.0 at 1.48x: **pass** (60 Hz monitor, exclusive) |
+| s_off * | 30.0 | 1.87x | 29 x4 (30) | 0.993-1.000 | same (the game's own hitches) |
+| s_i180 * | 51.9 | 2.43x | 29/60/60/58 (30) | 0.993-1.000 | same |
+| s_leg60 * | 58.1 | 2.47x | 58 x4 (58) | 0.963-0.970 | same: the game can't hold 60 there |
+
+Every run: "shown again" 0 and the hashes found no distinct image equal to the one before (except m_i144s: 1), so the
+F7 number is distinct pictures; it matched the `[true]` count as before.
+
+**Verdict:** 30 and Legacy 60 pass (title, Mission 1); 60 with smoothing passes on the real 60 Hz monitor in exclusive
+fullscreen (now 60.0, p99 1.33x from its first window); windowed on that monitor fails (the compositor runs on the 180 Hz
+screen's clock). **180 with smoothing doesn't pass on this PC:** the render thread can't make 5 replays a game frame
+in Mission stage 1 without slowing the game (clock 0.90), so it holds 2 (90 a second, even: exclusive p99 1.23-1.27x
+in the trace runs) and tries 5 again after a wait. 120 / 144 need a 120 / 144 Hz screen (simulated on 180 they can't
+be even). Legacy 144 / 180 don't exist. Story at 180: 52 (CPU-bound, as before).
+**Next for 180:** cheaper replays (a replay re-walks every command list, ~4 us a draw: record each list's Vulkan
+commands once and re-play them with the blended uniforms only), then 5 fits the budget. No ghosting dump: no 180 run
+held 5 long enough to dump a sequence.
+
 ## M7 prep
 
 ### M7 prep: the engine built on the player's PC (2026-12-14)

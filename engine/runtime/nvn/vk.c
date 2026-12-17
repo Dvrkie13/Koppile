@@ -162,6 +162,7 @@ static void grave_sweep(void) {
     }
 }
 
+static double g_part_ms;   // GPU time of render_flush's submissions since the game's last (added to its frame's)
 // the frame's command buffer, begun on first use (waits for the frame that last used these resources)
 static VkCommandBuffer cmd(void) {
     Frame *f = &fr[cur];
@@ -177,7 +178,9 @@ static VkCommandBuffer cmd(void) {
             if (vkGetQueryPoolResults(V->dev, g_tsq, (uint32_t)(f - fr) * 2, 2, sizeof ts, ts, 8, VK_QUERY_RESULT_64_BIT) == VK_SUCCESS) {
                 double ms = (double)(ts[1] - ts[0]) * V->props.limits.timestampPeriod / 1e6;
                 if (f->kind == 1) interp_replay_gpu(ms), interp_compose_gpu(0);   // (the blit is in the same submission)
+                else if (f->kind == 3) g_part_ms += ms;   // (render_flush: part of the game's frame)
                 else if (f->kind == 0) {
+                    ms += g_part_ms, g_part_ms = 0;
                     g_gpu_ms = ms;
                     g_game_gpu_ms = g_game_gpu_ms < 0 ? ms : g_game_gpu_ms + (ms - g_game_gpu_ms) * 0.1;
                 }
@@ -2573,6 +2576,12 @@ static void submit(int kind) {
     si.commandBufferCount = frame_cbs(f, cbs);
     VKC(vkQueueSubmit(V->queue, 1, &si, f->fence));
     cur = (cur + 1) % FRAMES;
+}
+// (render thread, exec.c) the work recorded so far to the GPU now: a held image is due in a moment, and its present
+// would otherwise carry it all (the next frame's lists recorded meanwhile: the GPU did them first, and the game's own
+// image at 90 a second on 180 Hz reached the screen ~5 ms later than its in-betweens, a refresh late 1 in 7)
+void render_flush(void) {
+    if (fr[cur].open) submit(3);
 }
 static void copy_color(TexBk *from, TexBk *to) {
     VkImageCopy c = {{VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {0, 0, 0}, {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {0, 0, 0},

@@ -93,6 +93,9 @@ static void pw_judge(uint64_t n) {
     PwEnt *e = &g_pwe[n % PW_N], *nx = &g_pwe[(n + 1) % PW_N];
     double period = 1000.0 / g_hz_now;
     if (!t0) t0 = now_ms();
+    static FILE *tr; static int tr_on = -1;   // KOPPILE_TRUE_TRACE=<csv>: id, content, hand-off ms, screen ms (research)
+    if (tr_on < 0) tr_on = getenv("KOPPILE_TRUE_TRACE") && (tr = fopen(getenv("KOPPILE_TRUE_TRACE"), "w")) != NULL;
+    if (tr) fprintf(tr, "%llu,%llu,%.3f,%.3f\n", (unsigned long long)e->id, (unsigned long long)e->content, e->t_sub, e->t);
     w.pres++;
     if (e->t < 0) w.unk++;
     else if (nx->t >= 0 && nx->t - e->t < period * 0.5) w.repl++;

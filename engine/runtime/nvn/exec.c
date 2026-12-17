@@ -93,6 +93,11 @@ static DWORD WINAPI render_main(void *p) {
     (void)p;
     for (;;) {
         uint64_t next = show_due(0);                           // (frame interpolation's held images whose time came)
+        if (next && next < now_ns() + 3000000) {              // (due in 3 ms: what's recorded goes to the GPU first)
+            AcquireSRWLockExclusive(&g_lk);
+            render_flush();
+            ReleaseSRWLockExclusive(&g_lk);
+        }
         AcquireSRWLockExclusive(&g_qlk);
         while (g_done == g_pushed) {
             if (!next) { SleepConditionVariableSRW(&g_qwork, &g_qlk, INFINITE, 0); continue; }
@@ -329,7 +334,7 @@ static bool interp_present(NvnTexture *tex, uint64_t frame, bool blend) {
     g_ratio = whole ? ratio : 0;
     g_image_hz = (int)lround(fmin(hz, game_hz * (want + 1)));   // (before the backoff's cap: the F7's target stays the aim)
     if (want > g_mid_cap) want = g_mid_cap;
-    int allowed = want < 1 ? 0 : interp_gpu_allowed(want, D / 1e6);
+    int allowed = want < 1 ? 0 : interp_gpu_allowed(want, D / 1e6, g_ratio);
     static int said_want = -1, said_allowed = -1;
     if (want != said_want || allowed != said_allowed)
         LOG("[interp] %.2f Hz display, the game at %.0f: %d in-between(s) a frame wanted, %d allowed\n", hz, game_hz, want,

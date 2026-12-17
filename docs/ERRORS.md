@@ -15,8 +15,12 @@ to reproduce - status. Newest at the bottom of each section. Logs and shots stay
 - **Validation warning: a fragment shader writes colour 0 with no colour attachment**
   (`Undefined-Value-ShaderOutputNotConsumed-DynamicRendering`, Story only: depth-only passes) - open, harmless (the write is
   dropped).
-- **Smoothing at 180 Hz doesn't hold 180** (Mission 1 60-90 a second, p99 1.56-1.70x; title 61; Story 52) - see
-  "True frames" in ENGINE_PROGRESS.md for the causes and next steps - open.
+- **Smoothing at 180 Hz doesn't hold 180** (Mission 1 71-104 distinct a second, mostly 90 even; title 40-60; Story 52)
+  - the render thread can't make 5 replays a game frame without slowing the game - see "True frames, continued" in
+  ENGINE_PROGRESS.md - open (next: cheaper replays).
+- **Windowed, ~11% of images reach the screen a refresh early / late in pairs** (180 Hz screen, smoothing on;
+  hand-off-to-screen 12-24 ms) - `KOPPILE_TRUE_TRACE` + `build/tmp/tf/tran.py` on any windowed smoothing run - open, the
+  desktop compositor's (exclusive fullscreen: 2.6 ms, gaps exact).
 - **Story area at 30 (smoothing off): p99 1.85x** (the game's own frames hitch: max 67 ms) - s_off - open, not the
   pacing.
 - **Two IPC commands are stubbed**: `am ICommonStateGetter` command 66 and `prepo:u` command 10200 are answered with
@@ -29,6 +33,15 @@ to reproduce - status. Newest at the bottom of each section. Logs and shots stay
 
 ## Fixed
 
+- **The game's own image reached the screen a refresh after its in-betweens** (smoothing at 90 a second: 18.5 ms
+  hand-off-to-screen against 13; its present carried the next frame's recorded lists, done first by the GPU) - Mission 1,
+  `KOPPILE_TRUE_TRACE` - fixed (render_flush, seventeenth run): all images the same spread; exclusive fullscreen 90 a
+  second p99 1.23x (was 1.56x), 60 Hz monitor exclusive 60.0 (was 54.0).
+- **Smoothing slowed the game** (Mission 1 at 180 with 5 in-betweens: game clock 0.900-0.96; VSync off 0.984) -
+  `KOPPILE_GAMECLOCK=1` - fixed (seventeenth run): the budget drops a count when the game's frame gaps average 4% over its
+  interval; clock 0.993-1.000 in every smoothing run since.
+- **The in-between budget flickered 4 / 5 at 180 Hz** (4 isn't even at 180 / 30, so it became 2: images swinging
+  90 / 180) - fixed (seventeenth run): usable counts only, with hysteresis.
 - **Validation: image layout changes inside a render pass** (`VUID-vkCmdPipelineBarrier-None-09553`, `-09554`,
   `oldLayout-01181`, `srcStageMask-09556`: a texture first made mid-draw got its UNDEFINED -> GENERAL barrier in the
   open pass) - every run with the validation layer - fixed in 657e41f: vk.c records new images'
@@ -46,6 +59,8 @@ to reproduce - status. Newest at the bottom of each section. Logs and shots stay
 
 ## Not a bug
 
+- **A test run in exclusive fullscreen showed 0 distinct images for 150 s** (m_fs2, seventeenth run): the window lost
+  focus at 50 s and the game paused as it should (`[menu] game paused: the window lost focus`); re-run: 84 a second.
 - **The title on a fresh save shows 30 different pictures a second with smoothing on at 180 Hz**: nothing there
   blends (`buffers blended 0/f`; what moves is drawn as UI), so its in-betweens are copies of the frame. The F7 shows
   30 (red against 180), which is the truth.

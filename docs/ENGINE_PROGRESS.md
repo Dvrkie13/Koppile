@@ -3,6 +3,21 @@
 The plan is `docs/settings/KOPPILE_OWN_ENGINE_PLAN.md`; how the engine is built is `docs/ENGINE_ARCH.md`. Newest
 entries at the bottom of each milestone. Numbers are from the player's 1.1.3 exefs (main build ID d467f5ad…).
 
+**Sixteenth run (2026-12-17):** goals A and B done as far as they go tonight; C (the Coming soon rows) not started. Start
+state: the uncommitted `gameopts.c` change was the Text speed research scan (`KOPPILE_TYPESCAN`, half done): saved as
+`build/tmp/research/typescan_gameopts.diff` and the file restored. A: the F7 counter now counts true frames (distinct
+images the screen showed, from VK_KHR_present_id2 + present_wait2, proven by picture hashes; see "True frames" before
+"M7 prep", with the 21-run table). Passes: 30 and Legacy 60 at the title and Mission 1, and 60 with smoothing in exclusive
+fullscreen on the 60 Hz monitor. Fails, with causes found: 180 with smoothing (60-90 a second: the backoff judges on
+hand-off gaps, the budget flips 4 / 5), windowed 60 on the 60 Hz monitor (the compositor drops 1 in 7), and 120 / 144
+(they can't be even on a 180 Hz screen). B: `docs/ERRORS.md` started; fixed: an empty save read as the demo's (transfer
+prompt), the F7 target following the backoff, two validation-layer problems (barriers inside a render pass, point size);
+20 of 20 boots good.
+**Next run: start with** 180 smoothing on Mission 1, the steps in "True frames" (budget steps between usable counts
+5 / 2 / 1 with hysteresis, then the backoff on the screen's numbers: `build/tmp/research/pacing_truejudge_ladder.diff`),
+measured with `build/tmp/tf/tf.ps1 -Name x -Ini i180.ini -Route mission` (local scripts: `matrix.ps1` + `table.py` for the
+table). Then C as asked: Text speed, Faster plucking (their next steps under "Blocked"), Big head mode, Draw distance,
+Ultrawide, Olimar / Louie suits, 2 hours each at most.
 **Fifteenth run (2026-12-16):** Ultrawide probed (stays Coming soon, now under "Blocked" with the cameras found: the
 game rebuilds their aspect every frame from an upstream value, so writing it does nothing). KoppileSetup.exe clean
 install done (see "M7 prep: KoppileSetup.exe on a clean folder": package's own toolchain, 30 minutes, both engines

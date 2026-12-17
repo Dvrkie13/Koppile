@@ -31,7 +31,7 @@ to reproduce - status. Newest at the bottom of each section. Logs and shots stay
 
 - **Validation: image layout changes inside a render pass** (`VUID-vkCmdPipelineBarrier-None-09553`, `-09554`,
   `oldLayout-01181`, `srcStageMask-09556`: a texture first made mid-draw got its UNDEFINED -> GENERAL barrier in the
-  open pass) - every run with the validation layer - fixed in the commit after 3d3d7ed: vk.c records new images'
+  open pass) - every run with the validation layer - fixed in 657e41f: vk.c records new images'
   first barrier in a per-frame init command buffer submitted just before the frame's (re-run: 0 of these).
 - **Validation: point draws whose vertex shader doesn't write PointSize** (`VUID-vkCmdDrawIndexed-primitiveTopology-10748`,
   `VkGraphicsPipelineCreateInfo-topology-08773`: the size was undefined) - fixed in the same commit: the translator

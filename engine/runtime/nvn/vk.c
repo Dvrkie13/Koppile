@@ -526,7 +526,9 @@ static TexBk *make_image(uint32_t nvnfmt, VkFormat vf, uint32_t target, uint32_t
     b->levels = levels ? levels : 1; b->samples = samples > 1 ? samples : 1;
     b->is3d = target == 2;
     b->sc = 1;
-    b->cube = (target == 8 || target == 9) && b->layers % 6 == 0 && b->w == b->h;
+    // (a 2D array of 6 square layers too: the game views one as a cube, an environment map in Mission stage 1, and a
+    // cube view needs this flag; without it the view fell back to 2D and the validation layer flagged every such draw)
+    b->cube = (target == 8 || target == 9 || target == 4) && b->layers % 6 == 0 && b->w == b->h && b->samples == 1;
     VkFormatFeatureFlags ff = fmt_features(vf);
     VkImageUsageFlags usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
     if (ff & VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT) usage |= VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;

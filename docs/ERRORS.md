@@ -6,12 +6,6 @@ to reproduce - status. Newest at the bottom of each section. Logs and shots stay
 
 ## Open
 
-- **Validation: a cube (or 3D) lookup gets a 2D view** (`VUID-vkCmdDrawIndexed-viewType-07752`, Set 1 Binding 32 "t0": the
-  shader's sampler is a cube, the bound texture isn't cube-compatible, so vk.c `view_type` falls back to a 2D view) -
-  title, Mission 1 and Story, every run - `VK_ADD_LAYER_PATH=D:\VulkanSDK\1.4.363.1\Bin` +
-  `VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation` (`build/tmp/tf/val.txt` with `matrix.ps1`) - open: binding the
-  matching dummy instead (vk.c, where `!view` picks `g_dummycube`) would change what those draws show; find the draw
-  first (`KOPPILE_VK_TRACE`, the tex line's type 3 / view type) and compare shots before and after.
 - **Validation warning: a fragment shader writes colour 0 with no colour attachment**
   (`Undefined-Value-ShaderOutputNotConsumed-DynamicRendering`, Story only: depth-only passes) - open, harmless (the write is
   dropped).
@@ -33,6 +27,7 @@ to reproduce - status. Newest at the bottom of each section. Logs and shots stay
 
 ## Fixed
 
+- **Validation: a cube lookup got a 2D view** (`VUID-vkCmdDrawIndexed-viewType-07752`, 20 a run): one texture, a 256x256 2D array of 6 layers (target 4, fmt 0x46, 9 levels) the game views as a cube (an environment map in Mission stage 1); vk.c made only cube targets cube-compatible, so the view fell back to 2D (layer 0 read with cube coordinates) - every run with the validation layer - fixed (seventeenth run): square 6n-layer 2D arrays are made cube-compatible; re-run Mission 1 / title / Story: 0 of these (Story: only the depth-only warning below). Shots before / after at Mission present 4300 both look right (local `captures/cube_*.png`; the route is not frame-exact).
 - **The game's own image reached the screen a refresh after its in-betweens** (smoothing at 90 a second: 18.5 ms
   hand-off-to-screen against 13; its present carried the next frame's recorded lists, done first by the GPU) - Mission 1,
   `KOPPILE_TRUE_TRACE` - fixed (render_flush, seventeenth run): all images the same spread; exclusive fullscreen 90 a

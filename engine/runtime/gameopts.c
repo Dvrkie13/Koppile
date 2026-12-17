@@ -47,6 +47,7 @@ static float size_of(const char *v) {
 }
 static int on(const char *v) { return atoi(v) != 0; }
 // a setting from the menu or the ini; other keys are ignored
+static int g_text;   // Text speed: -1 slow, 0 normal, 1 fast (type_wrap)
 void gameopts_setting(const char *k, const char *v) {
     if (!strcmp(k, "day_length")) { float f = (float)atof(v); g_day = !_stricmp(v, "endless") ? 2000 : f < 1 ? 1 : f > 10 ? 10 : f; }
     else if (!strcmp(k, "walk_speed")) { float f = (float)atof(v); g_walk = f < 1 ? 1 : f > 2 ? 2 : f; }
@@ -68,6 +69,7 @@ void gameopts_setting(const char *k, const char *v) {
     else if (!strcmp(k, "bloom")) g_bloom = on(v);
     else if (!strcmp(k, "squeaky")) g_squeaky = on(v);
     else if (!strcmp(k, "skip_cutscenes")) g_skipcut = on(v);
+    else if (!strcmp(k, "text_speed")) g_text = !strcmp(v, "fast") ? 1 : !strcmp(v, "slow") ? -1 : 0;
     else if (!strcmp(k, "pikmin_limit")) { int n = atoi(v); g_plimit = n < 100 ? 100 : n > 200 ? 200 : n; }   // (250 out crashed: the collision lists, see gameopts_pool)
 }
 // Skip seen cutscenes. The game lets any demo be skipped with + (its DemoSkipFlags set is all ones on every file,
@@ -461,6 +463,25 @@ static void draw_wrap(Cpu *c) {
             if (!(g_hud & HUD[i].bit) && pane_is(p, HUD[i].pane) && pane_is(rd(p + 0x0C), HUD[i].parent)) { g_hidden++; return; }
     g_draw(c);
 }
+// Text speed (Gameplay): the message window's typewriter (main+0x9AD434, reached only through its part's vtable slot
+// main+0x9AD42C): a tick (+0xBC) steps once a call and letter i starts when it equals ceil(start[i]) (+0xD0), its
+// pauses (+0xF4) count calls too, and it ends when the tick passes +0xC0. Fast runs it twice an update, Slow every other
+// update; each letter's pop-in animation plays as before (the layout's).
+static GuestFn g_type;
+static void type_wrap(Cpu *c) {
+    static unsigned n;
+    if (g_text < 0 && (n++ & 1)) return;
+    uint32_t r0 = c->r[0];
+    g_type(c);
+    if (g_text > 0) c->r[0] = r0, g_type(c);
+}
+static void type_hook(void) {
+    if (!g_text || g_type) return;
+    uint32_t f = g_base + 0x9AD42Cu;
+    if (!(g_type = dispatch_lookup(f))) return;
+    dispatch_override(f, type_wrap);
+    LOG("[gameopts] text speed: the message typewriter wrapped (main+0x9AD42C)\n");
+}
 static void hud_hook(void) {
     if (g_hud == 15 || g_draw) return;
     uint32_t f = g_base + 0xFDC708u;
@@ -713,6 +734,7 @@ static DWORD WINAPI opts_thread(void *p) {
         throws_scan();
         kills_hook();
         hud_hook();
+        type_hook();
         data_scan();
         bloom_apply();
         squeaky_apply();
@@ -731,7 +753,7 @@ static DWORD WINAPI opts_thread(void *p) {
 
 static const char *const KEYS[] = {"day_length", "walk_speed", "pikmin_size", "captain_size", "enemy_size",
     "captains_safe", "fast_carry", "immortal_pikmin", "infinite_sprays", "infinite_juice", "low_gravity", "depth_of_field",
-    "giant_fruit", "show_timer", "show_radar", "show_squad", "bloom", "squeaky", "subtitles", "skip_cutscenes", "pikmin_limit"};
+    "giant_fruit", "show_timer", "show_radar", "show_squad", "bloom", "squeaky", "subtitles", "skip_cutscenes", "pikmin_limit", "text_speed"};
 void gameopts_start(uint32_t main_base) {
     g_base = main_base;
     void watch_start(void);   // watch.c (research, KOPPILE_WATCH)

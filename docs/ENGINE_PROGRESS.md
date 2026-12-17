@@ -11,9 +11,10 @@ measurement. C: **Text speed** got a third box with a new research aid, a write 
 breakpoint" before "M7 prep"); it stays Coming soon (under "Blocked": the nineteenth run's "letter objects" were an
 effect pool, the letters are pooled panes animated by the layout, and their start is still not found). Faster plucking
 not tried (no save with sprouts). B: 20 of 20 sandboxed boots good (`boots.ps1 -Count 20 -Tag n20`); no new errors.
-**Next run: start with** Ultrawide with `KOPPILE_WATCH` on a camera's aspect field (Story area, the field after the
-projection: `KOPPILE_GAMEOPTS_PROJ=1` logs its address; the call chain names the code that puts 16/9 back each frame).
-Then Faster plucking (a save with sprouts, made by hand once), Draw distance.
+Ultrawide got 35 minutes: the camera object the fifteenth run wrote is never written or read again (under "Blocked").
+**Next run: start with** Ultrawide from the GPU side: the guest address of the 3D pass's projection uniform, then
+`KOPPILE_WATCH` on it (steps under "Blocked"). Then Faster plucking (a save with sprouts, made by hand once), Draw
+distance. `watch.c` now also logs a failed VirtualProtect.
 **Nineteenth run (2026-12-17):** Start state: tree clean, exe = HEAD (the prompt's `gameopts.c` change didn't exist,
 third night running). A: not re-run (no engine change since the eighteenth run's matrix, validation runs and boots);
 180 with smoothing needs the replay re-architecture written there (record each list's Vulkan commands once, re-bind
@@ -692,6 +693,14 @@ measurements below are right but are about a different draw; kept for the record
   render scale (`TexBk.sc` and `pass.sc` as x / y: 37 sites; the rscale table already has separate x and y), the 2D
   (ui2d) draws kept to a centred 16:9 viewport, and the present at the wider size. The game's own frustum culling
   follows its camera, so it should widen with the aspect once the value is patched at its source.
+  **Twentieth run (35 minutes):** `KOPPILE_WATCH` on that camera (Story route `tf.ps1 -Route story`, the camera at
+  0x314c90a0 with near 1 / far 9999 / aspect at 0x314c90e8; the same address run to run) from 150 s: **no write at all**
+  to its view, projection or fields, and the scan shows them unchanged from ~70 s before arming to the end while the
+  route turns the camera. So that object is a cached, unused camera: the fifteenth run's write did nothing because
+  nothing reads it, not because the game wrote 16/9 back. Next: start from what the GPU gets: find the uniform buffer
+  holding the frame's projection (vk.c's cbuf copy for the main 3D pass: a 4x4 with [1][1] / [0][0] = 16/9 and a -1),
+  note its guest address, `KOPPILE_WATCH` it: the writer's call chain is the code that builds the projection, and its
+  aspect argument comes from upstream there.
 - (Was here:) Pikmin limit, done in the fourteenth run: see "Pikmin limit (fourteenth run)" before "M7 prep".
 - (Before:) nothing was blocked. (The title's idle movie crash found on 2026-12-14 is fixed: see "The title's idle
   movie, and a new game to the first area" under Recomp Achievements.)

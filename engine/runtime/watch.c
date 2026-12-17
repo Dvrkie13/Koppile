@@ -34,7 +34,8 @@ static uint32_t guest_fn_of(uintptr_t rip) {   // the recompiled function holdin
 }
 static void guard(uintptr_t pg, int on) {
     DWORD old;
-    VirtualProtect((void *)pg, 4096, on ? PAGE_READONLY : PAGE_READWRITE, &old);
+    if (!VirtualProtect((void *)pg, 4096, on ? PAGE_READONLY : PAGE_READWRITE, &old) && g_lines < 400)
+        InterlockedIncrement(&g_lines), LOG("[watch] VirtualProtect(%p) failed: %lu\n", (void *)pg, GetLastError());
 }
 static LONG CALLBACK on_exc(EXCEPTION_POINTERS *e) {
     EXCEPTION_RECORD *r = e->ExceptionRecord;

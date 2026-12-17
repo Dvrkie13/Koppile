@@ -207,6 +207,7 @@ uint64_t backend_seq(void) {
 // waiting, 2 timed out (the NVN sync wait results)
 uint64_t g_present_items[2];   // the queue numbers of the last two presents (KOPPILE_WAIT_LOG)
 static double g_gwait_ms[2];   // the game thread's waits for the render thread since the last [pace] line: fences, presents
+double g_gwait_total_ms;      // (all of them: interp.c's game-clock guard)
 static int g_gwait_kind;       // (1 while backend_present waits)
 int backend_wait(uint64_t seq, uint64_t timeout_ns) {
     AcquireSRWLockExclusive(&g_qlk);
@@ -222,7 +223,7 @@ int backend_wait(uint64_t seq, uint64_t timeout_ns) {
         }
         SleepConditionVariableSRW(&g_qdone, &g_qlk, ms, 0);
     }
-    if (w0) g_gwait_ms[g_gwait_kind] += (now_ns() - w0) / 1e6;
+    if (w0) g_gwait_ms[g_gwait_kind] += (now_ns() - w0) / 1e6, g_gwait_total_ms += (now_ns() - w0) / 1e6;
     {   // KOPPILE_WAIT_LOG=<n> (research): the first n waits over 2 ms, with the fence's place among the presents
         static long left = -1;
         if (left < 0) left = getenv("KOPPILE_WAIT_LOG") ? atol(getenv("KOPPILE_WAIT_LOG")) : 0;
@@ -290,7 +291,7 @@ void pace_until(uint64_t at) {
 }
 
 #define MAX_MIDS 5                 // (a 30 fps game on a 180 Hz display: 5 in-betweens)
-static int g_mid_cap = MAX_MIDS, g_win_made, g_ratio;   // g_ratio: display / game when a whole multiple, else 0   // (the pacing's own try/backoff, below; g_win_made: the most in-betweens in its window)
+static int g_mid_cap = MAX_MIDS, g_win_made, g_win_n[MAX_MIDS + 1], g_ratio;   // g_win_n: the window's frames by count made   // g_ratio: display / game when a whole multiple, else 0   // (the pacing's own try/backoff, below; g_win_made: the most in-betweens in its window)
 
 // Present intervals (KOPPILE_INTERP_LOG period): the median and the 99th percentile of the gaps between images handed
 // to the window, the proof of even pacing.
@@ -312,12 +313,12 @@ void pace_note_present(void) {
     float med = gaps[n / 2], p99 = gaps[n * 99 / 100], mx = gaps[n - 1];
     double gfx_true_p99x(void);   // gfx.c: the screen's own gaps in this window (0: unknown)
     double scr = gfx_true_p99x();
-    extern double g_lag_ms, rep_ns, g_extra_ms;
+    extern double g_lag_ms, rep_ns, rep1_ns, g_extra_ms;
     extern int g_lag_n;
     LOG("[pace] %d images in %.1f s: gap median %.2f ms, p99 %.2f ms (%.2fx), max %.2f ms | render thread %.1f ms behind the "
-        "game's presents, a replay %.1f ms, latency a game frame + %.1f ms | the game waited for it %.0f ms (fences) + %.0f ms "
+        "game's presents, a replay %.1f ms (the first %.1f), latency a game frame + %.1f ms | the game waited for it %.0f ms (fences) + %.0f ms "
         "(presents)\n", n + 1, (t - t0) / 1e9, med, p99, med > 0 ? p99 / med : 0, mx, g_lag_n ? g_lag_ms / g_lag_n : 0,
-        rep_ns / 1e6, g_extra_ms, g_gwait_ms[0], g_gwait_ms[1]);
+        rep_ns / 1e6, rep1_ns / 1e6, g_extra_ms, g_gwait_ms[0], g_gwait_ms[1]);
     if (scr > 0) LOG("[pace]   on screen: p99 %.2fx\n", scr);
     g_gwait_ms[0] = g_gwait_ms[1] = 0;
     g_lag_ms = 0, g_lag_n = 0;
@@ -330,11 +331,21 @@ void pace_note_present(void) {
     // A try's first window isn't judged: the budget steps up only after 2 s, so part of it is at the old count, and
     // that step read as uneven (Mission stage 1: 3 tried, 2.08x from the ramp's 16.7 ms gaps, max gap 19 ms, backed
     // off). (Skipping every window where the budget's count changed skipped them all at 144 Hz.)
+    // A try counts from the window in which its count was first made (the game-clock guard can hold the budget at
+    // 2 for a whole window after a try: the next one then mixed 2 and 5, read 2.4x by construction, and backed off).
     static int fresh;
-    if (fresh) fresh = 0, LOG("[pace] a try's first window: not judged\n");
+    int was_fresh = fresh;
+    if (fresh) fresh = g_win_made >= g_mid_cap || fresh >= 3 ? 0 : fresh + 1, LOG("[pace] a try's window, its count still ramping: not judged\n");
     // Uneven only when the screen shows it too (when the driver tells): at 180 Hz with 5 in-betweens in exclusive
     // fullscreen the hand-offs read 2.7x while the screen showed 178 a second at 1.27x (the swapchain's queue takes up
     // hand-off jitter); the reverse (even hand-offs, an uneven screen) is the desktop compositor's, not the pacing's.
+    // At a whole multiple a window whose count changed (the budget or the game-clock guard stepped it down for a while:
+    // 2 and 5 mixed read 2-2.5x by construction) isn't judged: they handle that themselves, and judging it backed 5 off
+    // for 20-40 s more. (At 144 Hz the count moves every frame: judged as before.)
+    int win_all = 0, win_short = 0;   // (one frame planning fewer at a lag spike isn't a change: 10% of them is)
+    for (int i = 1; i <= MAX_MIDS; i++) win_all += g_win_n[i], win_short += i < g_win_made ? g_win_n[i] : 0;
+    if (was_fresh) ;
+    else if (g_ratio && win_short * 10 > win_all) LOG("[pace] the window's count changed (%d of %d frames under %d): not judged\n", win_short, win_all, g_win_made);
     else if (g_win_made > 0 && med > 0 && p99 / med > 1.6 && (scr <= 0 || scr > 1.6) && mx < 50) {   // (a gap over 50 ms: a load or a hitch)
         if (tried) wait_s = wait_s * 2 > 480 ? 480 : wait_s * 2;
         // the window's most, one usable count down (it took the last frame's count: a 5 tried and failed at 180 Hz
@@ -347,13 +358,13 @@ void pace_note_present(void) {
         clean = 0, tried = 1, fresh = 1;
         LOG("[pace] trying %d in-betweens at most\n", g_mid_cap);
     } else tried = 0;
-    g_win_made = 0;
+    g_win_made = 0, memset(g_win_n, 0, sizeof g_win_n);
 }
 
 // Images waiting for their time (frame interpolation): held copies (vk.c render_hold / render_interp), shown in order by
 // the render thread between queue items, so it draws the next frame's lists meanwhile.
-static struct { int slot; uint64_t at; } g_pend[12];
-double g_lag_ms, rep_ns = 5e6, g_extra_ms;   // the render thread reaching a present after the game made it; one replay's time
+static struct { int slot; uint64_t at; } g_pend[16];
+double g_lag_ms, rep_ns = 5e6, rep1_ns = 5e6, g_extra_ms;   // the render thread reaching a present after the game made it; one replay's time
 int g_lag_n;
 static int g_npend;
 static void show_first(void) {
@@ -384,9 +395,9 @@ int pace_due(void) { return g_npend && g_pend[0].at <= now_ns() + 500000; }
 void pace_poll(void) {
     while (g_npend && g_pend[0].at <= now_ns() + 500000) show_first();
 }
-static void pend(int slot, uint64_t at) {   // (g_lk held) 9 waiting at most: vk.c holds 16 images (6 written a frame)
+static void pend(int slot, uint64_t at) {   // (g_lk held) 13 waiting at most (3/4 of a frame of latency at 180: ~11): vk.c holds 20 images (6 written a frame)
     if (slot < 0) return;
-    if (g_npend >= 9) show_first();
+    if (g_npend >= 13) show_first();
     g_pend[g_npend].slot = slot, g_pend[g_npend].at = at, g_npend++;
 }
 // (vk.c render_interp, g_lk held) an in-between is ready: queued at once, so it can go out during the next replay
@@ -439,12 +450,17 @@ static bool interp_present(NvnTexture *tex, uint64_t frame, bool blend) {
         int n = allowed, k = 0;
         bool even = whole;   // in-betweens evenly spaced in the frame (not on the vsync grid below)
         double needE = 0, r = rep_ns * 1.2, look = lag + 1e6;   // (smoothed: a spike makes one image a little late, not gone)
+        // The first in-between costs its own time (it records the cassette: ~4 ms, the others ~0.5), planned as such,
+        // and a whole multiple may take up to 3/4 of a game frame: at 180 Hz with 5 the render thread reaches the
+        // present ~16.6 ms late, so the first slot needs ~17-18 ms, over the half frame (the cap left it ~1 ms short:
+        // the late images were slot 1's, and the odd 1.7-3x window backed 5 off to 2).
+        double r1 = rep1_ns * 1.2, capE = D * 3 / 4;
         if (whole)
             for (; n >= 1; n--) {
                 if (ratio % (n + 1)) continue;
                 needE = 0;
-                for (int m = 1; m <= n; m++) needE = fmax(needE, look + r * m - D * m / (n + 1));
-                if (needE <= D / 2) break;
+                for (int m = 1; m <= n; m++) needE = fmax(needE, look + r1 + r * (m - 1) - D * m / (n + 1));
+                if (needE <= capE) break;
             }
         else   // not a whole multiple: every k-th vsync, k as small as the budget allows (144 Hz: 1, else 2 = 72 a second)
             for (n = 0, k = 1; k * 1e9 / hz < D; k++) {
@@ -452,13 +468,13 @@ static bool interp_present(NvnTexture *tex, uint64_t frame, bool blend) {
                 if (c > allowed) continue;
                 needE = 0;
                 // (the window's first vsync can be right at its start: the m-th is only (m - 1) Pk in)
-                for (int m = 1; m <= c; m++) needE = fmax(needE, look + r * m - k * 1e9 / hz * (m - 1));
+                for (int m = 1; m <= c; m++) needE = fmax(needE, look + r1 + r * (m - 1) - k * 1e9 / hz * (m - 1));
                 if (needE <= D / 2) { n = c; break; }
             }
         if (!whole && n < 1)   // no grid fits the budget (144 Hz needs 2 a frame, the budget allowed 1): spaced evenly,
             for (n = allowed, even = true; n >= 1; n--) {   // each on the vsync after its time (60 a second, not 30)
                 needE = 0;
-                for (int m = 1; m <= n; m++) needE = fmax(needE, look + r * m - D * m / (n + 1));
+                for (int m = 1; m <= n; m++) needE = fmax(needE, look + r1 + r * (m - 1) - D * m / (n + 1));
                 if (needE <= D / 2) break;
             }
         if (n >= 1) {
@@ -490,7 +506,9 @@ static bool interp_present(NvnTexture *tex, uint64_t frame, bool blend) {
         uint64_t t0 = now_ns();
         if (n > 0 && threaded() && render_tape_ok()) present_done_early();
         made = n > 0 ? render_interp(tex, own, shots, n, slots) : 0;
-        if (made) rep_ns += ((double)(now_ns() - t0) / made - rep_ns) * 0.1;
+        extern double g_first_rep_ms;   // vk.c
+        if (made) rep1_ns += (g_first_rep_ms * 1e6 - rep1_ns) * 0.1;
+        if (made > 1) rep_ns += (((double)(now_ns() - t0) - g_first_rep_ms * 1e6) / (made - 1) - rep_ns) * 0.1;
         g_extra_ms = E / 1e6;
         int n0 = whole ? allowed : n;   // (not whole: 4 or 5 a frame at 144 is the grid, not lateness)
         while (whole && n0 > 1 && ratio % (n0 + 1)) n0--;
@@ -501,6 +519,7 @@ static bool interp_present(NvnTexture *tex, uint64_t frame, bool blend) {
     g_own_at = 0;
     interp_note_images(made);
     if (made > g_win_made) g_win_made = made;   // (the most in this [pace] window: the backoff's)
+    if (made > 0 && made <= MAX_MIDS) g_win_n[made]++;
     return true;
 }
 

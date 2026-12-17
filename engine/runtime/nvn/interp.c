@@ -905,7 +905,16 @@ int interp_gpu_allowed(int mids, double interval_ms, int ratio) {
     static uint64_t no_up_until;
     if (now < settle_until) gap_avg = interval_ms;
     else if (gap > 0 && gap < interval_ms * 2) gap_avg = gap_avg ? gap_avg + (gap - gap_avg) * 0.03 : gap;
-    if (held > 0 && gap_avg > interval_ms * 1.04) {
+    // ... and only when the game spent at least half of that lateness waiting for the render thread (the cost in-betweens
+    // put on it): streaming hitches while walking tripped it about once a minute at 180 Hz with the game not waiting, and
+    // each trip was 10 s at 90 a second.
+    static double w_avg, w_prev;
+    extern double g_gwait_total_ms;   // exec.c
+    double dw = g_gwait_total_ms - w_prev;
+    w_prev += dw;
+    if (now < settle_until) w_avg = 0;
+    else if (gap > 0 && gap < interval_ms * 2) w_avg += (dw - w_avg) * 0.03;
+    if (held > 0 && gap_avg > interval_ms * 1.04 && w_avg > (gap_avg - interval_ms) * 0.5) {
         int a = held - 1;
         while (ratio && a > 0 && ratio % (a + 1)) a--;
         held = a, away = 0, gap_avg = interval_ms, no_up_until = now + 10000000000ull;

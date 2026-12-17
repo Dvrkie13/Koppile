@@ -2760,9 +2760,9 @@ static void replay(void) {
     st = st_end;
 }
 // Frame interpolation's images wait in a ring of held copies until their time (exec.c shows them between queue
-// items, so the render thread draws the next frame's lists meanwhile). 16: a frame's own image and up to 5 in-betweens,
-// with up to 9 waiting (exec.c shows the oldest at once rather than reuse one waiting).
-#define HOLDS 16
+// items, so the render thread draws the next frame's lists meanwhile). 20: a frame's own image and up to 5 in-betweens,
+// with up to 13 waiting (exec.c shows the oldest at once rather than reuse one waiting).
+#define HOLDS 20
 static TexBk *g_hold[HOLDS], *g_shown;   // g_shown: the held image render_present shows (render_show)
 static uint64_t g_hold_content[HOLDS], g_shown_content;
 static int g_hold_next;
@@ -2862,6 +2862,7 @@ static void cassette_play(int patch) {
 // n in-betweens of the frame just drawn into tex (shots: each one's t), each into a held copy (slots[m]); own: the
 // frame's own image, held before (render_hold), put back into tex after. The replays draw into the game's own targets,
 // as LAS's do. Returns how many were made.
+double g_first_rep_ms;   // the first in-between's render-thread time (it records the cassette: ~4 ms against ~0.5 for a play)
 int render_interp(NvnTexture *tex, int own, const InterpShot *shots, int n, int *slots) {
     if (!start() || n < 1 || own < 0) return 0;
     TexBk *b = window_bk(tex);
@@ -2871,12 +2872,14 @@ int render_interp(NvnTexture *tex, int own, const InterpShot *shots, int n, int 
         g_cas_ok = 0;
         for (int m = 0; m < n; m++) {
             if (!interp_prepare(shots[m].t)) break;
+            double t0 = m == 0 ? now_ms() : 0;
             if (m == 0 && cassette_on()) {
                 g_cas_ok = cassette_record();
                 if (g_cas_ok) cassette_play(0);
                 else replay();
             } else if (g_cas_ok && g_cas_graves == g_grave_adds) cassette_play(1);
             else replay();
+            if (m == 0) g_first_rep_ms = now_ms() - t0;
             int i = g_hold_next;
             TexBk *h = g_hold[i];
             if (!h || h->w != b->w || h->h != b->h || h->fmt != b->fmt)

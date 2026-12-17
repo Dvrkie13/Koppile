@@ -654,6 +654,15 @@ measurements below are right but are about a different draw; kept for the record
   once, then copy it into sandboxes), turn the wrapper on, find the motion frame step, and scale it while the state
   is Nuku. `build/tmp/research/statenames.py <lo> <hi>` lists every class name getter in a vtable range (2,188 in
   main+0x16D0000..0x1760000).
+  **Twenty-third run (40 minutes):** the Side Story start (day-35 copy, route `50:l+r;56:down;58:a;64:a;...;88:a`,
+  shots at presents 4400-6200) has an Onion and 47 idle Pikmin (Squad 0 / Field 47) but no sprouts. The sprout is an
+  AI action, not only an FSM state: `PikminNinjin` (vtable main+0x16ED9CC, GOT entry main+0x17593A4) is made by
+  main+0xC7D7A4 (`new` 0xA4 bytes, action id 0x34 in r1), called only from main+0xC62F4C, which stores it as the
+  Pikmin's current action (state +0x44, owner back-pointer at +0x48); that is reached from main+0xC62484 when the
+  state's byte +0x10C is set (main+0xC62F4C first checks actor+0x81C and, if set, goes to state 0x1B instead). So a
+  test hook could plant a Pikmin by calling that path for one idle Pikmin, but what the action needs first (its
+  position on the ground, the leaf, the captain's pluck search) wasn't found in the box. Local helpers:
+  `build/tmp/research/blcallers.py` (bl callers), `xref2.py` (also GOT loads), `dis.py`.
 - **Aspect Ultrawide (Display; fifteenth run, 2026-12-16; stays Coming soon).** Found the game's cameras: a research
   scan (`KOPPILE_GAMEOPTS_PROJ=1` with `KOPPILE_GAMEOPTS_LOG=1`, logs every cached perspective matrix, [1][1] / [0][0] =
   16/9 and a -1 at [3][2]) shows each perspective camera keeps its 4x4 projection followed by `near, far, aspect, fovy`
@@ -675,6 +684,13 @@ measurements below are right but are about a different draw; kept for the record
   holding the frame's projection (vk.c's cbuf copy for the main 3D pass: a 4x4 with [1][1] / [0][0] = 16/9 and a -1),
   note its guest address, `KOPPILE_WATCH` it: the writer's call chain is the code that builds the projection, and its
   aspect argument comes from upstream there.
+  **Twenty-third run (25 minutes):** the scan (`KOPPILE_GAMEOPTS_PROJ=1 KOPPILE_GAMEOPTS_LOG=1`) also finds true
+  perspective matrices with fovy 40 (m00 1.5455, m11 2.7475, -1.0002 / -2.0002, near 1), e.g. at 0x4544ea34 and
+  0x454506d4, the same addresses run to run and present from the title on. `KOPPILE_WATCH=4544ea34,40,135000` on the
+  Mission route: **no write in 30 s of play** (`build/tmp/tf/uw6.log`), so it too is a cached matrix, not the
+  gameplay camera's. The scan stops at 24 hits a pass, so it can't list them all. Next: from vk.c, scan the uniform
+  data the main 3D pass's draws actually bind for a 4x4 with a -1 at [2][3] and log its guest address (that is the
+  one the GPU uses), then `KOPPILE_WATCH` it.
 - **Draw distance (Graphics; twenty-first run; stays Coming soon: there is no such distance to change).** The game's
   strings name only these LOD / cull values, each traced to the code that registers it (local
   `build/tmp/research/pstrs.py <lo> <hi>` lists the parameter names a function makes pc-relative): `mLodDist1` /

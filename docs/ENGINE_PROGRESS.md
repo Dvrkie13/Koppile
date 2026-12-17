@@ -3,11 +3,18 @@
 The plan is `docs/settings/KOPPILE_OWN_ENGINE_PLAN.md`; how the engine is built is `docs/ENGINE_ARCH.md`. Newest
 entries at the bottom of each milestone. Numbers are from the player's 1.1.3 exefs (main build ID d467f5ad…).
 
-**Nineteenth run (2026-12-17):** C: Olimar / Louie in Captain suit colors done (see "Olimar and Louie in Captain
-suit colors" before "M7 prep"). A not re-run (no engine change since the eighteenth run's matrix; 180 needs the replay
-re-architecture written there).
-Text speed: 2 more hours, stays Coming soon (under "Blocked": the letters are a pool of objects started one every 2
-box draws; the starter wasn't found by heap scans; next is a write breakpoint on a letter object).
+**Nineteenth run (2026-12-17):** Start state: tree clean, exe = HEAD (the prompt's `gameopts.c` change didn't exist,
+third night running). A: not re-run (no engine change since the eighteenth run's matrix, validation runs and boots);
+180 with smoothing needs the replay re-architecture written there (record each list's Vulkan commands once, re-bind
+blended uniforms by dynamic offset): the profile has no single hotspot. C: **Olimar / Louie in Captain suit colors
+done** (suit textures hashed from the romfs, proven on screen in Olimar's Assignment; see its entry before "M7 prep");
+**Text speed** got its second 2-hour box and stays Coming soon (under "Blocked"). B: one menu glitch fixed (a swatch's
+first step looked like no change), 20 of 20 sandboxed boots good (`boots.ps1 -Count 20 -Tag n19`).
+**Next run: start with** Faster plucking: the day-35 save copy (`build/sandbox/tf_story_base`) has Side Stories
+unlocked and `KOPPILE_INPUT=50:l+r;56:down;58:a;64:a;68:a;72:a;76:a;80:a;84:a;88:a` puts Olimar on the ground in
+Olimar's Assignment at ~present 4400, next to an Onion (a route with Pikmin to pluck may start there; the wrapper is
+in "Blocked"). Then Text speed's write breakpoint, Draw distance, Ultrawide (both under "Blocked" / earlier notes).
+Build with `python -I engine/build.py --gamecode` (without it the exe has no game code).
 **Eighteenth run (2026-12-17):** A only (C not started: A took the night's time box). Start state: tree clean, exe =
 HEAD (the prompt's gameopts.c change didn't exist). Found why 180 with smoothing slowed the game: its fence after each
 present waited for all 5 in-betweens (7.2 s of every 10 s). Now replays run from a copy of the frame's commands (a

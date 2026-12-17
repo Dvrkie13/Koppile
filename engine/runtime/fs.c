@@ -356,8 +356,15 @@ static void fsp_dispatch(IpcCtx *x) {
     case 22: return;                                        // CreateSaveDataFileSystem: the folder is made on open
     case 51: case 53: {                                     // OpenSaveDataFileSystem(ReadOnly)(u8 space, SaveDataAttribute)
         // attribute: program id u64 at 8, user id u128 at 16, system save id u64 at 32, type u8 at 40
-        uint64_t uid0 = ipc_in64(x, 16), uid1 = ipc_in64(x, 24);
+        uint64_t prog = ipc_in64(x, 8), uid0 = ipc_in64(x, 16), uid1 = ipc_in64(x, 24);
         uint32_t type = ipc_in32(x, 40) & 0xFF;
+        // another title's save (the game looks for its demo's, to offer a transfer): none here. Mapped onto our own
+        // folder, an empty save read as a demo save ("Save data from the demo version detected").
+        if (prog && prog != 0x0100F4C009322000ull) {
+            LOG("[fs] OpenSaveDataFileSystem type %u of program %016llx: not found\n", type, (unsigned long long)prog);
+            x->result = 0x7D402u;                           // (TargetNotFound)
+            return;
+        }
         char sub[96];
         snprintf(sub, sizeof sub, "save\\%u_%016llx%016llx", type, (unsigned long long)uid1, (unsigned long long)uid0);
         HostFs *f = hostfs_new(sub);

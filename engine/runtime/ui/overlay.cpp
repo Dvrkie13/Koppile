@@ -31,7 +31,7 @@ int ini_get(const char *key, char *out, size_t n);
 int ini_set(const char *section, const char *key, const char *value);
 extern volatile int g_present_interval;     // nvn/exec.c
 extern volatile int g_pace_hz;              // patch.c: 60, 120 with legacy 120 FPS
-extern volatile int g_image_hz;             // nvn/exec.c: images a second aimed at with frame_mode=interp, else 0
+extern volatile int g_image_hz;             // nvn/exec.c: images a second aimed at with frame_mode=interp (the display), else 0
 extern volatile double g_pace_wait_ms;
 extern volatile uint64_t g_game_frames;      // nvn/exec.c: the game's own frames (smoothing's in-betweens not counted)
 extern volatile int g_true_frames;           // gfx.c: 1 when the screen's own timing is known (present wait)

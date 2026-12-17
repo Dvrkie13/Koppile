@@ -327,8 +327,8 @@ static bool interp_present(NvnTexture *tex, uint64_t frame, bool blend) {
     // a whole multiple: ratio - 1 (120 Hz at 30: 3); otherwise one on every vsync (144 Hz at 30: 4.8 a frame, so 5)
     int want = whole ? ratio - 1 : (int)ceil(hz / game_hz - 1e-6);
     g_ratio = whole ? ratio : 0;
+    g_image_hz = (int)lround(fmin(hz, game_hz * (want + 1)));   // (before the backoff's cap: the F7's target stays the aim)
     if (want > g_mid_cap) want = g_mid_cap;
-    g_image_hz = (int)lround(fmin(hz, game_hz * (want + 1)));
     int allowed = want < 1 ? 0 : interp_gpu_allowed(want, D / 1e6);
     static int said_want = -1, said_allowed = -1;
     if (want != said_want || allowed != said_allowed)

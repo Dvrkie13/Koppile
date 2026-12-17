@@ -9,13 +9,19 @@ to reproduce - status. Newest at the bottom of each section. Logs and shots stay
 - **Validation warning: a fragment shader writes colour 0 with no colour attachment**
   (`Undefined-Value-ShaderOutputNotConsumed-DynamicRendering`, Story only: depth-only passes) - open, harmless (the write is
   dropped).
-- **Smoothing at 180 Hz holds 180 only in some runs** (exclusive / borderless fullscreen: 179 a second at 1.17-1.27x
-  once 5 hold, but in 4 of 7 runs one window reads 2.2-3x on screen and it backs off to 90 for 20-40 s; windowed: the
-  compositor, 2-3x; title 60 and Story ~43, CPU-bound) - m_fs1 / m_fs2 / m_i180 - open: the late images are the game's own
-  and the first in-between (it records the cassette). See "True frames, twenty-first run" in ENGINE_PROGRESS.md.
-- **GPU device lost once** (`[vk] vkQueueSubmit: -4 (frame 384)`, smoothing on the 60 Hz monitor, during the load from
+- **Smoothing at 180 Hz holds 180 only in some runs** (exclusive / borderless fullscreen, Mission 1) - m_fs1 / m_fs2 -
+  open, better (twenty-second run): of 5 runs on the final build 2 held 5 in every measured window (177.6-179.6 a second,
+  screen p99 1.18-1.47x) and 1 more at the end; 1 backed off once on a real 1.65x window, 1 never got past 2 (backoffs on
+  the title and the load slow the ladder: 20 / 40 s waits). Fixed on the way: the first in-between planned at its own
+  cost and up to 3/4 of a frame of latency (slot 1 was ~1 ms short), the pacer judging windows the budget or the
+  game-clock guard had mixed (2 and 5: 2-2.5x by construction), the guard stepping down on streaming hitches the game
+  didn't wait for. Windowed: the compositor, 2-3x. See "True frames, twenty-second run" in ENGINE_PROGRESS.md.
+- **GPU device lost (3 times)** (`[vk] vkQueueSubmit: -4 (frame 384)`, smoothing on the 60 Hz monitor, during the load from
   the title into Mission 1, the matrix's m_i60m1 with the new cassette) - `tf.ps1 -Ini i60m1.ini -Route mission` - open:
   5 re-runs didn't repeat it; the texture-pool fix below came after 2 of them.
+  Twenty-second run's table: **twice more** (xm_i60m1 at frame 6755, xm_i120s at frame 7362, both a few seconds into
+  Mission 1 with 1-3 in-betweens; the game clock stalls first, so the GPU hangs). Twenty-third run: a device lost now
+  logs the driver's fault report (VK_EXT_device_fault: `[gfx] device lost ...` with the faulting address and kind).
 - **Windowed, ~11% of images reach the screen a refresh early / late in pairs** (180 Hz screen, smoothing on;
   hand-off-to-screen 12-24 ms) - `KOPPILE_TRUE_TRACE` + `build/tmp/tf/tran.py` on any windowed smoothing run - open, the
   desktop compositor's (exclusive fullscreen: 2.6 ms, gaps exact).

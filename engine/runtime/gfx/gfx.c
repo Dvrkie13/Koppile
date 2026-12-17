@@ -32,6 +32,7 @@ static struct {
     volatile LONG resized;
     int ok;
     int pw;                        // VK_KHR_present_id2 + present_wait2 on: true frames (below)
+    int fault;                     // VK_EXT_device_fault on: gfx_fault_log() can say what a device lost hit
 } g;
 static volatile LONG64 g_shown;
 static SRWLOCK g_sc_lock = SRWLOCK_INIT;   // (true frames: the waiter's swapchain is not destroyed under it)
@@ -181,6 +182,29 @@ static DWORD WINAPI pw_thread(void *u) {
 #define VKC(x) do { VkResult r_ = (x); if (r_ != VK_SUCCESS) FATAL("[gfx] %s failed: %d\n", #x, (int)r_); } while (0)
 
 const GfxVk *gfx_vk(void) { return g.ok ? &g.vk : NULL; }
+
+void gfx_fault_log(void) {
+    if (!g.fault) { LOG("[gfx] device lost: the driver gives no fault info (no VK_EXT_device_fault)\n"); return; }
+    PFN_vkGetDeviceFaultInfoEXT get = (PFN_vkGetDeviceFaultInfoEXT)vkGetDeviceProcAddr(g.vk.dev, "vkGetDeviceFaultInfoEXT");
+    VkDeviceFaultCountsEXT n = {.sType = VK_STRUCTURE_TYPE_DEVICE_FAULT_COUNTS_EXT};
+    if (!get || get(g.vk.dev, &n, NULL) < 0) { LOG("[gfx] device lost: fault info unavailable\n"); return; }
+    VkDeviceFaultAddressInfoEXT a[16];
+    VkDeviceFaultVendorInfoEXT v[16];
+    if (n.addressInfoCount > 16) n.addressInfoCount = 16;
+    if (n.vendorInfoCount > 16) n.vendorInfoCount = 16;
+    n.vendorBinarySize = 0;
+    VkDeviceFaultInfoEXT fi = {.sType = VK_STRUCTURE_TYPE_DEVICE_FAULT_INFO_EXT, .pAddressInfos = a, .pVendorInfos = v};
+    VkResult r = get(g.vk.dev, &n, &fi);
+    LOG("[gfx] device lost (%d): %s | %u addresses, %u vendor records\n", (int)r, fi.description, n.addressInfoCount, n.vendorInfoCount);
+    static const char *kind[] = {"none", "read invalid", "write invalid", "execute invalid", "instruction pointer unknown",
+                                 "instruction pointer invalid", "instruction pointer fault"};
+    for (uint32_t i = 0; i < n.addressInfoCount; i++)
+        LOG("[gfx]   %s at %#llx (+-%#llx)\n", a[i].addressType < 7 ? kind[a[i].addressType] : "?",
+            (unsigned long long)a[i].reportedAddress, (unsigned long long)a[i].addressPrecision);
+    for (uint32_t i = 0; i < n.vendorInfoCount; i++)
+        LOG("[gfx]   vendor: %s (code %#llx, data %#llx)\n", v[i].description, (unsigned long long)v[i].vendorFaultCode,
+            (unsigned long long)v[i].vendorFaultData);
+}
 
 int ini_get(const char *key, char *out, size_t n);
 static int ini_int(const char *k, int def) { char v[32]; return ini_get(k, v, sizeof v) ? atoi(v) : def; }
@@ -341,14 +365,19 @@ static int vk_init(void) {
     // true frames: present id2 + wait2 when the device, its features and this window's surface all have them
     VkPhysicalDevicePresentWait2FeaturesKHR fw2 = {ST_FEAT_PW2};
     VkPhysicalDevicePresentId2FeaturesKHR fi2 = {ST_FEAT_PID2, &fw2};
-    const char *dext[3] = {VK_KHR_SWAPCHAIN_EXTENSION_NAME, "VK_KHR_present_id2", "VK_KHR_present_wait2"};
+    const char *dext[4] = {VK_KHR_SWAPCHAIN_EXTENSION_NAME, "VK_KHR_present_id2", "VK_KHR_present_wait2"};
+    // a device lost logs what the GPU faulted on (VK_EXT_device_fault), when the driver offers it
+    VkPhysicalDeviceFaultFeaturesEXT ff = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FAULT_FEATURES_EXT};
+    int has_fault = 0;
     {
         VkExtensionProperties de[512];
         uint32_t nde = 512, have = 0;
         if (vkEnumerateDeviceExtensionProperties(g.vk.phys, NULL, &nde, de) < 0) nde = 0;
-        for (uint32_t i = 0; i < nde; i++) have |= !strcmp(de[i].extensionName, dext[1]) | !strcmp(de[i].extensionName, dext[2]) << 1;
+        for (uint32_t i = 0; i < nde; i++) have |= !strcmp(de[i].extensionName, dext[1]) | !strcmp(de[i].extensionName, dext[2]) << 1,
+                                            has_fault |= !strcmp(de[i].extensionName, VK_EXT_DEVICE_FAULT_EXTENSION_NAME);
         if (have == 3 && surface_caps2) f13.pNext = &fi2;
     }
+    if (has_fault) ff.pNext = f2.pNext, f2.pNext = &ff;
     vkGetPhysicalDeviceFeatures2(g.vk.phys, &f2);
     if (f13.pNext && fi2.supported && fw2.supported) {
         VkSurfaceCapabilitiesPresentWait2KHR sw = {ST_SURF_PW2};
@@ -364,9 +393,14 @@ static int vk_init(void) {
     float prio = 1.0f;
     VkDeviceQueueCreateInfo qci = {.sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO, .queueFamilyIndex = g.vk.qfam,
                                    .queueCount = 1, .pQueuePriorities = &prio};
+    uint32_t ndext = g.pw ? 3 : 1;
+    g.fault = has_fault && ff.deviceFault;
+    if (g.fault) dext[ndext++] = VK_EXT_DEVICE_FAULT_EXTENSION_NAME;
+    else if (has_fault) f2.pNext = ff.pNext;
     VkDeviceCreateInfo dci = {.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, .pNext = &f2, .queueCreateInfoCount = 1,
-                              .pQueueCreateInfos = &qci, .enabledExtensionCount = g.pw ? 3 : 1, .ppEnabledExtensionNames = dext};
+                              .pQueueCreateInfos = &qci, .enabledExtensionCount = ndext, .ppEnabledExtensionNames = dext};
     VKC(vkCreateDevice(g.vk.phys, &dci, NULL, &g.vk.dev));
+    LOG("[gfx] device-lost fault info (VK_EXT_device_fault): %s\n", g.fault ? "on" : "not offered");
 #define VKD(n) n = (PFN_##n)vkGetDeviceProcAddr(g.vk.dev, #n);
 #include "vkfn.h"
     vkGetDeviceQueue(g.vk.dev, g.vk.qfam, 0, &g.vk.queue);

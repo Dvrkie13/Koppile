@@ -2409,6 +2409,33 @@ windowed it doesn't pass (the compositor). Story stays CPU-bound (its own lists)
 lists plus the cassette's record share one game frame; recording the cassette while the frame's own lists are walked,
 the same pass, would take the record's ~4 ms off), and the device lost if it shows again.
 
+### True frames, twenty-second run: steadier 180 (written up by the twenty-third run, 2026-12-17)
+
+The twenty-second run committed this (2a7a986) and re-ran the table but ended before writing it here; this is from its
+commit, its ERRORS.md note and its logs (`build/tmp/tf/n22*.log`, `x*.log`, local).
+
+**What changed** (exec.c, interp.c, vk.c):
+- The first in-between is planned at its own cost (it records the cassette: ~3.5 ms against ~2 for the plays), with up
+  to 3/4 of a game frame of latency at a whole multiple (the half-frame cap left slot 1 ~1 ms short); 20 images are held
+  (13 waiting for that latency).
+- The pacer judges only steady windows: a try's window counts once its count was made, and a window whose count the
+  budget or the game-clock guard changed for 10% of its frames isn't judged (2 and 5 mixed read 2-2.5x by construction
+  and had backed 5 off for 20-40 s).
+- The game-clock guard steps down only when the game spent half its lateness waiting for the render thread (streaming
+  hitches had tripped it about once a minute).
+
+**Proof, Mission stage 1 at 180, exclusive / borderless:** of 5 runs on the final build, 2 held 5 in-betweens in every
+measured window (177.6-179.6 a second, screen p99 1.18-1.47x), 1 more by the end; 1 backed off once on a real 1.65x
+window; 1 never got past 2 (backoffs on the title and the load slow the ladder). Clock 1.000.
+
+**The table again** (`matrix22.txt`, rows prefixed x; same routes as the twenty-first run's table): everything that
+passed still passes **except two rows that died with `vkQueueSubmit: -4` (device lost)**: xm_i60m1 (60 Hz monitor,
+windowed) at ~127 s and xm_i120s (simulated 120) at ~130 s, both a few seconds into Mission 1, with 1-3 in-betweens,
+the game clock stalling first (a GPU hang, not a bad call). Their clock column (0.000) is that crash, not pacing.
+Other rows: xm_fs2 142.7 a second (180 x1, 178, then backed off to 90), xm_fs1 121.0, xm_fs2m1 60.1 at 1.32x, xm_leg60
+60.1, xm_leg120 119.0, xt_off / xm_off 30, the Story rows as before (CPU-bound). See the twenty-third run's entry for
+the device lost.
+
 ### Text speed (twenty-second run, 2026-12-17)
 
 **Done: the row is live (Gameplay, Slow / Normal / Fast; `text_speed=slow|normal|fast`).** Found in one more box, from the

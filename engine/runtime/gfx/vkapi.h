@@ -20,6 +20,7 @@ typedef struct {
 } GfxVk;
 
 const GfxVk *gfx_vk(void);  // NULL when there is no window (headless) or no device
+void gfx_fault_log(void);    // after a VK_ERROR_DEVICE_LOST: logs what the GPU faulted on, when the driver says
 
 // Presenting (from the renderer's thread). gfx_acquire: the next swapchain image (-1: none now, e.g. minimised);
 // `sem` is signalled when it may be written. gfx_queue_present: shows it once `wait` is signalled.

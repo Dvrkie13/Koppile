@@ -29,7 +29,7 @@
 
 #define FRAMES 2
 #define RING_SIZE (192ull << 20)
-#define VKC(x) do { VkResult r_ = (x); if (r_ != VK_SUCCESS) FATAL("[vk] %s failed: %d\n", #x, (int)r_); } while (0)
+#define VKC(x) do { VkResult r_ = (x); if (r_ == VK_ERROR_DEVICE_LOST) gfx_fault_log(); if (r_ != VK_SUCCESS) FATAL("[vk] %s failed: %d\n", #x, (int)r_); } while (0)
 
 static const GfxVk *V;
 static int g_state;  // 0 not started, 1 on, -1 off (no window / no compiler)
@@ -3297,6 +3297,7 @@ void render_present(NvnTexture *tex) {
     }
     f->subno = ++g_submits;
     VkResult r = vkQueueSubmit(V->queue, 1, &si, f->fence);
+    if (r == VK_ERROR_DEVICE_LOST) gfx_fault_log();
     if (r != VK_SUCCESS) FATAL("[vk] vkQueueSubmit: %d (frame %llu, %llu draws so far)\n", (int)r, (unsigned long long)g_frame_no, (unsigned long long)g_draws);
     if (idx >= 0) {
         static uint64_t menu;   // (the game paused under the F1 menu: the menu's picture is new each time)

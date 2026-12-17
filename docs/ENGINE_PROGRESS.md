@@ -1981,6 +1981,89 @@ gameopts.c, "Pikmin limit"; the code sites in `patches/pikmin_limit.txt`.
 - `onion.ps1` (local) now nudges in four directions between tries (it only nudged toward the camera and missed the
   beam three runs in a row) and takes `-All` (take out the selected type, A, the next one, twice).
 
+### True frames (sixteenth run, 2026-12-17)
+
+**What counts now.** gfx.c asks the driver when each image reached the screen: VK_KHR_present_id2 + present_wait2
+(this AMD RX 9060 XT driver has only the v2 extensions, no present_id / present_wait v1, no GOOGLE_display_timing; no
+PresentMon on this PC, so no second opinion). Each present gets an id and a content tag (vk.c: the game frame's serial,
++1..5 for its in-betweens); a waiter thread notes each id's screen time. An image whose next one reached the screen
+under half a refresh later was replaced before it was shown. Every 10 s a `[true]` log line: presented, shown, replaced,
+shown again (same content), distinct a second, gap median / p99 / max, hand-off-to-screen latency. With
+`KOPPILE_TRUEFRAMES=1` vk.c also hashes a 480x270 copy of each image (the game's picture, no menu / overlay) and the line
+counts a distinct image whose picture equals the one before: the independent proof. The F7 counter's FPS and lows now
+come from the distinct images' screen times; its target stays the display's rate (it followed the backoff's cap and
+showed green at 60 while aiming for 180); red under 97% of the target. Smoothing's in-betweens that blend nothing
+(`interp_frame_blends() == 0`) carry the frame's own tag, so they don't count.
+
+**Proven:** the hashes found no distinct image equal to the one before in any run below (column "same-picture"), and
+"shown again" is 0: what the counter counts are different pictures. Before the content tag, the title on an empty save
+(the demo prompt) counted 180 for 30 different pictures (1,495 of 1,794 repeats in 10 s). The F7 number matches the
+`[true]` count (its own 1 s window against the 10 s one: e.g. 60 / 60 / 60 against 61.2, 29 against 30.1).
+
+**Results** (`build/tmp/tf/matrix.ps1` + `table.py`, local; each line the last 3-5 windows of 10 s; t_ = the title on a
+saved game, m_ = Mission stage 1 walking with the camera turning, s_ = the Story area from the day-35 save copy walking
+and turning; i = Motion smoothing, leg = Legacy, m1 = the second monitor, 60 Hz; s = `KOPPILE_INTERP_HZ` simulated on
+the 180 Hz screen; vs0 = VSync off, rs15 = render scale 1.5, fs1 / fs2 = borderless / exclusive fullscreen; windowed
+unless fs):
+
+| test | presented/s | distinct/s | replaced | shown again | gap median | p99 | max | same-picture | F7 FPS (real) | target | clock |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| t_off | 30.1 | 30.1 | 0 | 0 | 33.37 | 1.24x | 65.0 | 0 | 29/29/29 (30/30/30) | 30 | - |
+| t_i180 | 61.2 | 61.2 | 0 | 0 | 16.69 | 1.71x | 30.1 | 0 | 60/60/60 (31/30/30) | 180 | - |
+| t_leg60 | 59.9 | 59.9 | 0 | 0 | 16.69 | 1.46x | 28.2 | 0 | 60/59/60 (59/58/59) | 60 | - |
+| t_i60m1 | 60.1 | 49.3 | 322 | 0 | 21.95 | 1.81x | 46.7 | 0 | 49/47/50 (30/31/30) | 60 | - |
+| m_off | 30.1 | 30.1 | 0 | 0 | 33.36 | 1.21x | 43.9 | 0 | 29/29/29/29/29 (30/30/30/30/30) | 30 | 1.000-1.000 |
+| m_i180 | 70.9 | 70.9 | 1 | 0 | 16.68 | 1.68x | 24.9 | 0 | 60/60/60/90/90 (31/30/30/30/30) | 60/90 | 1.000-1.000 |
+| m_i60m1 | 60.1 | 51.2 | 446 | 0 | 17.32 | 1.75x | 32.7 | 0 | 51/51/52/51/52 (30/30/30/30/30) | 60 | 1.000-1.000 |
+| m_i120s | 106.1 | 105.7 | 17 | 0 | 8.01 | 2.17x | 28.3 | 0 | 60/120/118/120/119 (30/30/30/30/30) | 90/120 | 1.000-1.000 |
+| m_i144s | 58.1 | 58.1 | 0 | 0 | 16.72 | 1.40x | 31.5 | 0 | 60/60/60/60/48 (29/30/30/30/30) | 60/90 | 1.000-1.007 |
+| m_leg60 | 60.1 | 60.1 | 0 | 0 | 16.69 | 1.34x | 23.9 | 0 | 60/60/60/60/60 (60/60/60/60/60) | 60 | 1.000-1.000 |
+| m_leg120 | 119.0 | 118.7 | 15 | 0 | 8.70 | 1.87x | 18.0 | 0 | 117/120/120/120/119 (119/118/119/119/119) | 120 | 0.980-0.997 |
+| m_vs0 | 106.7 | 106.0 | 37 | 0 | 11.04 | 2.93x | 22.2 | 0 | 90/91/160/89/90 (30/30/28/30/30) | 90/150/180 | 0.984-1.000 |
+| m_rs15 | 70.9 | 70.8 | 3 | 0 | 16.68 | 1.70x | 24.6 | 0 | 60/60/60/89/90 (29/30/30/30/30) | 60/90 | 1.000-1.000 |
+| m_fs1 | 70.9 | 70.9 | 4 | 0 | 16.87 | 1.58x | 34.3 | 0 | 60/60/60/90/90 (29/30/30/30/30) | 60/90 | 1.000-1.000 |
+| m_fs2 | 71.3 | 71.3 | 0 | 0 | 16.88 | 1.56x | 33.5 | 0 | 60/60/60/90/90 (30/30/30/30/30) | 60/90 | 1.000-1.007 |
+| m_fs2m1 | 54.1 | 54.0 | 4 | 0 | 16.66 | 1.48x | 38.6 | 0 | 29/60/60/60/60 (31/30/30/30/30) | 30/60 | 1.000-1.000 |
+| s_off | 30.0 | 30.0 | 0 | 0 | 33.35 | 1.85x | 67.4 | 0 | 29/29/29/29 (30/30/30/30) | 30 | 0.990-1.000 |
+| s_i180 | 51.9 | 51.9 | 0 | 0 | 16.78 | 2.62x | 69.0 | 0 | 29/60/60/59 (29/30/30/30) | 30/60 | 0.993-1.000 |
+| s_i60m1 | 37.2 | 34.8 | 99 | 0 | 33.25 | 2.09x | 71.1 | 0 | 47/29/29/29 (30/30/31/30) | 30/60 | 0.993-1.000 |
+| s_i120s | 44.6 | 44.6 | 0 | 0 | 24.97 | 2.36x | 66.2 | 0 | 58/61/29/29 (29/30/30/30) | 30/60 | 0.993-1.000 |
+| s_leg60 | 58.0 | 58.0 | 0 | 0 | 16.70 | 2.70x | 47.7 | 0 | 58/58/58/58 (58/57/58/58) | 60 | 0.963-0.970 |
+
+| target | verdict |
+|---|---|
+| 30 (smoothing off) | **pass** at the title and Mission 1 (30.1, p99 1.21-1.24x). Story: 30.0 but p99 1.85x: the game's own frames hitch there (max 67 ms = one frame twice), not the pacing |
+| 60, smoothing, real 60 Hz monitor | **fail windowed**: ~1 image in 7 replaced (51 distinct of 60; the compositor runs on the 180 Hz primary's clock: screen times sit on a 5.5 ms grid). **Exclusive fullscreen on it: 60, p99 1.48x** (m_fs2m1, after its first window) |
+| 60, Legacy | **pass** at the title (59.9, 1.46x) and Mission 1 (60.1, 1.34x). Story: 58.0, clock 0.963-0.970: the game can't hold 60 there (known) |
+| 120, smoothing (simulated) / Legacy 120 | can't be even on this PC: 120 doesn't divide 180, so images alternate 1 and 2 refreshes (p99 1.87-2.17x). Legacy 120: 118.7 distinct, clock 0.980-0.997. Needs a 120 / 240 Hz screen |
+| 144 (simulated) | can't be even on a 180 Hz screen; the backoff took it to 60 |
+| 180, smoothing | **fail**: the pacing backs off to 2 or 1 in-betweens (60-90 a second, p99 1.56-1.70x windowed, borderless, exclusive, render scale 1.5 alike); Story 52, title 61 (see below) |
+| Legacy 144 / 180 | don't exist (Legacy is 60 / 120) |
+| VSync off (180 aim) | 106 distinct, p99 2.93x: fail |
+
+**Why 180 fails, found tonight (not fixed):**
+- The title on a saved game is CPU-bound for smoothing: ~2,100 draws, a replay ~9 ms of render-thread time, so the budget
+  allows 1 in-between (60 a second).
+- Mission 1 can do it: one window showed **178.6 distinct a second, p99 1.37x** with 5 in-betweens (replays ~3-4 ms),
+  but the backoff judges on hand-off gaps, which looked uneven (2.56x) because the swapchain's queue takes up hand-off
+  jitter; and with 1 or 2 in-betweens (60 / 90 a second) the reverse holds: hand-offs 1.18x, screen 1.65-1.9x (an
+  image meant for 2 or 3 refreshes misses one now and then). So judging on the screen's numbers (tried: diff in
+  `build/tmp/research/pacing_truejudge_ladder.diff`) only took it lower (the ladder 0, 1, 2, 5 stopped at 1); going
+  straight to 5 on a try then ran into the render-thread budget flipping 4 / 5 allowed (4 isn't usable at 180 / 30, it
+  falls to 2), so the images swung between 90 and 180. Reverted: the shipped pacing averaged best (Mission ~71).
+- Hand-off-to-screen is at least 12.3 ms windowed (the compositor adds ~2 refreshes), and the spread at 60 a second is
+  8 ms (12.4 to 20.4). Snapping hand-offs to the middle of a refresh (with and without that 12.3 ms phase) was tried on
+  the title and didn't help there (CPU-bound); never tested on Mission 1 at 2 in-betweens.
+
+**Next steps for 180:** (1) the budget: at a whole ratio, step between usable counts only (180 / 30: 5, 2, 1) with
+hysteresis, so 4 / 5 doesn't flicker; (2) then judge the backoff on the screen's numbers (gfx.c's window p99, the diff
+above) and try the full count first; (3) refresh-aligned hand-offs for 1-2 in-betweens (deadline = screen time less the
+shortest hand-off-to-screen time), tested on Mission 1; (4) for the title, cheaper replays (a replay re-walks every
+command list: ~4 us a draw).
+
+**Not checked tonight:** a ghosting dump sequence (no target passed at 180 to dump), the game clock at the title (no
+timer runs there). Everything else in the table ran with `KOPPILE_GAMECLOCK` (1.000 except where noted).
+
 ## M7 prep
 
 ### M7 prep: the engine built on the player's PC (2026-12-14)

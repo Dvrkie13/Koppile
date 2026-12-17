@@ -169,6 +169,7 @@ void render_geo_next(void);   // (render thread) after a game frame and its in-b
 struct InterpShot;
 // frame interpolation: n in-betweens of the frame in tex, each into a held copy (slots); own: its own image, held first
 int render_interp(NvnTexture *tex, int own, const struct InterpShot *shots, int n, int *slots);
+int render_tape_ok(void);                     // the in-betweens can be made from the frame's tape (vk.c)
 int render_hold(NvnTexture *tex);             // tex's image into a held copy (-1: none), shown later by render_show
 void render_show(int slot);
 void render_flush(void);   // (render thread) the work recorded so far to the GPU now (a held image due soon)

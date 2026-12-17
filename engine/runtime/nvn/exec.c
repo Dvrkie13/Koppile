@@ -2,7 +2,9 @@
 // Copyright (c) 2026 Koppile contributors (MIT).
 // M3 step 2's backend: walks the command lists the game submits (following jumps and calls), writes the counters the
 // game reads back (timestamps), and counts what a frame holds. The Vulkan renderer replaces the counting with drawing.
+#include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <windows.h>
 #include "nvn.h"
 #include "interp.h"
@@ -88,6 +90,16 @@ static uint64_t now_ns(void) {
 
 static uint64_t show_due(int all);
 void pace_until(uint64_t at);
+// (render thread) the present being drawn counts as done now, before its in-betweens are made from the frame's tape
+// (vk.c): the game's fence after a present waited for all of them (5 at 180 Hz, ~25 ms: 7 s of every 10 s waiting,
+// the game at 27 a second). Its next frame may now be recorded meanwhile; it is drawn after them, in order.
+static int g_early;
+static void present_done_early(void) {
+    AcquireSRWLockExclusive(&g_qlk);
+    g_done++, g_early = 1;
+    WakeAllConditionVariable(&g_qdone);
+    ReleaseSRWLockExclusive(&g_qlk);
+}
 void pace_note_present(void);
 static DWORD WINAPI render_main(void *p) {
     (void)p;
@@ -113,9 +125,46 @@ static DWORD WINAPI render_main(void *p) {
         if (it.present) run_present(it.tex, it.frame); else run_execute(it.handle);
         g_busy_ns += now_ns() - t0;
         AcquireSRWLockExclusive(&g_qlk);
-        g_done++;                                              // (the slot is free only now: push waits for it)
+        if (g_early) g_early = 0;                              // (a present that counted as done before its in-betweens)
+        else g_done++;                                         // (the slot is free only now: push waits for it)
         WakeAllConditionVariable(&g_qdone);
         ReleaseSRWLockExclusive(&g_qlk);
+    }
+    return 0;
+}
+// KOPPILE_SAMPLE=<file> (research): samples the render thread's instruction pointer every ~0.5 ms while a replay runs,
+// and every 10 s writes "<module> <offset in hex> <count>" lines to <file> (exe offsets resolve with nm)
+static DWORD WINAPI sampler_main(void *th) {
+    const char *path = getenv("KOPPILE_SAMPLE");
+    enum { N = 1 << 16 };
+    static struct { uint64_t pc; uint32_t n; } tab[N];
+    HANDLE timer = CreateWaitableTimerExW(NULL, NULL, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
+    ULONGLONG last = GetTickCount64();
+    for (;;) {
+        LARGE_INTEGER due = {.QuadPart = -5000};
+        SetWaitableTimer(timer, &due, 0, NULL, NULL, FALSE);
+        WaitForSingleObject(timer, INFINITE);
+        if (g_interp_replaying && SuspendThread(th) != (DWORD)-1) {
+            CONTEXT c = {.ContextFlags = CONTEXT_CONTROL};
+            uint64_t pc = GetThreadContext(th, &c) ? c.Rip : 0;
+            ResumeThread(th);
+            for (uint32_t h = (uint32_t)(pc >> 2) * 2654435761u >> 16, k = 0; pc && k < N; h = (h + 1) & (N - 1), k++)
+                if (!tab[h].pc || tab[h].pc == pc) { tab[h].pc = pc, tab[h].n++; break; }
+        }
+        if (GetTickCount64() - last < 10000) continue;
+        last = GetTickCount64();
+        FILE *f = fopen(path, "w");
+        if (!f) continue;
+        for (uint32_t i = 0; i < N; i++) {
+            if (!tab[i].pc) continue;
+            HMODULE m = NULL;
+            char name[MAX_PATH] = "?";
+            if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCSTR)tab[i].pc, &m))
+                GetModuleFileNameA(m, name, sizeof name);
+            const char *b = strrchr(name, '\\');
+            fprintf(f, "%s %llx %u\n", b ? b + 1 : name, (unsigned long long)(tab[i].pc - (uint64_t)(uintptr_t)m), tab[i].n);
+        }
+        fclose(f);
     }
     return 0;
 }
@@ -127,7 +176,9 @@ static int threaded(void) {
         if (pending) {
             const char *e = getenv("KOPPILE_RENDER_THREAD");
             int on = !(e && *e == '0');
-            if (on) CloseHandle(CreateThread(NULL, 0, render_main, NULL, 0, NULL));
+            HANDLE th = on ? CreateThread(NULL, 0, render_main, NULL, 0, NULL) : NULL;
+            if (th && getenv("KOPPILE_SAMPLE")) CloseHandle(CreateThread(NULL, 0, sampler_main, th, 0, NULL));   // (keeps th)
+            else if (th) CloseHandle(th);
             LOG("[nvn] drawing on %s\n", on ? "its own thread" : "the submitting thread (KOPPILE_RENDER_THREAD=0)");
             g_threaded = on;
             InitOnceComplete(&once, 0, NULL);
@@ -154,9 +205,13 @@ uint64_t backend_seq(void) {
 }
 // waits until the render thread has done `seq` items, at most timeout_ns (~0: no limit). 0 already done, 1 done after
 // waiting, 2 timed out (the NVN sync wait results)
+uint64_t g_present_items[2];   // the queue numbers of the last two presents (KOPPILE_WAIT_LOG)
+static double g_gwait_ms[2];   // the game thread's waits for the render thread since the last [pace] line: fences, presents
+static int g_gwait_kind;       // (1 while backend_present waits)
 int backend_wait(uint64_t seq, uint64_t timeout_ns) {
     AcquireSRWLockExclusive(&g_qlk);
     int r = g_done >= seq ? 0 : 1;
+    uint64_t w0 = r ? now_ns() : 0;
     ULONGLONG end = timeout_ns == ~0ull ? 0 : GetTickCount64() + timeout_ns / 1000000;
     while (g_done < seq) {
         DWORD ms = INFINITE;
@@ -166,6 +221,18 @@ int backend_wait(uint64_t seq, uint64_t timeout_ns) {
             ms = (DWORD)(end - t);
         }
         SleepConditionVariableSRW(&g_qdone, &g_qlk, ms, 0);
+    }
+    if (w0) g_gwait_ms[g_gwait_kind] += (now_ns() - w0) / 1e6;
+    {   // KOPPILE_WAIT_LOG=<n> (research): the first n waits over 2 ms, with the fence's place among the presents
+        static long left = -1;
+        if (left < 0) left = getenv("KOPPILE_WAIT_LOG") ? atol(getenv("KOPPILE_WAIT_LOG")) : 0;
+        extern uint64_t g_present_items[2];
+        if (w0 && left > 0 && now_ns() - w0 > 2000000 && g_presents > 3000) {
+            left--;
+            LOG("[wait] %s waited %.1f ms for item %llu (done %llu at the start, pushed %llu; the last presents items %llu, %llu)\n",
+                g_gwait_kind ? "present" : "fence", (now_ns() - w0) / 1e6, (unsigned long long)seq, (unsigned long long)(r ? seq : 0),
+                (unsigned long long)g_pushed, (unsigned long long)g_present_items[1], (unsigned long long)g_present_items[0]);
+        }
     }
     ReleaseSRWLockExclusive(&g_qlk);
     return r;
@@ -223,7 +290,7 @@ void pace_until(uint64_t at) {
 }
 
 #define MAX_MIDS 5                 // (a 30 fps game on a 180 Hz display: 5 in-betweens)
-static int g_mid_cap = MAX_MIDS, g_last_made, g_ratio;   // g_ratio: display / game when a whole multiple, else 0   // (the pacing's own try/backoff, below; in-betweens of the last frame)
+static int g_mid_cap = MAX_MIDS, g_win_made, g_ratio;   // g_ratio: display / game when a whole multiple, else 0   // (the pacing's own try/backoff, below; g_win_made: the most in-betweens in its window)
 
 // Present intervals (KOPPILE_INTERP_LOG period): the median and the 99th percentile of the gaps between images handed
 // to the window, the proof of even pacing.
@@ -246,8 +313,10 @@ void pace_note_present(void) {
     extern double g_lag_ms, rep_ns, g_extra_ms;
     extern int g_lag_n;
     LOG("[pace] %d images in %.1f s: gap median %.2f ms, p99 %.2f ms (%.2fx), max %.2f ms | render thread %.1f ms behind the "
-        "game's presents, a replay %.1f ms, latency a game frame + %.1f ms\n", n + 1, (t - t0) / 1e9, med, p99,
-        med > 0 ? p99 / med : 0, mx, g_lag_n ? g_lag_ms / g_lag_n : 0, rep_ns / 1e6, g_extra_ms);
+        "game's presents, a replay %.1f ms, latency a game frame + %.1f ms | the game waited for it %.0f ms (fences) + %.0f ms "
+        "(presents)\n", n + 1, (t - t0) / 1e9, med, p99, med > 0 ? p99 / med : 0, mx, g_lag_n ? g_lag_ms / g_lag_n : 0,
+        rep_ns / 1e6, g_extra_ms, g_gwait_ms[0], g_gwait_ms[1]);
+    g_gwait_ms[0] = g_gwait_ms[1] = 0;
     g_lag_ms = 0, g_lag_n = 0;
     n = 0, t0 = t;
     // Try/backoff on the pacing itself: a window over 1.6x (images late in clumps: the GPU or the render thread busier
@@ -260,15 +329,19 @@ void pace_note_present(void) {
     // off). (Skipping every window where the budget's count changed skipped them all at 144 Hz.)
     static int fresh;
     if (fresh) fresh = 0, LOG("[pace] a try's first window: not judged\n");
-    else if (g_last_made > 0 && med > 0 && p99 / med > 1.6 && mx < 50) {   // (a gap over 50 ms: a load or a hitch, not them)
+    else if (g_win_made > 0 && med > 0 && p99 / med > 1.6 && mx < 50) {   // (a gap over 50 ms: a load or a hitch, not them)
         if (tried) wait_s = wait_s * 2 > 480 ? 480 : wait_s * 2;
-        g_mid_cap = g_last_made - 1, clean = tried = 0;
-        LOG("[pace] uneven with %d in-betweens: %d at most now, one more tried in %d s\n", g_last_made, g_mid_cap, wait_s);
+        // the window's most, one usable count down (it took the last frame's count: a 5 tried and failed at 180 Hz
+        // dropped to 1, 60 a second, when that frame happened to make 2)
+        g_mid_cap = g_win_made - 1, clean = tried = 0;
+        while (g_mid_cap > 0 && g_ratio && g_ratio % (g_mid_cap + 1)) g_mid_cap--;
+        LOG("[pace] uneven with %d in-betweens: %d at most now, one more tried in %d s\n", g_win_made, g_mid_cap, wait_s);
     } else if (g_mid_cap < MAX_MIDS && (clean += 10) >= wait_s) {
         do g_mid_cap++; while (g_mid_cap < MAX_MIDS && g_ratio && g_ratio % (g_mid_cap + 1));
         clean = 0, tried = 1, fresh = 1;
         LOG("[pace] trying %d in-betweens at most\n", g_mid_cap);
     } else tried = 0;
+    g_win_made = 0;
 }
 
 // Images waiting for their time (frame interpolation): held copies (vk.c render_hold / render_interp), shown in order by
@@ -409,6 +482,7 @@ static bool interp_present(NvnTexture *tex, uint64_t frame, bool blend) {
             n = c;
         }
         uint64_t t0 = now_ns();
+        if (n > 0 && threaded() && render_tape_ok()) present_done_early();
         made = n > 0 ? render_interp(tex, own, shots, n, slots) : 0;
         if (made) rep_ns += ((double)(now_ns() - t0) / made - rep_ns) * 0.1;
         g_extra_ms = E / 1e6;
@@ -420,7 +494,7 @@ static bool interp_present(NvnTexture *tex, uint64_t frame, bool blend) {
     if (own_shown) pend(own, g_own_at ? g_own_at : s + (uint64_t)(D + g_extra_ms * 1e6));
     g_own_at = 0;
     interp_note_images(made);
-    g_last_made = made;
+    if (made > g_win_made) g_win_made = made;   // (the most in this [pace] window: the backoff's)
     return true;
 }
 
@@ -500,7 +574,10 @@ void backend_present(NvnTexture *tex, uint32_t guest_tex, int interval) {
         uint64_t f = ++g_game_frames, t = now_ns();
         interp_stamp(f, t, t);
         uint64_t n = push((Item){.tex = tex, .present = 1, .frame = f});
+        g_present_items[1] = g_present_items[0], g_present_items[0] = n;
+        g_gwait_kind = 1;
         backend_wait(interp_wanted() == INTERP_ON ? prev2 : prev, ~0ull);
+        g_gwait_kind = 0;
         prev2 = prev, prev = n;
     } else run_present(tex, ++g_game_frames);
     // the F1 menu (or the window losing focus) pauses the game: this thread (the game's, presenting) shows the last

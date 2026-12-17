@@ -1159,6 +1159,18 @@ static VkDeviceSize guest_copy(uint64_t addr, uint64_t size, uint64_t pad_to) {
     if (nodd) g_dd_gen++;
     return table_copy(g_dd, g_dd_gen, NULL, addr, size, pad_to);
 }
+// bytes already on the host (gmem_snap's) into the command buffer's ring
+static VkDeviceSize snap_copy(const void *src, uint64_t size, uint64_t pad_to) {
+    void *p;
+    if (pad_to < size) pad_to = size;
+    VkDeviceSize off = ring_alloc(pad_to, 256, &p);
+    if (off == UINT64_MAX) return off;
+    memcpy(p, src, size);
+    if (pad_to > size) memset((uint8_t *)p + size, 0, pad_to - size);
+    g_copy_bytes += pad_to;
+    return off;
+}
+static const void *gmem_snap(uint64_t addr, uint64_t size);
 // vertex data: into the frame's geometry ring (*buf), or the command buffer's ring when that can't be used or is full
 static VkDeviceSize geo_copy(uint64_t addr, uint64_t size, uint64_t pad_to, VkBuffer *buf) {
     if (g_geo_ok) {
@@ -1523,11 +1535,16 @@ static uint64_t g_draws, g_draws_skipped;
 static uint64_t g_skip_why[8];
 enum { SKIP_PROG, SKIP_PASS, SKIP_MEM, SKIP_PIPE, SKIP_TOPO };
 
+static int g_prof = -1;   // KOPPILE_VK_PROFILE=1: time per part of draw(), logged with slow presents
+static double g_prof_ms[10];
+static double now_ms(void);
 static VkDescriptorSet stage_set(Prog *pr, int stage, ShMod *m) {
+    double pt_ = g_prof > 0 ? now_ms() : 0;   // (KOPPILE_VK_PROFILE: slot 8 the set's allocation, 9 its writes)
     VkDescriptorSetAllocateInfo ai = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO, .descriptorPool = fr[cur].dpool,
                                       .descriptorSetCount = 1, .pSetLayouts = &m->dsl};
     VkDescriptorSet set;
     if (vkAllocateDescriptorSets(V->dev, &ai, &set) != VK_SUCCESS) return VK_NULL_HANDLE;
+    if (g_prof > 0) g_prof_ms[8] += now_ms() - pt_;
     const ShaderInfo *si = m->si;
     VkWriteDescriptorSet w[96];
     VkDescriptorBufferInfo bi[24];
@@ -1558,7 +1575,8 @@ static VkDescriptorSet stage_set(Prog *pr, int stage, ShMod *m) {
                 // buffer, and the table holds the copy's ring offset as its address. shortcut: stores land in the copy
                 // and are lost; import the guest heap (LAS Recomp's way) once a shader needs them.
                 if (si->uses_gmem && ga && gs) {
-                    VkDeviceSize o = guest_copy(ga, gs, (gs + 3) & ~3ull);
+                    const void *snap = gmem_snap(ga, gs);
+                    VkDeviceSize o = snap ? snap_copy(snap, gs, (gs + 3) & ~3ull) : guest_copy(ga, gs, (gs + 3) & ~3ull);
                     ga = o == UINT64_MAX ? 0 : o;
                 }
                 uint32_t v[3] = {(uint32_t)ga, (uint32_t)(ga >> 32), (uint32_t)gs};
@@ -1673,7 +1691,9 @@ static VkDescriptorSet stage_set(Prog *pr, int stage, ShMod *m) {
         w[nw++] = (VkWriteDescriptorSet){.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = set, .dstBinding = 18,
                                          .descriptorCount = 1, .descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, .pBufferInfo = &bi[nb++]};
     }
+    if (g_prof > 0) pt_ = now_ms();
     vkUpdateDescriptorSets(V->dev, nw, w, 0, NULL);
+    if (g_prof > 0) g_prof_ms[9] += now_ms() - pt_;
     return set;
 }
 
@@ -1689,9 +1709,6 @@ typedef struct {
 static Dyn g_dyn;
 
 // KOPPILE_VK_PROFILE=1: time per part of draw(), logged with slow presents
-static int g_prof = -1;
-static double g_prof_ms[10];
-static double now_ms(void);
 #define PROF_MARK(i) do { if (g_prof) { double t_ = now_ms(); g_prof_ms[i] += t_ - prof_t; prof_t = t_; } } while (0)
 
 static int g_rt_on;
@@ -2447,6 +2464,73 @@ static void exec_rec(const CmdRec *r) {
 int pace_due(void);   // exec.c
 void pace_poll(void);
 void pace_pend(int slot, uint64_t at);
+// The frame's tape (frame interpolation): every command its lists ran, copied in order as the frame's own walk runs
+// them, so its replays read neither the game's command memory nor its records, which the game rewrites as soon as
+// the frame counts as drawn (exec.c lets it go on before the in-betweens are made: its fence waited for them, ~25 ms
+// at 180 Hz, and the game ran at 27 a second). Over TAPE_MAX: replays walk the lists as before, and the game waits.
+#define TAPE_MAX (96u << 20)
+static uint8_t *g_tape;
+static size_t g_tape_n, g_tape_cap;
+static int g_tape_rec, g_tape_ok;   // recording now (the frame's own walk); the tape holds the whole frame
+static uint32_t *g_tape_lists, g_ntape_lists, g_tape_lists_cap;   // where each list starts
+static void tape_add(const CmdRec *r) {
+    size_t n = (r->size + 7) & ~(size_t)7;
+    if (!g_tape_ok || g_tape_n + n > TAPE_MAX) { g_tape_ok = 0; return; }
+    if (g_tape_n + n > g_tape_cap) {
+        size_t c = g_tape_cap ? g_tape_cap * 2 : (8u << 20);
+        while (c < g_tape_n + n) c *= 2;
+        uint8_t *t = realloc(g_tape, c);
+        if (!t) { g_tape_ok = 0; return; }
+        g_tape = t, g_tape_cap = c;
+    }
+    memcpy(g_tape + g_tape_n, r, r->size);
+    ((CmdRec *)(g_tape + g_tape_n))->size = (uint32_t)n;
+    g_tape_n += n;
+}
+static void tape_list(void) {
+    if (!g_tape_ok) return;
+    if (g_ntape_lists == g_tape_lists_cap) {
+        uint32_t c = g_tape_lists_cap ? g_tape_lists_cap * 2 : 1024, *l = realloc(g_tape_lists, c * sizeof *l);
+        if (!l) { g_tape_ok = 0; return; }
+        g_tape_lists = l, g_tape_lists_cap = c;
+    }
+    g_tape_lists[g_ntape_lists++] = (uint32_t)g_tape_n;
+}
+// (exec.c) the in-betweens can be made from the tape: the frame may count as drawn before them
+int render_tape_ok(void) {
+    static int on = -1;   // KOPPILE_INTERP_TAPE=0: replays walk the game's lists, and the frame counts as drawn after them
+    if (on < 0) { const char *e = getenv("KOPPILE_INTERP_TAPE"); on = !e || atoi(e); }
+    return on && g_tape_ok && g_ntape_lists;
+}
+// Storage that global-memory shaders read (vs_4b773000 in Mission stage 1), as the frame's own draw read it: a replay
+// copies these bytes, not guest memory the game may be writing for the next frame by then
+typedef struct { uint64_t addr, size, off; } GmemSnap;
+static GmemSnap *g_gsnap;
+static uint8_t *g_gsnap_bytes;
+static uint32_t g_ngsnap, g_gsnap_cap;
+static size_t g_gsnap_n, g_gsnap_bcap;
+static const void *gmem_snap(uint64_t addr, uint64_t size) {
+    for (uint32_t i = 0; i < g_ngsnap; i++)
+        if (g_gsnap[i].addr == addr && g_gsnap[i].size >= size) return g_gsnap_bytes + g_gsnap[i].off;
+    if (g_interp_replaying || !g_tape_rec || addr + size > 0x100000000ull) return NULL;
+    if (g_ngsnap == g_gsnap_cap) {
+        uint32_t c = g_gsnap_cap ? g_gsnap_cap * 2 : 64;
+        GmemSnap *s = realloc(g_gsnap, c * sizeof *s);
+        if (!s) return NULL;
+        g_gsnap = s, g_gsnap_cap = c;
+    }
+    if (g_gsnap_n + size > g_gsnap_bcap) {
+        size_t c = g_gsnap_bcap ? g_gsnap_bcap * 2 : (1u << 20);
+        while (c < g_gsnap_n + size) c *= 2;
+        uint8_t *b = realloc(g_gsnap_bytes, c);
+        if (!b) return NULL;
+        g_gsnap_bytes = b, g_gsnap_bcap = c;
+    }
+    memcpy(g_gsnap_bytes + g_gsnap_n, rt_mem + addr, size);
+    g_gsnap[g_ngsnap++] = (GmemSnap){addr, size, g_gsnap_n};
+    g_gsnap_n += (size + 15) & ~(size_t)15;
+    return g_gsnap_bytes + g_gsnap[g_ngsnap - 1].off;
+}
 static void walk(uint32_t at, int depth) {
     for (int n = 0; n < 1 << 22 && at; n++) {
         const CmdRec *r = nvn_rec_at(at);
@@ -2463,6 +2547,7 @@ static void walk(uint32_t at, int depth) {
                 }
             break;
         default:
+            if (g_tape_rec) tape_add(r);
             exec_rec(r);
             // a held image (frame interpolation) due now goes out between draws: a list can take several ms, and
             // checking only between lists left ~1 image in 4 at 120 Hz up to 10 ms late
@@ -2557,8 +2642,11 @@ static __typeof__(st) st_frame_begin;   // the bound state at the frame's first 
 void render_execute(uint32_t handle) {
     if (!start()) return;
     double t0 = now_ms();
-    if (interp_list_submitted(handle)) st_frame_begin = st;
+    if (interp_list_submitted(handle)) st_frame_begin = st, g_tape_n = 0, g_ntape_lists = 0, g_tape_ok = 1, g_ngsnap = 0, g_gsnap_n = 0;
+    g_tape_rec = g_interp_log && !g_interp_replaying;
+    if (g_tape_rec) tape_list();
     walk(handle, 0);
+    g_tape_rec = 0;
     g_walk_ms += now_ms() - t0;
 }
 
@@ -2601,8 +2689,20 @@ static void replay(void) {
     __typeof__(st) st_end = st;
     st = st_frame_begin;
     interp_replay_begin();
+    if (render_tape_ok()) n = g_ntape_lists;   // (the tape: the same commands, in the same order)
     for (uint32_t i = 0; i < n; i++) {
-        walk((uint32_t)h[i], 0);
+        if (!render_tape_ok()) walk((uint32_t)h[i], 0);
+        else
+            for (size_t o = g_tape_lists[i], e = i + 1 < g_ntape_lists ? g_tape_lists[i + 1] : g_tape_n; o < e;) {
+                const CmdRec *r = (const CmdRec *)(g_tape + o);
+                o += r->size;
+                exec_rec(r);
+                if ((r->op == CMD_DRAW_ARRAYS || r->op == CMD_DRAW_ELEMENTS) && pace_due()) {   // (as walk does)
+                    __typeof__(st) keep = st;
+                    pace_poll();
+                    st = keep;
+                }
+            }
         if (pace_due()) {                                      // (an earlier image's time came: out between lists)
             __typeof__(st) keep = st;
             pace_poll();
@@ -2700,8 +2800,8 @@ static void slow_frame_log(void) {
         LOG("[vk]   draw parts (ms): program %.0f, uploads %.0f, pass %.0f, indices %.0f, vertices %.0f, pipeline %.0f, "
             "descriptors %.0f, commands %.0f\n", g_prof_ms[0], g_prof_ms[1], g_prof_ms[2], g_prof_ms[3], g_prof_ms[4],
             g_prof_ms[5], g_prof_ms[6], g_prof_ms[7]);
-    static double prof100[8];
-    for (int i = 0; i < 8; i++) prof100[i] += g_prof_ms[i];
+    static double prof100[10];
+    for (int i = 0; i < 10; i++) prof100[i] += g_prof_ms[i];
     memset(g_prof_ms, 0, sizeof g_prof_ms);
     static double t100, rec100, gpu100, pre100, acq100;        // every 100 presents: the rate, and where the time went
     static uint64_t d100;
@@ -2718,9 +2818,9 @@ static void slow_frame_log(void) {
                 (unsigned long long)((g_draws - d100) / 100));
         if (g_prof > 0)
             LOG("[vk]   draw parts a present (ms): program %.2f, uploads %.2f, pass %.2f, indices %.2f, vertices %.2f, "
-                "pipeline %.2f, descriptors %.2f, commands %.2f; copied a present: %.1f MB (vertices %.1f, indices %.1f)\n",
+                "pipeline %.2f, descriptors %.2f (set allocation %.2f, writes %.2f), commands %.2f; copied a present: %.1f MB (vertices %.1f, indices %.1f)\n",
                 prof100[0] / 100, prof100[1] / 100, prof100[2] / 100, prof100[3] / 100, prof100[4] / 100, prof100[5] / 100,
-                prof100[6] / 100, prof100[7] / 100, g_copy_bytes / 100e6, g_vtx_bytes / 100e6, g_idx_bytes / 100e6);
+                prof100[6] / 100, prof100[8] / 100, prof100[9] / 100, prof100[7] / 100, g_copy_bytes / 100e6, g_vtx_bytes / 100e6, g_idx_bytes / 100e6);
         g_copy_bytes = g_vtx_bytes = g_idx_bytes = 0;
         memset(prof100, 0, sizeof prof100);
         t100 = t; rec100 = gpu100 = pre100 = acq100 = 0; d100 = g_draws;

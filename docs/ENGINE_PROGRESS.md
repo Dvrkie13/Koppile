@@ -3,6 +3,15 @@
 The plan is `docs/settings/KOPPILE_OWN_ENGINE_PLAN.md`; how the engine is built is `docs/ENGINE_ARCH.md`. Newest
 entries at the bottom of each milestone. Numbers are from the player's 1.1.3 exefs (main build ID d467f5ad…).
 
+**Eighteenth run (2026-12-17):** A only (C not started: A took the night's time box). Start state: tree clean, exe =
+HEAD (the prompt's gameopts.c change didn't exist). Found why 180 with smoothing slowed the game: its fence after each
+present waited for all 5 in-betweens (7.2 s of every 10 s). Now replays run from a copy of the frame's commands (a
+tape) and the present counts as done before them: the game's clock stays 1.000 with 5 in-betweens, Mission 1 at 180 up
+from 71 to 111 distinct a second (windows of 135-168), still not even enough to pass; the backoff now falls to 90, not
+60. See "True frames, eighteenth run" before "M7 prep".
+**Next run: start with** C as asked (Text speed, Faster plucking: next steps under "Blocked"; Draw distance, Ultrawide,
+Olimar / Louie suits; 2 hours each). For 180 after that: fewer Vulkan calls per replayed draw (`KOPPILE_SAMPLE` shows
+where the time goes).
 **Seventeenth run (2026-12-17):** A and B worked; C not started. Start state: tree clean (the Text speed scan was
 saved last night). A (see "True frames, continued" before "M7 prep", table there): the budget now steps between usable
 counts with hysteresis; the game's own image no longer waits on the GPU behind the next frame's lists (`render_flush`:
@@ -2155,6 +2164,70 @@ be even). Legacy 144 / 180 don't exist. Story at 180: 52 (CPU-bound, as before).
 **Next for 180:** cheaper replays (a replay re-walks every command list, ~4 us a draw: record each list's Vulkan
 commands once and re-play them with the blended uniforms only), then 5 fits the budget. No ghosting dump: no 180 run
 held 5 long enough to dump a sequence.
+
+### True frames, eighteenth run: the game no longer waits for the in-betweens (2026-12-17)
+
+Start state: tree clean, the exe matched HEAD (the prompt's "uncommitted gameopts.c change" didn't exist: it was the
+sixteenth run's, already saved). Goal A again: 180 with smoothing.
+
+**Found** (two research aids, both off by default): `KOPPILE_SAMPLE=<file>` samples the render thread's instruction
+pointer during replays (exec.c; resolved with nm, local `build/tmp/prof/sym.py`); `KOPPILE_WAIT_LOG=<n>` logs the game
+thread's long waits for the render thread. The `[pace]` line now says how long the game waited (fences / presents).
+- With 5 in-betweens the game thread waited **7.2 s of every 10 s** on a fence (0 with 2). The game presents, does its
+  update, then waits on a fence placed right after that present before recording the next frame; that present's item
+  included all 5 replays (~25 ms), so the game ran at 27 a second (the clock 0.93, the seventeenth run's guard then
+  dropped the count).
+- A replay's CPU: AMD driver 29-33%, our walk of the records 16%, draw 13%, stage_set 10%, waits 8% (slot sleeps, GPU
+  fences); Vulkan's own descriptor calls only 0.26 ms a present (`KOPPILE_VK_PROFILE` now splits allocation / writes).
+
+**What changed** (vk.c, exec.c):
+- **The frame's tape.** As the frame's own lists run, every command is copied in order into a tape (and the storage
+  bytes the one global-memory shader reads, `gmem_snap`); its replays run from the tape, not the game's command memory
+  (the game rewrites its records for the next frame). Over 96 MB, or `KOPPILE_INTERP_TAPE=0`: as before.
+- **The present counts as done before its in-betweens** when the tape holds the frame (`present_done_early`): the
+  game's fence is satisfied, it records its next frame while the in-betweens are made; the render thread draws that
+  frame after them, in order. Safe because the game can't get two frames ahead (its next fence waits for those), its
+  uniforms are double-buffered by frame parity, geometry is copied a game frame at a time, textures are never freed and
+  pools / programs take the replay lock. Known limit: a texture-pool slot the game re-registers in that time, or a
+  CPU texture copy's source rewritten, shows the next frame's texture in an in-between (not seen).
+- **The backoff steps to the next usable count** below the most the window made (it took the last frame's count: a
+  failed try of 5 at 180 dropped to 1 = 60 a second when that frame made 2; now 2 = 90).
+
+**Results** (`build/tmp/tf/matrix.ps1`, same routes and columns as before; 0 "shown again" and 0 repeated pictures in
+every run; F7 FPS matched the `[true]` count):
+
+| test | distinct/s | p99 | F7 FPS (real) | clock | seventeenth run |
+|---|---|---|---|---|---|
+| t_off | 30.0 | 1.23x | 29 x3 (30) | - | 30.1: pass |
+| t_i180 | 59.9 | 2.03x | 60 x3 (30) | - | 40.1 |
+| t_leg60 | 60.0 | 1.44x | 59-60 (59-60) | - | 60.0: pass |
+| t_i60m1 | 51.9 | 1.84x | 48-53 (30) | - | 47.7 (compositor) |
+| m_off | 30.0 | 1.24x | 29 x5 (30) | 1.000 | pass |
+| m_i180 | 110.7 | 2.88x | 90/148/146/90/89 (30) | 1.000 | 70.9 |
+| m_i60m1 | 55.4 | 1.81x | 52-60 (30) | 1.000 | 54.2 (compositor) |
+| m_i120s (simulated) | 80.8 | 2.26x | 60 x3, 116, 115 (30) | 0.997-1.000 | 81.4 |
+| m_i144s (simulated) | 58.1 | 1.49x | 60 x4, 48 (30) | 1.000 | 50.9 |
+| m_leg60 | 60.0 | 1.38x | 60 x5 (60) | 1.000 | pass |
+| m_leg120 | 117.6 | 1.88x | 116-119 (117-120) | 0.960-0.997 | 117.2 (120 isn't even on 180 Hz) |
+| m_vs0 | 109.9 | 2.97x | 88-148 (30) | 1.000-1.007 | 97.4 |
+| m_rs15 | 109.3 | 2.77x | 87-154 (30) | 0.997-1.000 | 92.5 |
+| m_fs1 | 115.6 | 2.96x | 90-165 (30) | 1.000 | 104.0 |
+| m_fs2 | 101.2 | 2.90x | 90 x4, 168 (30) | 1.000 | 84.1 |
+| m_fs2m1 | 60.1 | 1.34x | 60 x5 (30) | 1.000 | 60.0: pass |
+| s_off | 30.0 | 1.85x | 29 x4 (30) | 0.993-1.000 | same (the game's hitches) |
+| s_i180 | 44.6 | 2.61x | 29-60 (30) | 0.993-1.000 | 51.9 (CPU-bound there, as before) |
+| s_i60m1 | 40.1 | 2.42x | 28-48 (30) | 0.993-1.000 | - |
+| s_i120s (simulated) | 51.7 | 2.68x | 29-60 (30) | 0.993-1.000 | - |
+| s_leg60 | 58.1 | 2.47x | 58 x4 (58) | 0.963-0.970 | same |
+
+**Verdict:** still passing: 30, Legacy 60, and 60 on the 60 Hz monitor in exclusive fullscreen. 180 with smoothing
+still doesn't pass, but it now gets there part of the time: with 5 in-betweens Mission 1 shows 135-168 distinct a
+second at clock 1.000 (it was 0.90), so the 10 s windows the try keeps average 110 (was 71). It backs off because
+those images aren't even (p99 2.5-3x): the render thread now runs ~16 ms behind the game's presents, and 5 replays of
+~4.3 ms plus the frame's own lists don't fit a game frame with room left. 120 / 144 still need a real 120 / 144 Hz
+screen; Legacy 144 / 180 don't exist (Legacy is 60 / 120).
+**Next for 180:** fewer Vulkan calls a draw in a replay (the driver is a third of it): descriptor sets kept across
+replays (uniform buffers as dynamic offsets), vertex buffers bound in one call, then 5 should fit.
 
 ## M7 prep
 

@@ -9,9 +9,9 @@ to reproduce - status. Newest at the bottom of each section. Logs and shots stay
 - **Validation warning: a fragment shader writes colour 0 with no colour attachment**
   (`Undefined-Value-ShaderOutputNotConsumed-DynamicRendering`, Story only: depth-only passes) - open, harmless (the write is
   dropped).
-- **Smoothing at 180 Hz doesn't hold 180** (Mission 1 71-104 distinct a second, mostly 90 even; title 40-60; Story 52)
-  - the render thread can't make 5 replays a game frame without slowing the game - see "True frames, continued" in
-  ENGINE_PROGRESS.md - open (next: cheaper replays).
+- **Smoothing at 180 Hz doesn't hold 180** (Mission 1: with 5 in-betweens 135-168 distinct a second but uneven, p99
+  2.5-3x, so it backs off to 90; average 111; title 60; Story 45) - m_i180 - open: the render thread's replays (~4.3 ms
+  each, a third of it the AMD driver). See "True frames, eighteenth run" in ENGINE_PROGRESS.md.
 - **Windowed, ~11% of images reach the screen a refresh early / late in pairs** (180 Hz screen, smoothing on;
   hand-off-to-screen 12-24 ms) - `KOPPILE_TRUE_TRACE` + `build/tmp/tf/tran.py` on any windowed smoothing run - open, the
   desktop compositor's (exclusive fullscreen: 2.6 ms, gaps exact).
@@ -26,6 +26,11 @@ to reproduce - status. Newest at the bottom of each section. Logs and shots stay
   see "True frames" in ENGINE_PROGRESS.md.
 
 ## Fixed
+- **Smoothing at 180 slowed the game** (5 in-betweens: the game's fence after each present waited for all of them,
+  7.2 s of every 10 s; clock 0.93) - Mission 1, `KOPPILE_WAIT_LOG` - fixed (eighteenth run): replays from the frame's
+  tape, the present done before them; 0 ms waited, clock 1.000.
+- **The pacing backoff fell to 1 in-between (60 a second) after a failed try of 5 at 180** (it took the last frame's
+  count, not the window's) - fixed (eighteenth run): now 2 (90 a second, even).
 
 - **Validation: a cube lookup got a 2D view** (`VUID-vkCmdDrawIndexed-viewType-07752`, 20 a run): one texture, a 256x256 2D array of 6 layers (target 4, fmt 0x46, 9 levels) the game views as a cube (an environment map in Mission stage 1); vk.c made only cube targets cube-compatible, so the view fell back to 2D (layer 0 read with cube coordinates) - every run with the validation layer - fixed (seventeenth run): square 6n-layer 2D arrays are made cube-compatible; re-run Mission 1 / title / Story: 0 of these (Story: only the depth-only warning below). Shots before / after at Mission present 4300 both look right (local `captures/cube_*.png`; the route is not frame-exact).
 - **The game's own image reached the screen a refresh after its in-betweens** (smoothing at 90 a second: 18.5 ms

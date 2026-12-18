@@ -3,6 +3,26 @@
 The plan is `docs/settings/KOPPILE_OWN_ENGINE_PLAN.md`; how the engine is built is `docs/ENGINE_ARCH.md`. Newest
 entries at the bottom of each milestone. Numbers are from the player's 1.1.3 exefs (main build ID d467f5ad…).
 
+**Twenty-fourth run (2026-12-17):** Start state: tree clean (only the owner's untracked prompt / tool files), exe =
+HEAD's engine code. The prompt's A description (111 a second, no command reuse) predated the cassette, so A went to the
+pacer's decisions. **A: 180 with smoothing now holds in exclusive / borderless** (8 of 8 runs since the load rule at
+177.6-179.2 a second, clock 1.000, F7 = `[true]`, a 24-image dump with no ghosting; p99 under 1.5x in every window in
+4 of 8, the rest with one 1.6-2x window): the game's own hitches aren't judged, a borderline window needs a second, a
+load resets the ladder and settles 2 windows, the clock guard averages ~100 frames. Full table re-run: nothing that
+passed fails, borderless 180 now passes (see "True frames, twenty-fourth run" before "M7 prep"). B: **Aspect Ultrawide
+un-greyed** (sead's projection rebuild wrapped, the image stretched; proven in a 21:9 window; limits in ERRORS.md).
+Faster plucking not tried (no time box left after the device lost; plan below). C: **the windowed device lost
+located**: GPU breadcrumbs (VK_AMD_buffer_marker) show the hang inside a cassette play, 3 of 3 (details and next test
+in ERRORS.md); rate 1 in 8 windowed title runs, hashing ruled out. 20 of 20 sandboxed boots on a filled sandbox
+(`boots.ps1 -Tag n24` + `n24r`; the first 3 on an empty sandbox waited at the first-boot save prompt, as expected).
+Validation layer with smoothing at 180 (`val24.ps1`): title 0 messages, Mission 1 0, Story only the known depth-only
+warning (10 times).
+**Next run: start with** the device lost: in `cassette_play`, wait for the previous play's submission before the next
+play's patch copy (`submission_done(g_cas.subno)`), then `build/tmp/tf/dl.ps1 -Tag x -Count 24` (windowed title, 90 s
+each; ~3 losts expected before the fix); if that cures it, find the cheaper real fix (the barrier between plays in
+different command buffers). Then Faster plucking: no save has sprouts; a new game starts in Charlie's tundra and the
+first pluck is the next captain's tutorial (the Onion plants a seed), so a screenshot-driven new-game route
+(`build/tmp/tsrun.ps1`'s `ach_new` sandbox) past Charlie's section is the most direct way to a sprout.
 **Twenty-third run (2026-12-17):** Start state: HEAD had the twenty-second run's 180 work and Text speed, but that
 run ended before writing up its 180 work and table (only `docs/ERRORS.md` was changed, uncommitted): written up from
 its commit and logs ("True frames, twenty-second run" before "M7 prep") and committed with ERRORS.md. Its table had **two

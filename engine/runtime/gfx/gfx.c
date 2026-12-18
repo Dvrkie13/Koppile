@@ -365,16 +365,17 @@ static int vk_init(void) {
     // true frames: present id2 + wait2 when the device, its features and this window's surface all have them
     VkPhysicalDevicePresentWait2FeaturesKHR fw2 = {ST_FEAT_PW2};
     VkPhysicalDevicePresentId2FeaturesKHR fi2 = {ST_FEAT_PID2, &fw2};
-    const char *dext[4] = {VK_KHR_SWAPCHAIN_EXTENSION_NAME, "VK_KHR_present_id2", "VK_KHR_present_wait2"};
+    const char *dext[5] = {VK_KHR_SWAPCHAIN_EXTENSION_NAME, "VK_KHR_present_id2", "VK_KHR_present_wait2"};
     // a device lost logs what the GPU faulted on (VK_EXT_device_fault), when the driver offers it
     VkPhysicalDeviceFaultFeaturesEXT ff = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FAULT_FEATURES_EXT};
-    int has_fault = 0;
+    int has_fault = 0, has_marker = 0;
     {
         VkExtensionProperties de[512];
         uint32_t nde = 512, have = 0;
         if (vkEnumerateDeviceExtensionProperties(g.vk.phys, NULL, &nde, de) < 0) nde = 0;
         for (uint32_t i = 0; i < nde; i++) have |= !strcmp(de[i].extensionName, dext[1]) | !strcmp(de[i].extensionName, dext[2]) << 1,
-                                            has_fault |= !strcmp(de[i].extensionName, VK_EXT_DEVICE_FAULT_EXTENSION_NAME);
+                                            has_fault |= !strcmp(de[i].extensionName, VK_EXT_DEVICE_FAULT_EXTENSION_NAME),
+                                            has_marker |= !strcmp(de[i].extensionName, VK_AMD_BUFFER_MARKER_EXTENSION_NAME);
         if (have == 3 && surface_caps2) f13.pNext = &fi2;
     }
     if (has_fault) ff.pNext = f2.pNext, f2.pNext = &ff;
@@ -397,10 +398,13 @@ static int vk_init(void) {
     g.fault = has_fault && ff.deviceFault;
     if (g.fault) dext[ndext++] = VK_EXT_DEVICE_FAULT_EXTENSION_NAME;
     else if (has_fault) f2.pNext = ff.pNext;
+    // GPU breadcrumbs for a device lost (vk.c marks_*): where the GPU had got to, when the fault report names nothing
+    if ((g.vk.marker = has_marker)) dext[ndext++] = VK_AMD_BUFFER_MARKER_EXTENSION_NAME;
     VkDeviceCreateInfo dci = {.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, .pNext = &f2, .queueCreateInfoCount = 1,
                               .pQueueCreateInfos = &qci, .enabledExtensionCount = ndext, .ppEnabledExtensionNames = dext};
     VKC(vkCreateDevice(g.vk.phys, &dci, NULL, &g.vk.dev));
-    LOG("[gfx] device-lost fault info (VK_EXT_device_fault): %s\n", g.fault ? "on" : "not offered");
+    LOG("[gfx] device-lost fault info (VK_EXT_device_fault): %s, breadcrumbs (VK_AMD_buffer_marker): %s\n",
+        g.fault ? "on" : "not offered", g.vk.marker ? "on" : "not offered");
 #define VKD(n) n = (PFN_##n)vkGetDeviceProcAddr(g.vk.dev, #n);
 #include "vkfn.h"
     vkGetDeviceQueue(g.vk.dev, g.vk.qfam, 0, &g.vk.queue);

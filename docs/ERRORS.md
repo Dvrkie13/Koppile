@@ -25,9 +25,21 @@ to reproduce - status. Newest at the bottom of each section. Logs and shots stay
   Twenty-fourth run's table: **twice more**, ym_i180 (frame 5469, the Mission menus, a 2.8 s game frame first) and
   ym_i144s (frame 2343, the title, 1 in-between); the fault report is empty (`0 addresses, 0 vendor records`: the AMD
   driver names nothing). **Every device lost so far was windowed with smoothing on** (m_i60m1, xm_i60m1, xm_i120s,
-  ym_i180, ym_i144s); none in this run's 17 exclusive / borderless runs at 180 nor any earlier one. Next: repeat
-  windowed title runs (`tf.ps1 -Ini i180.ini`, 60 s) to get a rate, then halve: true-frame hashing / present-wait off,
-  1 in-between fixed, smoothing off.
+  ym_i180, ym_i144s); none in this run's 17 exclusive / borderless runs at 180 nor any earlier one. **Rate: windowed
+  title at 180 with smoothing, no input, 90 s: 1 of 8 runs, and 2 of 16 with the true-frame picture hashing off**
+  (`build/tmp/tf/dl.ps1`, local; `dla_*` / `dlb_*`), so the hashing isn't it, and it needs no play: the title's 1-2
+  in-betweens are enough. Added: GPU breadcrumbs (VK_AMD_buffer_marker, vk.c `mark`): a device lost now logs the last
+  marks the GPU reached and finished (frame start, each pass, cassette play, present, frame end).
+  **Where it hangs (3 of 3 with breadcrumbs, `dlc_5`, `dlc_8`, `dld_1`): inside a cassette play** (the GPU finished
+  everything before `cassette play N` and never reached `cassette played N`), each time a play that **starts its own
+  command buffer** (`frame N`, then at once `cassette play N`: a later in-between of frame N, patched with
+  `vkCmdCopyBuffer` into the cassette's ring, then `vkCmdExecuteCommands`), with an earlier play of the same frame just
+  before in the previous buffer. Ruled out: the true-frame hashing (2 of 16 with it off) and re-recording the cassette
+  while a play was still unsubmitted (a guard for that, kept, never fired in those runs). Next: what in the cassette can
+  wait or fault only when two of its plays are in flight at once (SIMULTANEOUS_USE; its ring patched between plays:
+  is the copy's barrier against the previous play's reads enough across command buffers? the timestamp query or
+  anything else written inside it; textures freed since it was recorded). A cheap test: make each play wait for the
+  previous play's submission (`submission_done(g_cas.subno)` in `cassette_play`) and see if the rate goes to 0.
 - **Windowed, ~11% of images reach the screen a refresh early / late in pairs** (180 Hz screen, smoothing on;
   hand-off-to-screen 12-24 ms) - `KOPPILE_TRUE_TRACE` + `build/tmp/tf/tran.py` on any windowed smoothing run - open, the
   desktop compositor's (exclusive fullscreen: 2.6 ms, gaps exact).

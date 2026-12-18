@@ -17,6 +17,7 @@ typedef struct {
     VkDevice dev;
     VkQueue queue;
     uint32_t qfam;
+    int marker;   // VK_AMD_buffer_marker enabled (vk.c's breadcrumbs for a device lost)
 } GfxVk;
 
 const GfxVk *gfx_vk(void);  // NULL when there is no window (headless) or no device

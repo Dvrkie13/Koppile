@@ -29,7 +29,8 @@
 
 #define FRAMES 2
 #define RING_SIZE (192ull << 20)
-#define VKC(x) do { VkResult r_ = (x); if (r_ == VK_ERROR_DEVICE_LOST) gfx_fault_log(); if (r_ != VK_SUCCESS) FATAL("[vk] %s failed: %d\n", #x, (int)r_); } while (0)
+static void device_lost_log(void);
+#define VKC(x) do { VkResult r_ = (x); if (r_ == VK_ERROR_DEVICE_LOST) device_lost_log(); if (r_ != VK_SUCCESS) FATAL("[vk] %s failed: %d\n", #x, (int)r_); } while (0)
 
 static const GfxVk *V;
 static int g_state;  // 0 not started, 1 on, -1 off (no window / no compiler)
@@ -69,6 +70,37 @@ static void make_buffer(Ring *r, VkDeviceSize size, VkBufferUsageFlags usage) {
     VKC(vkMapMemory(V->dev, r->mem, 0, VK_WHOLE_SIZE, 0, (void **)&r->ptr));
     r->size = size;
     r->used = 0;
+}
+
+// GPU breadcrumbs (VK_AMD_buffer_marker, when gfx.c enabled it): each mark writes its number at the top of the pipe into
+// word 0 (the GPU got there) and at the bottom into word 1 (everything before it finished); a ring keeps what each
+// number was. After a device lost, the marks after word 1's are where the GPU hung (the AMD driver's fault report
+// names nothing: "0 addresses, 0 vendor records"). Marks go only into the frames' primary command buffers, whose
+// recording order is the GPU's order.
+static PFN_vkCmdWriteBufferMarkerAMD g_mk_fn;
+static Ring g_mk;
+static uint32_t g_mk_seq;
+static struct { const char *what; uint64_t a; } g_mk_ring[4096];
+static void mark(VkCommandBuffer cb, const char *what, uint64_t a) {
+    if (!g_mk_fn) return;
+    uint32_t s = ++g_mk_seq;
+    g_mk_ring[s & 4095].what = what, g_mk_ring[s & 4095].a = a;
+    g_mk_fn(cb, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, g_mk.buf, 0, s);
+    g_mk_fn(cb, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, g_mk.buf, 4, s);
+}
+static void marks_start(void) {
+    if (!V->marker || !(g_mk_fn = (PFN_vkCmdWriteBufferMarkerAMD)vkGetDeviceProcAddr(V->dev, "vkCmdWriteBufferMarkerAMD"))) return;
+    make_buffer(&g_mk, 256, VK_BUFFER_USAGE_TRANSFER_DST_BIT);
+    memset(g_mk.ptr, 0, 8);
+}
+static void device_lost_log(void) {
+    gfx_fault_log();
+    if (!g_mk_fn) return;
+    uint32_t got = ((volatile uint32_t *)g_mk.ptr)[0], done = ((volatile uint32_t *)g_mk.ptr)[1];
+    LOG("[vk] device lost: the GPU reached mark %u, finished everything before mark %u (last recorded %u)\n", got, done, g_mk_seq);
+    for (uint32_t s = done > 3 ? done - 3 : 1; s <= got + 3 && s <= g_mk_seq && s + 4096 > g_mk_seq; s++)
+        LOG("[vk]   mark %u%s: %s %llu\n", s, s == done ? " (finished)" : s > done && s <= got ? " (running)" : "",
+            g_mk_ring[s & 4095].what ? g_mk_ring[s & 4095].what : "?", (unsigned long long)g_mk_ring[s & 4095].a);
 }
 
 // ================================================================== frames
@@ -207,6 +239,7 @@ static VkCommandBuffer frame_cmd(void) {
         VkCommandBufferBeginInfo bi = {.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
                                        .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
         VKC(vkBeginCommandBuffer(f->cmd, &bi));
+        mark(f->cmd, "frame", g_frame_no);
         if (g_tsq) {
             vkCmdResetQueryPool(f->cmd, g_tsq, (uint32_t)(f - fr) * 2, 2);
             vkCmdWriteTimestamp(f->cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, g_tsq, (uint32_t)(f - fr) * 2);
@@ -1102,6 +1135,7 @@ static int pass_begin(void) {
     VkRenderingInfo ri = {.sType = VK_STRUCTURE_TYPE_RENDERING_INFO, .renderArea = {{0, 0}, {w, h}}, .layerCount = 1,
                           .colorAttachmentCount = (uint32_t)st.ncolor, .pColorAttachments = ca,
                           .pDepthAttachment = da.imageView ? &da : NULL, .pStencilAttachment = sa.imageView ? &sa : NULL};
+    if (!g_cas_rec) mark(cmd(), "pass", g_passes);
     vkCmdBeginRendering(cmd(), &ri);
     pass.active = 1;
     g_passes++;
@@ -2612,6 +2646,7 @@ static int start(void) {
     if (g_state) return g_state > 0;
     g_state = -1;
     V = gfx_vk();
+    if (V) marks_start();
     if (!V) return 0;
     if (!vkshader_init()) return 0;
     texpack_init();
@@ -2826,7 +2861,14 @@ static int cassette_on(void) {
 }
 // the replay for the frame's first in-between, recorded into the cassette (0: it failed; nothing of it is used)
 static int cassette_record(void) {
-    submission_done(g_cas.subno);                              // (its last play is done: its ring and sets are free)
+    // its last play done (its ring and sets free). Not submitted yet (in the open frame's commands): resetting it would
+    // leave that play pointing at re-recorded commands, so this frame's in-betweens replay the plain way instead. (Not
+    // the windowed device lost: that hangs inside a play too, but this never fired in those runs; see ERRORS.md.)
+    if (!submission_done(g_cas.subno)) {
+        static long n;
+        if (!(n++ & 63)) LOG("[vk] the cassette's last play isn't submitted yet: this frame replays without it (%ld times)\n", n);
+        return 0;
+    }
     VKC(vkResetCommandBuffer(g_cas.cmd, 0));
     VKC(vkResetDescriptorPool(V->dev, g_cas.dpool, 0));
     g_cas.ring.used = 0, g_npatch = 0, g_cas_bad = 0;
@@ -2875,7 +2917,9 @@ static void cassette_play(int patch) {
             barrier_all();
         }
     }
+    mark(cb, "cassette play", g_frame_no);
     vkCmdExecuteCommands(cb, 1, &g_cas.cmd);
+    mark(cb, "cassette played", g_frame_no);
     g_dyn_ok = 0;
     g_cas.subno = g_submits + 1;                               // (render_interp submits this command buffer next)
     if (patch) interp_replay_end();
@@ -3251,6 +3295,10 @@ void render_present(NvnTexture *tex) {
     g_acquire_ms += now_ms() - ta0;
     g_wait_total_ms += now_ms() - ta0;
     if (idx >= 0) {
+        mark(cb, "present", g_frame_no);
+        if (g_mk_fn && g_frame_no == 3000)   // (once a run: the breadcrumbs work, the GPU a few marks behind)
+            LOG("[vk] breadcrumbs at frame 3000: recorded %u, the GPU reached %u, finished %u\n", g_mk_seq,
+                ((volatile uint32_t *)g_mk.ptr)[0], ((volatile uint32_t *)g_mk.ptr)[1]);
         image_barrier(tg.image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
         VkClearColorValue black = {{0, 0, 0, 1}};
         VkImageSubresourceRange rng = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
@@ -3313,6 +3361,7 @@ void render_present(NvnTexture *tex) {
         pend[cur].bgr = b->fmt == VK_FORMAT_B8G8R8A8_UNORM || b->fmt == VK_FORMAT_B8G8R8A8_SRGB;
     }
     if (g_tsq) vkCmdWriteTimestamp(cb, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, g_tsq, (uint32_t)cur * 2 + 1), f->timed = 1;
+    mark(cb, "frame end", g_frame_no);
     VKC(vkEndCommandBuffer(cb));
     f->open = 0;
     f->kind = g_frame_kind;
@@ -3327,7 +3376,7 @@ void render_present(NvnTexture *tex) {
     }
     f->subno = ++g_submits;
     VkResult r = vkQueueSubmit(V->queue, 1, &si, f->fence);
-    if (r == VK_ERROR_DEVICE_LOST) gfx_fault_log();
+    if (r == VK_ERROR_DEVICE_LOST) device_lost_log();
     if (r != VK_SUCCESS) FATAL("[vk] vkQueueSubmit: %d (frame %llu, %llu draws so far)\n", (int)r, (unsigned long long)g_frame_no, (unsigned long long)g_draws);
     if (idx >= 0) {
         static uint64_t menu;   // (the game paused under the F1 menu: the menu's picture is new each time)

@@ -154,8 +154,9 @@ static const Row DISPLAY_ROWS[] = {
         "Native (match monitor)|1280 x 720|1600 x 900|1920 x 1080|2560 x 1440|3840 x 2160",
         "native|1280x720|1600x900|1920x1080|2560x1440|3840x2160"),
     Sel("Monitor", "Display", "monitor", "0", NULL, NULL),   // (options from gfx_monitors)
-    Off(Seg("Aspect ratio", "Display", "aspect", "16:9", "16:9|Stretch|Ultrawide", "16:9|stretch|ultrawide",
-            "16:9 = the game's own shape with black bars, stretch = fills the window"), 4),
+    Seg("Aspect ratio", "Display", "aspect", "16:9", "16:9|Stretch|Ultrawide", "16:9|stretch|ultrawide",
+        "16:9 = the game's own shape with black bars, stretch = fills the window, ultrawide = a window wider than 16:9 "
+        "shows more at the sides (the HUD stays in the middle)"),
     Sld("Brightness", "Display", "brightness", "50", 0, 100, 1, NULL, "0 to 100, 50 = as the game made it"),
     Head("Frame rate"),
     // read once at start (interp.c, patch.c): the tab's note says so

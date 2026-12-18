@@ -482,6 +482,37 @@ static void type_hook(void) {
     dispatch_override(f, type_wrap);
     LOG("[gameopts] text speed: the message typewriter wrapped (main+0x9AD42C)\n");
 }
+// Ultrawide (Display > Aspect ratio): sead's PerspectiveProjection rebuilds its cached matrix (vtable +0x30,
+// main+0x10E6E3C, reached only through it) from near +0x94, far +0x98, tan(fovy/2) +0xA8 and aspect +0xAC, when its
+// dirty byte +4 is set (getDeviceProjectionMatrix main+0x10E6770). Every 16:9 one, 3D and layout, is rebuilt at the
+// window's aspect and the field put back (other readers keep 16:9); vk.c stretches the image over the window, so the
+// HUD keeps its size in the middle 16:9 and the 3D shows more at the sides. On a change, each one seen is made dirty.
+float render_wide_aspect(void);   // vk.c: the window's width / height with Ultrawide on and a window wider than 16:9, else 0
+static GuestFn g_proj;
+static uint32_t g_projs[512];
+static volatile long g_nproj, g_widened;
+static void proj_wrap(Cpu *c) {
+    uint32_t p = c->r[0];
+    float a = ok(p, 0xB0) ? rf(p + 0xAC) : 0, want = render_wide_aspect();
+    if (fabsf(a - 16.f / 9) > 1e-3f) { g_proj(c); return; }
+    long i = 0;
+    for (; i < g_nproj && g_projs[i] != p; i++) {}
+    if (i == g_nproj && i < 512) g_projs[i] = p, g_nproj = i + 1;
+    if (!want) { g_proj(c); return; }
+    wf(p + 0xAC, want), g_proj(c), wf(p + 0xAC, a), g_widened++;
+}
+static void uw_apply(void) {
+    static float was;
+    if (!g_proj && (g_proj = dispatch_lookup(g_base + 0x10E6E3Cu))) {
+        dispatch_override(g_base + 0x10E6E3Cu, proj_wrap);
+        LOG("[gameopts] perspective rebuild wrapped (main+0x10E6E3C)\n");
+    }
+    float w = render_wide_aspect();
+    if (w == was) return;
+    was = w;
+    for (long i = 0; i < g_nproj; i++) if (ok(g_projs[i], 0xB0)) rt_mem[g_projs[i] + 4] = 1;
+    LOG("[gameopts] aspect %g: %ld perspective projections rebuilt\n", w ? w : 16.f / 9, g_nproj);
+}
 static void hud_hook(void) {
     if (g_hud == 15 || g_draw) return;
     uint32_t f = g_base + 0xFDC708u;
@@ -735,6 +766,7 @@ static DWORD WINAPI opts_thread(void *p) {
         kills_hook();
         hud_hook();
         type_hook();
+        uw_apply();
         data_scan();
         bloom_apply();
         squeaky_apply();
@@ -782,6 +814,7 @@ void gameopts_report(void) {
     extern volatile long g_sq_frames;
     if (g_hud != 15) LOG("[gameopts] HUD parts shown %x, %ld pane draws skipped\n", g_hud, g_hidden);
     if (g_skipcut) LOG("[gameopts] skip seen cutscenes: %ld skipped\n", g_skips);
+    if (g_widened) LOG("[gameopts] ultrawide: %ld of %ld perspective projections' rebuilds widened\n", g_widened, g_nproj);
     if (g_squeaky) LOG("[gameopts] squeaky voices: archive %08x, %ld voice frames pitched up\n", g_warc, g_sq_frames);
     for (int i = 0; i < g_nother; i++)
         LOG("[gameopts] other movers: class main+%#x x%d, scale %g\n", g_other[i].vt - g_base, g_other[i].n, g_other[i].scale);

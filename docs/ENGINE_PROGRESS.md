@@ -679,57 +679,6 @@ measurements below are right but are about a different draw; kept for the record
   test hook could plant a Pikmin by calling that path for one idle Pikmin, but what the action needs first (its
   position on the ground, the leaf, the captain's pluck search) wasn't found in the box. Local helpers:
   `build/tmp/research/blcallers.py` (bl callers), `xref2.py` (also GOT loads), `dis.py`.
-- **Aspect Ultrawide (Display; fifteenth run, 2026-12-16; stays Coming soon).** Found the game's cameras: a research
-  scan (`KOPPILE_GAMEOPTS_PROJ=1` with `KOPPILE_GAMEOPTS_LOG=1`, logs every cached perspective matrix, [1][1] / [0][0] =
-  16/9 and a -1 at [3][2]) shows each perspective camera keeps its 4x4 projection followed by `near, far, aspect, fovy`
-  (Story area: 1, 9999, 1.7778, 0.565; other cameras fovy 40 / 20 degrees). The eleventh run's 16/9 probe missed them
-  because `KOPPILE_GAMEOPTS_HASH` stops at 40 hits (all particle records). Writing 21/9 into those aspect fields every
-  50 ms (a temporary aspect_apply in gameopts.c, taken back out) changes nothing on screen (F3 shots at presents
-  4300 / 4500 identical to 16:9, local `build/tmp/uw/`): the game puts 16/9 back every frame and builds the matrix from
-  a value passed in, not from the field. Next: find the code that stores that aspect (a host write-guard on the field's
-  page with a vectored handler mapping the faulting host code to its guest function, or the callers of the camera's
-  set-projection function, which take the aspect in s-registers); patch the value there. Then vk.c needs non-uniform
-  render scale (`TexBk.sc` and `pass.sc` as x / y: 37 sites; the rscale table already has separate x and y), the 2D
-  (ui2d) draws kept to a centred 16:9 viewport, and the present at the wider size. The game's own frustum culling
-  follows its camera, so it should widen with the aspect once the value is patched at its source.
-  **Twentieth run (35 minutes):** `KOPPILE_WATCH` on that camera (Story route `tf.ps1 -Route story`, the camera at
-  0x314c90a0 with near 1 / far 9999 / aspect at 0x314c90e8; the same address run to run) from 150 s: **no write at all**
-  to its view, projection or fields, and the scan shows them unchanged from ~70 s before arming to the end while the
-  route turns the camera. So that object is a cached, unused camera: the fifteenth run's write did nothing because
-  nothing reads it, not because the game wrote 16/9 back. Next: start from what the GPU gets: find the uniform buffer
-  holding the frame's projection (vk.c's cbuf copy for the main 3D pass: a 4x4 with [1][1] / [0][0] = 16/9 and a -1),
-  note its guest address, `KOPPILE_WATCH` it: the writer's call chain is the code that builds the projection, and its
-  aspect argument comes from upstream there.
-  **Twenty-third run (25 minutes):** the scan (`KOPPILE_GAMEOPTS_PROJ=1 KOPPILE_GAMEOPTS_LOG=1`) also finds true
-  perspective matrices with fovy 40 (m00 1.5455, m11 2.7475, -1.0002 / -2.0002, near 1), e.g. at 0x4544ea34 and
-  0x454506d4, the same addresses run to run and present from the title on. `KOPPILE_WATCH=4544ea34,40,135000` on the
-  Mission route: **no write in 30 s of play** (`build/tmp/tf/uw6.log`), so it too is a cached matrix, not the
-  gameplay camera's. The scan stops at 24 hits a pass, so it can't list them all. Next: from vk.c, scan the uniform
-  data the main 3D pass's draws actually bind for a 4x4 with a -1 at [2][3] and log its guest address (that is the
-  one the GPU uses), then `KOPPILE_WATCH` it.
-  **Done the same run (`KOPPILE_UBO_PROJ=1`, vk.c, research, off by default):** the 3D draws' vertex uniform
-  buffer slot 5 holds that same fovy-40 projection at +0x40 (and a projection-derived matrix at +0x80), per-draw copies
-  from the title on. So the projection is computed once and cached, which is why nothing rewrites it.
-  **Proof that the cache is the source:** `KOPPILE_UW_TEST=2.3333` (gameopts.c, research: with the scan on, writes
-  m00 = m11 / 2.3333 into each 16:9 perspective it finds every 10 s) on the Mission route, shot at present 4300 against
-  the same run without it (local `build/tmp/uw_cmp.png`): the 3D picture is squeezed horizontally with more of the
-  scene on each side, and **the HUD (timer, squad box, spray, captain icon) moves toward the centre with it**: the
-  layouts use the same cached cameras. Shown on a 21:9 screen, that is the wanted picture (HUD in the middle 16:9).
-  Not done, all needed before the row can un-grey: patch the aspect where the cameras are made (the function that
-  fills the cache, found by `KOPPILE_WATCH` on 0x4544ea34 from start, before the title makes it) instead of the 10 s
-  scan (it reaches only 24 matrices a pass); the render targets and present at the wider size (non-uniform render
-  scale: `TexBk.sc` / `pass.sc` as x / y, 37 sites in vk.c); check that edge objects aren't culled (the game's frustum
-  test may read the camera's own aspect field: the fifteenth run's `near, far, aspect, fovy`).
-  **The patch point (same run):** `KOPPILE_WATCH=4544ea34,40,1500` on the title route: the cache is written once at
-  ~2.9 s by main+0x10E69A4, called from main+0x10E6770. These are sead's `Projection` (vtable main+0x1745074 for the
-  perspective one): main+0x10E6770 is getDeviceProjectionMatrix (if byte +4 is set, vtable +0x30 rebuilds the matrix
-  at +8; if byte +5, vtable +0x34 = main+0x10E69A4 makes the device matrix at +0x48 from it with the posture at +0x88;
-  returns +0x48). The rebuild, **main+0x10E6E3C, reads near +0x94, far +0x98, tan(fovy/2) +0xA8, aspect +0xAC** and
-  offsets +0xB0 / +0xB4. So the fifteenth run's aspect write did nothing for two reasons: that camera was unused, and
-  nothing set the dirty byte +4. The setting: a `dispatch_override` wrapper on main+0x10E6E3C (as Text speed's) that,
-  when +0xAC is 16/9, calls through with it at the wanted aspect and puts it back (other readers keep 16/9), so every
-  perspective camera, 3D and layout, widens the moment it rebuilds; on a change at run time, set byte +4 of each one
-  seen. Then the wider targets / present above.
 - **Draw distance (Graphics; twenty-first run; stays Coming soon: there is no such distance to change).** The game's
   strings name only these LOD / cull values, each traced to the code that registers it (local
   `build/tmp/research/pstrs.py <lo> <hi>` lists the parameter names a function makes pc-relative): `mLodDist1` /
@@ -740,6 +689,8 @@ measurements below are right but are about a different draw; kept for the record
   fog is per light set. So there is no far clip or LOD distance for the world: the frustum decides what is drawn, and
   pushing fog out is not draw distance. The row stays Coming soon; only a wider frustum (Ultrawide's work) would draw
   more.
+- (Was here:) Aspect Ultrawide, done in the twenty-fourth run: see "Aspect Ultrawide (twenty-fourth run)" before
+  "M7 prep" (the research notes are in git history, `git show f5aa76f:docs/ENGINE_PROGRESS.md`).
 - (Was here:) Text speed, done in the twenty-second run after four boxes: see "Text speed (twenty-second run)" before
   "M7 prep" (the earlier findings are in git history, `git show 684ac81:docs/ENGINE_PROGRESS.md`).
 - (Was here:) Pikmin limit, done in the fourteenth run: see "Pikmin limit (fourteenth run)" before "M7 prep".
@@ -2516,6 +2467,36 @@ twentieth run's lead (the letters are pooled panes animated by the layout):
 30): Normal a letter every 94 / 109 ms (median 94), **Fast median 47 ms** (31-79: two letters some frames), **Slow
 median 203 ms** (187-219). Not checked: a screenshot of the box mid-typing at Fast (the timing is the proof), and
 other message windows than the opening's (the same part class draws them).
+
+### Aspect Ultrawide (twenty-fourth run, 2026-12-17)
+
+**Done: the Ultrawide choice of Display > Aspect ratio is live (`aspect=ultrawide`).** From the twenty-third run's
+patch point:
+- gameopts.c `proj_wrap`: `dispatch_override` on sead `PerspectiveProjection`'s rebuild (vtable +0x30, main+0x10E6E3C;
+  no `bl` reaches it, so the override sees every call). When the projection's aspect (+0xAC) is 16:9 and Ultrawide is
+  on with a window wider than 16:9, the rebuild runs with the window's aspect there and the field is put back
+  afterwards (other readers keep 16:9). On a change of setting or window shape, `uw_apply` sets the dirty byte +4 of
+  each projection seen (getDeviceProjectionMatrix main+0x10E6770 checks it through vtable +0x3C, rebuilds into +8 and
+  then sets +5 so the device matrix follows).
+- vk.c `render_wide_aspect` (the window's width / height when Ultrawide is on and the window is wider than 16:9, else
+  0) and the present stretching the game's image over the window then, as `stretch` does. The layouts (HUD, menus)
+  use the same perspective cameras, so they narrow by the same amount and the stretch gives them back their shape:
+  they stay in the middle 16:9.
+- The classic build reads `aspect=ultrawide` as 16:9 (only `stretch` means anything there), so the shared ini is safe.
+
+**Proof** (`build/tmp/tf/uw.ini`: a 1680x720 window, 21:9; `uw169.ini` the same window at 16:9; Mission route, shot at
+present 4300; local `captures/screenshot_20261217_190536.png` / `_190821.png`): with Ultrawide the 3D picture fills the
+window with more of the stage at each side (a Bulborb at the left edge that the 16:9 shot doesn't have), objects keep
+their shape (the mushrooms, the captain), and the HUD (timer, sun meter, spray, squad / field, captain icon) sits at
+the same pixels as in the 16:9 shot. The log: `[gameopts] aspect 2.33333: 1 perspective projections rebuilt`, then
+~30 widened rebuilds a second (one camera is rebuilt every frame) of 4-6 projections. Title, Mission menu, stage list
+and the stage's loading card shot too (`_191011` .. `_191112`): the title's 3D background fills the window with the
+menu in the middle. Nothing at the screen edges popped out (the game culls with its camera's frustum, which is built
+from the widened matrix).
+**Known limits** (in ERRORS.md): the image keeps the game's 16:9 size and is stretched, so it is softer across by the
+widening (1.31x at 21:9; non-uniform render scale would fix it: `TexBk.sc` / `pass.sc` as x / y); in the Mission menus
+the planet's cloud layer ends in a grey square past the 16:9 edge, and the loading card's dimming covers only the middle
+16:9. Not tried: a real 21:9 monitor in fullscreen (the window test is the same path), 32:9, smoothing with Ultrawide.
 
 ## M7 prep
 

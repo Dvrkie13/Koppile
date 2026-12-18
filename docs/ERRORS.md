@@ -35,6 +35,12 @@ to reproduce - status. Newest at the bottom of each section. Logs and shots stay
   compositor runs at the primary's 180 Hz) - title / Mission 1 on `monitor=1` - `build/tmp/tf` run `t_mon1` - open,
   see "True frames" in ENGINE_PROGRESS.md.
 
+- **Ultrawide: the Mission menus' planet ends in a grey square past the 16:9 edge, and a stage's loading card dims only
+  the middle 16:9** (things the game never showed outside 16:9) - `aspect=ultrawide` in a 21:9 window, Mission menu /
+  stage list / loading card - `tf.ps1 -Ini uw.ini -Route mission` - open, cosmetic (menus only; play is right).
+- **Ultrawide is softer across** (the game's 16:9 image is stretched over the wider window: 1.31x at 21:9) - open, a
+  `shortcut:` in vk.c `render_wide_aspect` (non-uniform render scale would fix it).
+
 ## Fixed
 - **Texture-pool slots rewritten while a replay read the pool** (bursts of ~20 consecutive slots at the load from the
   title into Mission 1, every run; an in-between could show the next frame's texture) - a temporary detector in

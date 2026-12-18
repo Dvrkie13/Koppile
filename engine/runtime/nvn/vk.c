@@ -978,7 +978,7 @@ static void state_defaults(void) {
 // tap reaches 1/sc as far; scaling the offsets needs integer scales; upgrade if a scaled blur looks too sharp.
 static float g_rs = 1, g_shadow_sc = 1;
 static int g_rs_window;
-static uint32_t g_win_h = 720;
+static uint32_t g_win_h = 720, g_win_w = 1280;
 static float rs_now(void) {
     if (!g_rs_window) return g_rs;
     float s = (float)g_win_h / 720.0f;
@@ -2998,12 +2998,20 @@ static void dump_write(const Ring *r, uint64_t no, uint32_t w, uint32_t h, int b
 // as the game made it; the old build's keys) and [Graphics] aa (off / fxaa), read again when the F1 menu changes one
 int ini_get(const char *key, char *out, size_t n);
 static volatile LONG g_disp_dirty = 1;
-static int g_stretch, g_bright = 50, g_fxaa;
+static int g_stretch, g_uw, g_bright = 50, g_fxaa;
 void render_display_changed(void) { g_disp_dirty = 1; }
+// Ultrawide: the window's width / height when it is on and the window is wider than 16:9 (gameopts.c widens the game's
+// perspective projections to it), else 0. shortcut: the image keeps the game's 16:9 size and is stretched, so it is
+// that much softer across; upgrade with non-uniform render scale (TexBk.sc / pass.sc as x / y) if it shows.
+float render_wide_aspect(void) {
+    float a = g_win_h ? (float)g_win_w / g_win_h : 0;
+    return g_uw && a > 16.f / 9 + .01f ? a : 0;
+}
 static void display_settings(void) {
     if (!InterlockedExchange(&g_disp_dirty, 0)) return;
     char v[32];
     g_stretch = ini_get("aspect", v, sizeof v) && !_stricmp(v, "stretch");
+    g_uw = ini_get("aspect", v, sizeof v) && !_stricmp(v, "ultrawide");
     g_bright = ini_get("brightness", v, sizeof v) ? atoi(v) : 50;
     g_bright = g_bright < 0 ? 0 : g_bright > 100 ? 100 : g_bright;
     int was = g_fxaa;
@@ -3238,7 +3246,7 @@ void render_present(NvnTexture *tex) {
     GfxTarget tg;
     double ta0 = now_ms();
     int idx = gfx_acquire(f->acquired, &tg), shot = 0, shot_ui = 0;
-    if (idx >= 0 && tg.height) g_win_h = tg.height;
+    if (idx >= 0 && tg.height) g_win_h = tg.height, g_win_w = tg.width;
     GfxTarget shot_tg = {0};
     g_acquire_ms += now_ms() - ta0;
     g_wait_total_ms += now_ms() - ta0;
@@ -3251,7 +3259,8 @@ void render_present(NvnTexture *tex) {
             // the game's image, scaled to fit the window (letterboxed), or stretched over it
             display_settings();
             double s = fmin((double)tg.width / b->w, (double)tg.height / b->h);
-            int32_t ow = g_stretch ? (int32_t)tg.width : (int32_t)(b->w * s), oh = g_stretch ? (int32_t)tg.height : (int32_t)(b->h * s);
+            int st = g_stretch || render_wide_aspect() > 0;   // (Ultrawide: the game's projections are already that wide)
+            int32_t ow = st ? (int32_t)tg.width : (int32_t)(b->w * s), oh = st ? (int32_t)tg.height : (int32_t)(b->h * s);
             int32_t ox = ((int32_t)tg.width - ow) / 2, oy = ((int32_t)tg.height - oh) / 2;
             image_barrier(tg.image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
             VkImageBlit bl = {{VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {{0, 0, 0}, {(int32_t)b->w, (int32_t)b->h, 1}},

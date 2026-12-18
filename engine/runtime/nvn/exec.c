@@ -361,8 +361,8 @@ void pace_note_present(void) {
     // aren't judged: the level streams in (4.7-6x in every Mission stage 1 run at 180, the game waiting too), then settles
     static int settle;
     if (mx > 500) {
-        settle = 2, strike = 0;
-        if (g_mid_cap < MAX_MIDS) g_mid_cap = MAX_MIDS, wait_s = 20, clean = tried = 0, fresh = 1;
+        settle = 2, strike = 0, wait_s = 20, tried = 0;   // (a wait doubled on the title made Mission stage 1 wait 40 s too)
+        if (g_mid_cap < MAX_MIDS) g_mid_cap = MAX_MIDS, clean = 0, fresh = 1;
         LOG("[pace] a load: %d in-betweens at most, the next 2 windows not judged\n", g_mid_cap);
     } else if (was_fresh) strike = 0, settle -= settle > 0;
     else if (settle > 0) settle--, strike = 0, LOG("[pace] settling after a load: not judged\n");

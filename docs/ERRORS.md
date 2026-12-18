@@ -22,6 +22,12 @@ to reproduce - status. Newest at the bottom of each section. Logs and shots stay
   Twenty-second run's table: **twice more** (xm_i60m1 at frame 6755, xm_i120s at frame 7362, both a few seconds into
   Mission 1 with 1-3 in-betweens; the game clock stalls first, so the GPU hangs). Twenty-third run: a device lost now
   logs the driver's fault report (VK_EXT_device_fault: `[gfx] device lost ...` with the faulting address and kind).
+  Twenty-fourth run's table: **twice more**, ym_i180 (frame 5469, the Mission menus, a 2.8 s game frame first) and
+  ym_i144s (frame 2343, the title, 1 in-between); the fault report is empty (`0 addresses, 0 vendor records`: the AMD
+  driver names nothing). **Every device lost so far was windowed with smoothing on** (m_i60m1, xm_i60m1, xm_i120s,
+  ym_i180, ym_i144s); none in this run's 17 exclusive / borderless runs at 180 nor any earlier one. Next: repeat
+  windowed title runs (`tf.ps1 -Ini i180.ini`, 60 s) to get a rate, then halve: true-frame hashing / present-wait off,
+  1 in-between fixed, smoothing off.
 - **Windowed, ~11% of images reach the screen a refresh early / late in pairs** (180 Hz screen, smoothing on;
   hand-off-to-screen 12-24 ms) - `KOPPILE_TRUE_TRACE` + `build/tmp/tf/tran.py` on any windowed smoothing run - open, the
   desktop compositor's (exclusive fullscreen: 2.6 ms, gaps exact).

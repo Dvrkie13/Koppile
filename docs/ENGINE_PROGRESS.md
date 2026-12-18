@@ -2480,6 +2480,38 @@ captain, cursor). The texture-pool risk is covered by the twenty-first run's poo
 registration waited for a replay` 4 times a run, as then; the drawing code is the same). No device lost in this run's
 17 smoothing runs.
 
+**The table again** (`matrix24.txt`, rows prefixed y, same routes as the twenty-second run's; local
+`matrix24_out.txt`):
+
+| test | distinct/s | p99 | F7 (real) | clock | against the 22nd run |
+|---|---|---|---|---|---|
+| yt_off / ym_off / ys_off | 30.1 | 1.19x / 1.18x / 1.70x | 29 (30) | 1.000 | same |
+| yt_leg60 / ym_leg60 / ys_leg60 | 60.0 / 60.0 / 58.2 | 1.38x / 1.35x / 2.40x | 60 / 60 / 58 | 0.963-1.000 | same (Story CPU-bound) |
+| ym_leg120 | 118.1 | 1.75x | 119 | 0.965-0.999 | same |
+| **ym_fs1** (borderless 180) | **178.1** | **1.43x** | 180/180/177/180/176 | 0.997-1.000 | **passes** (was 121.0) |
+| ym_fs2 (exclusive 180) | 103.7 | 2.70x | 90 x4, 178 | 1.000 | fails (was 142.7): below |
+| **ym_fs2m1** (60 Hz monitor, exclusive) | **60.1** | **1.08x** | 60 | 1.000 | passes (was 1.32x) |
+| ym_i180 (windowed 180) | 73.8 | 2.52x | ... 0 | - | **device lost** at frame 5469 (was 120.4) |
+| ym_i144s (simulated 144) | 61.3 | 3.12x | 0/80/65/60 | - | **device lost** at frame 2343 (was 72.1) |
+| ym_i60m1 (60 Hz monitor, windowed) | 58.5 | 1.73x | 59-60 | 1.000-1.007 | up (device lost then) |
+| ym_i120s (simulated 120) | 118.6 | 2.53x | 116-120 | 0.997-1.000 | up (device lost then) |
+| ym_vs0 / ym_rs15 (windowed 180) | 137.8 / 149.1 | 3.1x | 90-180 | 1.000 | up (119.8 / 91.9): the compositor |
+| yt_i180 / ys_i180 | 80.8 / 61.4 | 2.16x / 2.36x | | | title: nothing blends; Story CPU-bound |
+| yt_i60m1 (60 Hz monitor, windowed) | 38.2 | 2.01x | 54/29/29 | - | down (54.4): the compositor drops 1 in 6 there, the pacer backed off to 0 (failed before too) |
+
+Nothing that passed before fails. ym_fs2: the level streamed in for 30 s with the game really waiting for the render
+thread (0.5-1.3 s a window, screen 2.8x), so backing off was right, but the retry still waited 40 s from a failure on
+the title (the load reset only a lowered cap): now every load resets the retry wait to 20 s. Re-run exclusive three
+times on that build (`m24b.txt`): n24m 177.6 a second (worst window 1.64x), n24n 179.0 (1.24x), n24o 178.4 (1.67x),
+F7 180 in 14 of 15 windows, clock 1.000; each held 5 from the load to the end. The two device losts (windowed again,
+fault report empty) are in ERRORS.md.
+
+**Where 180 stands:** the rate passes in every exclusive / borderless run since the load rule (8 of 8: 177.6-179.2 a
+second, within 1.4% of 180); the screen's p99 is 1.15-1.45x in most windows, with one window at 1.6-2x in about half the
+runs (a render-thread stall: the game waits 200-400 ms in it), so "p99 under 1.5x in every window" holds in 4 of 8. The
+remaining lever is the render thread's own cost (record the cassette while the frame's lists are walked, one pass not
+two: the twenty-first run's note). Windowed 180 stays the compositor's (137-149 a second).
+
 ### Text speed (twenty-second run, 2026-12-17)
 
 **Done: the row is live (Gameplay, Slow / Normal / Fast; `text_speed=slow|normal|fast`).** Found in one more box, from the

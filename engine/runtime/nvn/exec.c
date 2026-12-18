@@ -207,6 +207,7 @@ uint64_t backend_seq(void) {
 // waiting, 2 timed out (the NVN sync wait results)
 uint64_t g_present_items[2];   // the queue numbers of the last two presents (KOPPILE_WAIT_LOG)
 static double g_gwait_ms[2];   // the game thread's waits for the render thread since the last [pace] line: fences, presents
+static volatile int g_glate_n; static volatile double g_glate_ms;   // the game's late frames since then, and by how much (backend_present)
 double g_gwait_total_ms;      // (all of them: interp.c's game-clock guard)
 static int g_gwait_kind;       // (1 while backend_present waits)
 int backend_wait(uint64_t seq, uint64_t timeout_ns) {
@@ -320,6 +321,9 @@ void pace_note_present(void) {
         "(presents)\n", n + 1, (t - t0) / 1e9, med, p99, med > 0 ? p99 / med : 0, mx, g_lag_n ? g_lag_ms / g_lag_n : 0,
         rep_ns / 1e6, rep1_ns / 1e6, g_extra_ms, g_gwait_ms[0], g_gwait_ms[1]);
     if (scr > 0) LOG("[pace]   on screen: p99 %.2fx\n", scr);
+    double waited = g_gwait_ms[0] + g_gwait_ms[1], late_ms = g_glate_ms;
+    int late_n = g_glate_n;
+    g_glate_n = 0, g_glate_ms = 0;
     g_gwait_ms[0] = g_gwait_ms[1] = 0;
     g_lag_ms = 0, g_lag_n = 0;
     n = 0, t0 = t;
@@ -344,9 +348,30 @@ void pace_note_present(void) {
     // for 20-40 s more. (At 144 Hz the count moves every frame: judged as before.)
     int win_all = 0, win_short = 0;   // (one frame planning fewer at a lag spike isn't a change: 10% of them is)
     for (int i = 1; i <= MAX_MIDS; i++) win_all += g_win_n[i], win_short += i < g_win_made ? g_win_n[i] : 0;
-    if (was_fresh) ;
-    else if (g_ratio && win_short * 10 > win_all) LOG("[pace] the window's count changed (%d of %d frames under %d): not judged\n", win_short, win_all, g_win_made);
-    else if (g_win_made > 0 && med > 0 && p99 / med > 1.6 && (scr <= 0 || scr > 1.6) && mx < 50) {   // (a gap over 50 ms: a load or a hitch)
+    // The game's own frames uneven while it hardly waited for the render thread (under half its lateness, the clock guard's
+    // test in interp.c): its hitches, which fewer in-betweens don't fix (after the load into Mission stage 1 a 3.1x window
+    // with 58 ms waited took 2 down to 1, then 40 s at 60 a second).
+    // A borderline window (the screen at 1.6-2x) backs off only when the one before was uneven too: one 1.65x window
+    // between 1.3x ones took 5 to 2 for 20 s (Mission stage 1 at 180).
+    static int strike;
+    bool uneven = g_win_made > 0 && med > 0 && p99 / med > 1.6 && (scr <= 0 || scr > 1.6) && mx < 50;   // (a gap over 50 ms: a load or a hitch)
+    if (!uneven) strike = 0;
+    // A load (a gap over 500 ms) starts a new scene: what the title or a menu earned doesn't carry into it (backoffs there
+    // left Mission stage 1 at 2 in-betweens, climbing a step per 20 s, until 25 s into play), and the next two windows
+    // aren't judged: the level streams in (4.7-6x in every Mission stage 1 run at 180, the game waiting too), then settles
+    static int settle;
+    if (mx > 500) {
+        settle = 2, strike = 0;
+        if (g_mid_cap < MAX_MIDS) g_mid_cap = MAX_MIDS, wait_s = 20, clean = tried = 0, fresh = 1;
+        LOG("[pace] a load: %d in-betweens at most, the next 2 windows not judged\n", g_mid_cap);
+    } else if (was_fresh) strike = 0, settle -= settle > 0;
+    else if (settle > 0) settle--, strike = 0, LOG("[pace] settling after a load: not judged\n");
+    else if (g_ratio && win_short * 10 > win_all) strike = 0, LOG("[pace] the window's count changed (%d of %d frames under %d): not judged\n", win_short, win_all, g_win_made);
+    else if (uneven && late_n >= 3 && waited < late_ms * 0.5)
+        strike = 0, LOG("[pace] the game's own frames hitched (%d late, %.0f ms over; it waited %.0f ms for the render thread): not judged\n", late_n, late_ms, waited);
+    else if (uneven && scr > 0 && scr <= 2.0 && !strike++) LOG("[pace] uneven once (screen %.2fx): judged if the next window is too\n", scr);
+    else if (uneven) {
+        strike = 0;
         if (tried) wait_s = wait_s * 2 > 480 ? 480 : wait_s * 2;
         // the window's most, one usable count down (it took the last frame's count: a 5 tried and failed at 180 Hz
         // dropped to 1, 60 a second, when that frame happened to make 2)
@@ -597,6 +622,12 @@ void backend_present(NvnTexture *tex, uint32_t guest_tex, int interval) {
         // (frame interpolation shows a frame's own image a game frame later: two in flight, or the game waits for it)
         static uint64_t prev, prev2;
         uint64_t f = ++g_game_frames, t = now_ns();
+        {   // the game's own late frames this [pace] window (over 1.35x its interval, under 200 ms: not a load)
+            static uint64_t last;
+            double gap = last ? (t - last) / 1e6 : 0, want = g_present_interval * 1000.0 / g_pace_hz;
+            if (gap > want * 1.35 && gap < 200) g_glate_n++, g_glate_ms += gap - want;
+            last = t;
+        }
         interp_stamp(f, t, t);
         uint64_t n = push((Item){.tex = tex, .present = 1, .frame = f});
         g_present_items[1] = g_present_items[0], g_present_items[0] = n;

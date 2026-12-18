@@ -2442,6 +2442,44 @@ Other rows: xm_fs2 142.7 a second (180 x1, 178, then backed off to 90), xm_fs1 1
 60.1, xm_leg120 119.0, xt_off / xm_off 30, the Story rows as before (CPU-bound). See the twenty-third run's entry for
 the device lost.
 
+### True frames, twenty-fourth run: 180 holds (2026-12-17)
+
+The prompt's description of 180 (111 a second, no reuse of recorded commands) was older than the code: the cassette
+(twenty-first run) already records each frame once and replays it. With it, 5 in-betweens hold 177-179.7 a second at
+p99 1.2-1.5x **when the pacer keeps them**; the 22nd run's logs (`n22o`-`n22s`) showed why it often didn't, so this run
+fixed the decisions, not the drawing (exec.c `pace_note_present`, interp.c's game-clock guard):
+- **The game's own hitches aren't judged:** a window that's uneven while the game's own frames were late (over 1.35x
+  its interval, 3 or more) and it waited for the render thread less than half that lateness (the clock guard's test)
+  is the game's (n22s: a 3.1x window after the load with 58 ms waited took 2 down to 1, then 40 s at 60 a second).
+- **A borderline window needs a second:** the screen at 1.6-2x backs off only if the window before was uneven too
+  (n22r: one 1.65x window between 1.3x ones cost 20 s at 90). Over 2x backs off at once as before.
+- **A load resets the ladder and settles:** a window with a gap over 500 ms puts the cap back to 5 (backoffs earned on
+  the title or a menu had left Mission stage 1 at 2, climbing a step per 20 s), and the next 2 windows aren't judged
+  (every Mission stage 1 run reads 4.7-6x while the level streams in, the game waiting too).
+- **The game-clock guard averages over ~100 frames, not ~30:** a one-second stall tripped it (5 -> 2 for 10 s) with the
+  clock at 1.000 and the game waiting 1.5-4% of the time; the 0.90-0.96 clocks it is for still trip it in seconds.
+
+**Proof, Mission stage 1 at 180 (`tf.ps1 -Route mission`, walking and turning; `build/tmp/tf/m24.txt`, the measured
+windows, last 50 s):**
+
+| run | mode | distinct/s | screen p99 | F7 (real) | clock |
+|---|---|---|---|---|---|
+| n24d | exclusive | 179.2 | 1.23x | 180/180/179/177/180 (30) | 0.997-1.000 |
+| n24h | borderless | 178.8 | 1.33x | 180 x5 (30) | 0.997-1.000 |
+| n24j | exclusive | 178.5 | 1.49x | 180/180/178/179/180 (30) | 0.997-1.000 |
+| n24k | borderless | 177.9 | 1.99x (one window) | 175/180/180/179/180 (30) | 1.000 |
+| n24l | exclusive | 178.0 | 1.45x | 167/180/180/177/180 (30) | 0.993-1.000 |
+
+All within 3% of 180 (174.6); 4 of 5 under 1.5x in every window. The final build's three runs (j, k, l) held 5 from the
+first judged window after the load to the end; the misses left are single windows at 1.7-2x (once a run or less), which
+the strike rule rides out. A 12-run sequence on the way (n24a-i) showed each fix's effect in turn (n24f backed off on
+two uneven windows in a row: the intended behaviour). **Ghosting:** 24 images dumped at presents 17000-17023
+(`KOPPILE_VK_DUMP`, exclusive, 5 held; local `build/tmp/ghost/n24/`, sheet `n24_sheet.png`): image-to-image change
+14.2-14.8, a little higher every 6th (the game's frame), no repeat, no jump, no doubled edges (leaf, mushrooms,
+captain, cursor). The texture-pool risk is covered by the twenty-first run's pool lock (`[interp] a texture
+registration waited for a replay` 4 times a run, as then; the drawing code is the same). No device lost in this run's
+17 smoothing runs.
+
 ### Text speed (twenty-second run, 2026-12-17)
 
 **Done: the row is live (Gameplay, Slow / Normal / Fast; `text_speed=slow|normal|fast`).** Found in one more box, from the

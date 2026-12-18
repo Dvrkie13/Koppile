@@ -898,22 +898,23 @@ int interp_gpu_allowed(int mids, double interval_ms, int ratio) {
     // (the estimate at 180 Hz sat at the 4 / 5 line: 5, then 2, every few seconds, the images between 90 and 180)
     int allowed = held > fits[0] && fits[1] >= held ? held : fits[0];
     (void)on;
-    // The game slower than its rate (its frame gaps averaged over ~30 frames 4% over the interval): one usable count
+    // The game slower than its rate (its frame gaps averaged over ~100 frames 4% over the interval): one usable count
     // fewer at once, and no step up for 10 s. The estimate kept 5 at 180 Hz in Mission stage 1 while the game ran at
     // 27-28 a second (clock 0.90), each frame only a little late (37 ms: under the 50 ms `late` line).
     static double gap_avg;
     static uint64_t no_up_until;
     if (now < settle_until) gap_avg = interval_ms;
-    else if (gap > 0 && gap < interval_ms * 2) gap_avg = gap_avg ? gap_avg + (gap - gap_avg) * 0.03 : gap;
+    else if (gap > 0 && gap < interval_ms * 2) gap_avg = gap_avg ? gap_avg + (gap - gap_avg) * 0.01 : gap;
     // ... and only when the game spent at least half of that lateness waiting for the render thread (the cost in-betweens
     // put on it): streaming hitches while walking tripped it about once a minute at 180 Hz with the game not waiting, and
-    // each trip was 10 s at 90 a second.
+    // each trip was 10 s at 90 a second. (Over ~30 frames a one-second stall tripped it with the clock at 1.000 and the
+    // game waiting 1.5-4% of the time: ~100 frames still catch the 0.90-0.96 clocks it is for within a few seconds.)
     static double w_avg, w_prev;
     extern double g_gwait_total_ms;   // exec.c
     double dw = g_gwait_total_ms - w_prev;
     w_prev += dw;
     if (now < settle_until) w_avg = 0;
-    else if (gap > 0 && gap < interval_ms * 2) w_avg += (dw - w_avg) * 0.03;
+    else if (gap > 0 && gap < interval_ms * 2) w_avg += (dw - w_avg) * 0.01;
     if (held > 0 && gap_avg > interval_ms * 1.04 && w_avg > (gap_avg - interval_ms) * 0.5) {
         int a = held - 1;
         while (ratio && a > 0 && ratio % (a + 1)) a--;

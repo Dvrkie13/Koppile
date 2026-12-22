@@ -3043,7 +3043,7 @@ static void dump_write(const Ring *r, uint64_t no, uint32_t w, uint32_t h, int b
 // as the game made it; the old build's keys) and [Graphics] aa (off / fxaa), read again when the F1 menu changes one
 int ini_get(const char *key, char *out, size_t n);
 static volatile LONG g_disp_dirty = 1;
-static int g_stretch, g_uw, g_bright = 50, g_fxaa;
+static int g_stretch, g_uw, g_bright = 50, g_fxaa, g_up;   // g_up: [Graphics] upscale, 0 bilinear, 1 bicubic, 2 FSR 1
 void render_display_changed(void) { g_disp_dirty = 1; }
 // Ultrawide: the window's width / height when it is on and the window is wider than 16:9 (gameopts.c widens the game's
 // perspective projections to it), else 0. shortcut: the image keeps the game's 16:9 size and is stretched, so it is
@@ -3070,106 +3070,229 @@ static void display_settings(void) {
     g_bighead = bh;
     g_shadow_sc = ini_get("shadows", v, sizeof v) && (atoi(v) >= 2 || !_stricmp(v, "high")) ? 2 : 1;   // ("high": older inis)
     if (was != g_fxaa) LOG("[vk] anti-aliasing: %s\n", g_fxaa ? "FXAA" : "off");
+    int up_was = g_up;
+    g_up = !ini_get("upscale", v, sizeof v) ? 0 : !_stricmp(v, "bicubic") ? 1 : !_stricmp(v, "fsr1") ? 2 : 0;
+    if (up_was != g_up) LOG("[vk] upscaling: %s\n", g_up == 2 ? "FSR 1" : g_up ? "bicubic" : "bilinear");
 }
 
-// Brightness other than 50, or FXAA: the game's image drawn into the window by a small pass instead of the blit,
-// through the old build's curve (hdr_out.frag: c^(2^(-0.8 b)), b = -1 darker .. 1 brighter; black and white stay where
-// they are). FXAA: edges found by luma contrast in the game's image, blended across them (Lottes' FXAA idea, a short
-// edge search; written here). It sees the finished image, so the game's HUD is smoothed too (as every FXAA injector).
-// 0 = it couldn't be made (no shader compiler): the plain blit, as before.
-static int bright_pass(VkCommandBuffer cb, const TexBk *b, const GfxTarget *tg, int32_t ox, int32_t oy, int32_t ow, int32_t oh) {
-    static VkPipeline pipe;
-    static VkPipelineLayout lay;
-    static VkDescriptorSetLayout dsl;
-    static VkDescriptorSet sets[FRAMES];
-    static VkSampler smp;
+// Upscaling (g_up, [Graphics] upscale) when the game's image is smaller than where it goes: 1 bicubic (Catmull-Rom,
+// 16 texels, kept within the nearest 4 so edges don't ring), 2 FSR 1 (AMD FidelityFX Super Resolution 1, MIT: EASU, the
+// edge-adaptive upscale, into an image the output's size, then RCAS, its sharpening, in the pass below; written here
+// from AMD's published algorithm, see THIRD_PARTY.md). FXAA with FSR 1 smooths the upscaled image.
+static const char *k_post_vs = "#version 450\nlayout(location=0) out vec2 uv;\n"
+                               "void main(){ uv = vec2((gl_VertexIndex << 1) & 2, gl_VertexIndex & 2); gl_Position = vec4(uv * 2.0 - 1.0, 0.0, 1.0); }\n";
+static const char *k_easu_fs =
+    "#version 450\nlayout(location=0) in vec2 uv; layout(location=0) out vec4 o;\n"
+    "layout(set=0, binding=0) uniform sampler2D img; layout(push_constant) uniform P { float e, aa; vec2 px; float mode, sharp; vec2 osz; } p;\n"
+    "ivec2 isz; vec3 F(ivec2 q){ return texelFetch(img, clamp(q, ivec2(0), isz - 1), 0).rgb; }\n"
+    "float Lu(vec3 c){ return c.b * 0.5 + (c.r * 0.5 + c.g); }\n"
+    "void setF(inout vec2 dir, inout float len, float w, float lA, float lB, float lC, float lD, float lE){\n"
+    "  float dc = lD - lC, cb = lC - lB, lenX = max(abs(dc), abs(cb)); lenX = lenX > 0.0 ? 1.0 / lenX : 0.0;\n"
+    "  float dirX = lD - lB; dir.x += dirX * w; lenX = clamp(abs(dirX) * lenX, 0.0, 1.0); lenX *= lenX; len += lenX * w;\n"
+    "  float ec = lE - lC, ca = lC - lA, lenY = max(abs(ec), abs(ca)); lenY = lenY > 0.0 ? 1.0 / lenY : 0.0;\n"
+    "  float dirY = lE - lA; dir.y += dirY * w; lenY = clamp(abs(dirY) * lenY, 0.0, 1.0); lenY *= lenY; len += lenY * w;\n"
+    "}\n"
+    "void tap(inout vec3 aC, inout float aW, vec2 off, vec2 dir, vec2 len2, float lob, float clp, vec3 c){\n"
+    "  vec2 v = vec2(off.x * dir.x + off.y * dir.y, off.x * -dir.y + off.y * dir.x) * len2;\n"
+    "  float d2 = min(v.x * v.x + v.y * v.y, clp), wB = 2.0 / 5.0 * d2 - 1.0, wA = lob * d2 - 1.0;\n"
+    "  wB *= wB; wA *= wA; wB = 25.0 / 16.0 * wB - (25.0 / 16.0 - 1.0); float w = wB * wA; aC += c * w; aW += w;\n"
+    "}\n"
+    "void main(){\n"
+    "  isz = textureSize(img, 0); vec2 pp = gl_FragCoord.xy * (vec2(isz) / p.osz) - 0.5, fp = floor(pp); pp -= fp; ivec2 q = ivec2(fp);\n"
+    "  vec3 b = F(q + ivec2(0,-1)), c = F(q + ivec2(1,-1)), e = F(q + ivec2(-1,0)), f = F(q), g = F(q + ivec2(1,0)), h = F(q + ivec2(2,0));\n"
+    "  vec3 i = F(q + ivec2(-1,1)), j = F(q + ivec2(0,1)), k = F(q + ivec2(1,1)), l = F(q + ivec2(2,1)), n = F(q + ivec2(0,2)), oo = F(q + ivec2(1,2));\n"
+    "  float bL = Lu(b), cL = Lu(c), eL = Lu(e), fL = Lu(f), gL = Lu(g), hL = Lu(h), iL = Lu(i), jL = Lu(j), kL = Lu(k), lL = Lu(l), nL = Lu(n), oL = Lu(oo);\n"
+    "  vec2 dir = vec2(0); float len = 0.0;\n"
+    "  setF(dir, len, (1.0 - pp.x) * (1.0 - pp.y), bL, eL, fL, gL, jL);\n"
+    "  setF(dir, len, pp.x * (1.0 - pp.y), cL, fL, gL, hL, kL);\n"
+    "  setF(dir, len, (1.0 - pp.x) * pp.y, fL, iL, jL, kL, nL);\n"
+    "  setF(dir, len, pp.x * pp.y, gL, jL, kL, lL, oL);\n"
+    "  float dirR = dot(dir, dir); bool zro = dirR < 1.0 / 32768.0; dirR = zro ? 1.0 : inversesqrt(dirR); dir.x = zro ? 1.0 : dir.x; dir *= dirR;\n"
+    "  len = len * 0.5; len *= len;\n"
+    "  float stretch = dot(dir, dir) / max(abs(dir.x), abs(dir.y)); vec2 len2 = vec2(1.0 + (stretch - 1.0) * len, 1.0 - 0.5 * len);\n"
+    "  float lob = 0.5 + ((1.0 / 4.0 - 0.04) - 0.5) * len, clp = 1.0 / lob;\n"
+    "  vec3 mn = min(min(f, g), min(j, k)), mx = max(max(f, g), max(j, k)), aC = vec3(0); float aW = 0.0;\n"
+    "  tap(aC, aW, vec2( 0,-1) - pp, dir, len2, lob, clp, b); tap(aC, aW, vec2( 1,-1) - pp, dir, len2, lob, clp, c);\n"
+    "  tap(aC, aW, vec2(-1, 1) - pp, dir, len2, lob, clp, i); tap(aC, aW, vec2( 0, 1) - pp, dir, len2, lob, clp, j);\n"
+    "  tap(aC, aW, vec2( 0, 0) - pp, dir, len2, lob, clp, f); tap(aC, aW, vec2(-1, 0) - pp, dir, len2, lob, clp, e);\n"
+    "  tap(aC, aW, vec2( 1, 1) - pp, dir, len2, lob, clp, k); tap(aC, aW, vec2( 2, 1) - pp, dir, len2, lob, clp, l);\n"
+    "  tap(aC, aW, vec2( 2, 0) - pp, dir, len2, lob, clp, h); tap(aC, aW, vec2( 1, 0) - pp, dir, len2, lob, clp, g);\n"
+    "  tap(aC, aW, vec2( 1, 2) - pp, dir, len2, lob, clp, oo); tap(aC, aW, vec2( 0, 2) - pp, dir, len2, lob, clp, n);\n"
+    "  o = vec4(min(mx, max(mn, aC / aW)), 1.0);\n"
+    "}\n";
+// Brightness other than 50, FXAA, or upscaling: the game's image drawn into the window by a small pass instead of the
+// blit, through the old build's curve (hdr_out.frag: c^(2^(-0.8 b)), b = -1 darker .. 1 brighter; black and white stay
+// where they are). FXAA: edges found by luma contrast in the game's image, blended across them (Lottes' FXAA idea, a
+// short edge search; written here). It sees the finished image, so the game's HUD is smoothed too (as every FXAA
+// injector). 0 = it couldn't be made (no shader compiler): the plain blit, as before.
+static const char *k_post_fs =
+    "#version 450\nlayout(location=0) in vec2 uv; layout(location=0) out vec4 o;\n"
+    "layout(set=0, binding=0) uniform sampler2D img; layout(push_constant) uniform P { float e, aa; vec2 px; float mode, sharp; vec2 osz; } p;\n"
+    "float L(vec3 c){ return dot(c, vec3(0.299, 0.587, 0.114)); }\n"
+    "vec3 T(vec2 d){ return textureLod(img, uv + d * p.px, 0.0).rgb; }\n"
+    "ivec2 isz; vec3 F(ivec2 q){ return texelFetch(img, clamp(q, ivec2(0), isz - 1), 0).rgb; }\n"
+    "vec4 cr(float t){ float t2 = t * t, t3 = t2 * t;\n"
+    "  return vec4(-0.5 * t3 + t2 - 0.5 * t, 1.5 * t3 - 2.5 * t2 + 1.0, -1.5 * t3 + 2.0 * t2 + 0.5 * t, 0.5 * t3 - 0.5 * t2); }\n"
+    "vec3 bicubic(){\n"
+    "  vec2 pp = uv * vec2(isz) - 0.5, fr = fract(pp); ivec2 q = ivec2(floor(pp)); vec4 wx = cr(fr.x), wy = cr(fr.y); vec3 s = vec3(0);\n"
+    "  for (int y = 0; y < 4; y++) for (int x = 0; x < 4; x++) s += F(q + ivec2(x - 1, y - 1)) * (wx[x] * wy[y]);\n"
+    "  vec3 a = F(q), b = F(q + ivec2(1,0)), c = F(q + ivec2(0,1)), d = F(q + ivec2(1,1));\n"
+    "  return clamp(s, min(min(a, b), min(c, d)), max(max(a, b), max(c, d)));\n"
+    "}\n"
+    "vec3 rcas(){\n"   // FSR 1 RCAS: a 5-texel sharpen held back where it would clip (never rings)
+    "  ivec2 q = ivec2(uv * vec2(isz)); vec3 b = F(q + ivec2(0,-1)), d = F(q + ivec2(-1,0)), e = F(q), f = F(q + ivec2(1,0)), h = F(q + ivec2(0,1));\n"
+    "  vec3 mn = min(min(b, d), min(f, h)), mx = max(max(b, d), max(f, h));\n"
+    "  vec3 hitMin = mn / max(4.0 * mx, vec3(1e-5)), hitMax = (1.0 - mx) / min(4.0 * mn - 4.0, vec3(-1e-5)), lo = max(-hitMin, hitMax);\n"
+    "  float lobe = max(-(0.25 - 1.0 / 16.0), min(max(lo.r, max(lo.g, lo.b)), 0.0)) * p.sharp;\n"
+    "  return (lobe * (b + d + f + h) + e) / (4.0 * lobe + 1.0);\n"
+    "}\n"
+    "vec3 B(){ return p.mode > 1.5 ? rcas() : p.mode > 0.5 ? bicubic() : texture(img, uv).rgb; }\n"
+    "vec3 fxaa(){\n"
+    "  vec3 cm = T(vec2(0)); float m = L(cm), n = L(T(vec2(0,-1))), s = L(T(vec2(0,1))), w = L(T(vec2(-1,0))), e = L(T(vec2(1,0)));\n"
+    "  float lo = min(m, min(min(n, s), min(w, e))), hi = max(m, max(max(n, s), max(w, e))), r = hi - lo;\n"
+    "  if (r < max(0.0312, hi * 0.125)) return B();\n"
+    "  float nw = L(T(vec2(-1,-1))), ne = L(T(vec2(1,-1))), sw = L(T(vec2(-1,1))), se = L(T(vec2(1,1)));\n"
+    "  float sub = clamp(abs((2.0*(n+s+w+e) + nw+ne+sw+se) / 12.0 - m) / r, 0.0, 1.0); sub = sub * sub * (3.0 - 2.0 * sub);\n"
+    "  bool hor = abs(n + s - 2.0*m) * 2.0 + abs(ne + se - 2.0*e) + abs(nw + sw - 2.0*w) >=\n"
+    "             abs(w + e - 2.0*m) * 2.0 + abs(ne + nw - 2.0*n) + abs(se + sw - 2.0*s);\n"
+    "  float a = hor ? n : w, b = hor ? s : e; bool neg = abs(a - m) >= abs(b - m);\n"
+    "  float side = neg ? a : b, grad = abs(side - m), le = (m + side) * 0.5;\n"
+    "  vec2 stp = hor ? vec2(0, neg ? -1 : 1) : vec2(neg ? -1 : 1, 0), along = hor ? vec2(1, 0) : vec2(0, 1);\n"
+    "  vec2 c0 = stp * 0.5; float d1 = 0.0, d2 = 0.0, e1 = 0.0, e2 = 0.0; bool f1 = false, f2 = false;\n"
+    "  for (int i = 1; i <= 8; i++) {\n"
+    "    float q = i < 6 ? float(i) : float(i) * 1.5 - 3.0;\n"
+    "    if (!f1) { e1 = L(T(c0 - along * q)) - le; f1 = abs(e1) >= grad * 0.25; d1 = q; }\n"
+    "    if (!f2) { e2 = L(T(c0 + along * q)) - le; f2 = abs(e2) >= grad * 0.25; d2 = q; }\n"
+    "    if (f1 && f2) break;\n"
+    "  }\n"
+    "  float dn = min(d1, d2), en = d1 < d2 ? e1 : e2;\n"
+    "  float off = ((m - le < 0.0) != (en < 0.0)) ? 0.5 - dn / (d1 + d2) : 0.0;\n"
+    "  return T(stp * max(off, sub * sub * 0.75));\n"
+    "}\n"
+    "void main(){ isz = textureSize(img, 0); vec3 c = p.aa > 0.5 ? fxaa() : B(); o = vec4(pow(max(c, vec3(0.0)), vec3(p.e)), 1.0); }\n";
+#define POST_EASU_FMT VK_FORMAT_R8G8B8A8_UNORM
+static VkPipelineLayout g_post_lay;
+static VkDescriptorSetLayout g_post_dsl;
+static VkDescriptorSet g_post_sets[2][FRAMES];   // [0] the pass into the window, [1] EASU's
+static VkSampler g_post_smp;
+static int g_post_failed;
+// the post pipeline for fragment shader fs drawing into fmt (VK_NULL_HANDLE: failed, said once)
+static VkPipeline post_pipe(const char *fs, const char *name, VkFormat fmt) {
+    if (!g_post_lay) {
+        VkDescriptorSetLayoutBinding bd = {0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, NULL};
+        VkDescriptorSetLayoutCreateInfo dci = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO, .bindingCount = 1, .pBindings = &bd};
+        VKC(vkCreateDescriptorSetLayout(V->dev, &dci, NULL, &g_post_dsl));
+        VkPushConstantRange pc = {VK_SHADER_STAGE_FRAGMENT_BIT, 0, 32};
+        VkPipelineLayoutCreateInfo lci = {.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO, .setLayoutCount = 1, .pSetLayouts = &g_post_dsl,
+                                          .pushConstantRangeCount = 1, .pPushConstantRanges = &pc};
+        VKC(vkCreatePipelineLayout(V->dev, &lci, NULL, &g_post_lay));
+        VkDescriptorPoolSize ps = {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 2 * FRAMES};
+        VkDescriptorPoolCreateInfo pci = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO, .maxSets = 2 * FRAMES, .poolSizeCount = 1, .pPoolSizes = &ps};
+        VkDescriptorPool pool;
+        VKC(vkCreateDescriptorPool(V->dev, &pci, NULL, &pool));
+        VkDescriptorSetLayout ls[2 * FRAMES];
+        for (int i = 0; i < 2 * FRAMES; i++) ls[i] = g_post_dsl;
+        VkDescriptorSetAllocateInfo ai = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO, .descriptorPool = pool, .descriptorSetCount = 2 * FRAMES, .pSetLayouts = ls};
+        VKC(vkAllocateDescriptorSets(V->dev, &ai, &g_post_sets[0][0]));
+        VkSamplerCreateInfo si = {.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO, .magFilter = VK_FILTER_LINEAR, .minFilter = VK_FILTER_LINEAR,
+                                  .addressModeU = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE, .addressModeV = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
+                                  .addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE, .maxLod = 0.25f};
+        VKC(vkCreateSampler(V->dev, &si, NULL, &g_post_smp));
+    }
+    size_t nv = 0, nf = 0;
+    uint32_t *sv = vkshader_compile(k_post_vs, 0, "post.vert", &nv), *sf = vkshader_compile(fs, 1, name, &nf);
+    if (!sv || !sf) { free(sv), free(sf); LOG("[vk] %s: no shader compiler, the plain image\n", name); return VK_NULL_HANDLE; }
+    VkShaderModule mv, mf;
+    VkShaderModuleCreateInfo mi = {.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, .codeSize = nv * 4, .pCode = sv};
+    VKC(vkCreateShaderModule(V->dev, &mi, NULL, &mv));
+    mi.codeSize = nf * 4, mi.pCode = sf;
+    VKC(vkCreateShaderModule(V->dev, &mi, NULL, &mf));
+    free(sv), free(sf);
+    VkPipelineShaderStageCreateInfo st[2] = {
+        {.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage = VK_SHADER_STAGE_VERTEX_BIT, .module = mv, .pName = "main"},
+        {.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage = VK_SHADER_STAGE_FRAGMENT_BIT, .module = mf, .pName = "main"}};
+    VkPipelineVertexInputStateCreateInfo vi = {.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
+    VkPipelineInputAssemblyStateCreateInfo ia = {.sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO, .topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST};
+    VkPipelineViewportStateCreateInfo vp = {.sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO, .viewportCount = 1, .scissorCount = 1};
+    VkPipelineRasterizationStateCreateInfo rs = {.sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO, .lineWidth = 1};
+    VkPipelineMultisampleStateCreateInfo ms = {.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO, .rasterizationSamples = VK_SAMPLE_COUNT_1_BIT};
+    VkPipelineColorBlendAttachmentState ba = {.colorWriteMask = 0xF};
+    VkPipelineColorBlendStateCreateInfo cbs = {.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO, .attachmentCount = 1, .pAttachments = &ba};
+    VkDynamicState dyn[2] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
+    VkPipelineDynamicStateCreateInfo ds = {.sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO, .dynamicStateCount = 2, .pDynamicStates = dyn};
+    VkPipelineRenderingCreateInfo rci = {.sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO, .colorAttachmentCount = 1, .pColorAttachmentFormats = &fmt};
+    VkGraphicsPipelineCreateInfo ci = {.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO, .pNext = &rci, .stageCount = 2, .pStages = st,
+                                       .pVertexInputState = &vi, .pInputAssemblyState = &ia, .pViewportState = &vp, .pRasterizationState = &rs,
+                                       .pMultisampleState = &ms, .pColorBlendState = &cbs, .pDynamicState = &ds, .layout = g_post_lay};
+    VkPipeline pipe = VK_NULL_HANDLE;
+    VkResult r = vkCreateGraphicsPipelines(V->dev, VK_NULL_HANDLE, 1, &ci, NULL, &pipe);
+    vkDestroyShaderModule(V->dev, mv, NULL), vkDestroyShaderModule(V->dev, mf, NULL);
+    if (r != VK_SUCCESS) { LOG("[vk] %s: vkCreateGraphicsPipelines %d\n", name, (int)r); return VK_NULL_HANDLE; }
+    return pipe;
+}
+// one full-viewport draw of pipe reading view (set k of this frame) into the target view (target image in
+// TRANSFER_DST before and after, as the present leaves it; from_undefined: its old contents aren't needed)
+static void post_draw(VkCommandBuffer cb, VkPipeline pipe, int k, VkImageView src, VkImage dst_img, VkImageView dst, uint32_t dw,
+                      uint32_t dh, int32_t ox, int32_t oy, int32_t ow, int32_t oh, const float pc[8], int from_undefined) {
+    VkDescriptorImageInfo ii = {g_post_smp, src, VK_IMAGE_LAYOUT_GENERAL};
+    VkWriteDescriptorSet w = {.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = g_post_sets[k][cur], .descriptorCount = 1,
+                              .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .pImageInfo = &ii};
+    vkUpdateDescriptorSets(V->dev, 1, &w, 0, NULL);
+    image_barrier(dst_img, VK_IMAGE_ASPECT_COLOR_BIT, from_undefined ? VK_IMAGE_LAYOUT_UNDEFINED : VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                  VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+    VkRenderingAttachmentInfo ca = {.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO, .imageView = dst,
+                                    .imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                                    .loadOp = from_undefined ? VK_ATTACHMENT_LOAD_OP_DONT_CARE : VK_ATTACHMENT_LOAD_OP_LOAD,
+                                    .storeOp = VK_ATTACHMENT_STORE_OP_STORE};
+    VkRenderingInfo ri = {.sType = VK_STRUCTURE_TYPE_RENDERING_INFO, .renderArea = {{0, 0}, {dw, dh}}, .layerCount = 1,
+                          .colorAttachmentCount = 1, .pColorAttachments = &ca};
+    vkCmdBeginRendering(cb, &ri);
+    vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, pipe);
+    vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, g_post_lay, 0, 1, &g_post_sets[k][cur], 0, NULL);
+    VkViewport vw = {(float)ox, (float)oy, (float)ow, (float)oh, 0, 1};
+    VkRect2D sc = {{ox, oy}, {(uint32_t)ow, (uint32_t)oh}};
+    vkCmdSetViewport(cb, 0, 1, &vw);
+    vkCmdSetScissor(cb, 0, 1, &sc);
+    vkCmdPushConstants(cb, g_post_lay, VK_SHADER_STAGE_FRAGMENT_BIT, 0, 32, pc);
+    vkCmdDraw(cb, 3, 1, 0, 0);
+    vkCmdEndRendering(cb);
+    image_barrier(dst_img, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                  from_undefined ? VK_IMAGE_LAYOUT_GENERAL : VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+}
+// EASU's output image, the size of the area it fills (a new one when that changes; the old one buried as fit_scale's)
+static TexBk *g_easu;
+static VkImageView g_easu_view;
+static int easu_target(uint32_t w, uint32_t h) {
+    if (g_easu && g_easu->w == w && g_easu->h == h) return 1;
+    if (g_easu) {
+        TexView *tv = calloc(1, sizeof *tv);
+        tv->v = g_easu_view;
+        if (g_ngrave < (int)(sizeof g_grave / sizeof g_grave[0])) g_grave[g_ngrave++] = (Grave){g_easu->img, g_easu->mem, tv, g_opens};
+        else vkDeviceWaitIdle(V->dev), vkDestroyImageView(V->dev, g_easu_view, NULL), vkDestroyImage(V->dev, g_easu->img, NULL),
+             vkFreeMemory(V->dev, g_easu->mem, NULL), free(tv);
+        free(g_easu), g_easu = NULL, g_easu_view = VK_NULL_HANDLE;
+    }
+    g_easu = make_image(0x25 /* RGBA8 */, POST_EASU_FMT, 1, w, h, 1, 1, 1, 1);
+    if (!g_easu) return 0;
+    VkImageViewCreateInfo vi = {.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO, .image = g_easu->img, .viewType = VK_IMAGE_VIEW_TYPE_2D,
+                                .format = POST_EASU_FMT, .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}};
+    VKC(vkCreateImageView(V->dev, &vi, NULL, &g_easu_view));
+    LOG("[vk] FSR 1: EASU into %ux%u\n", w, h);
+    return 1;
+}
+static int bright_pass(VkCommandBuffer cb, const TexBk *b, const GfxTarget *tg, int32_t ox, int32_t oy, int32_t ow, int32_t oh, int up) {
+    static VkPipeline pipe, easu;
     static VkFormat made_for;
-    static int failed;
+    static int easu_failed;
     static struct { VkImage img; VkFormat f; VkImageView v; } views[16];
-    if (failed) return 0;
+    if (g_post_failed) return 0;
     if (!pipe || made_for != tg->format) {
-        static const char *vs = "#version 450\nlayout(location=0) out vec2 uv;\n"
-                                "void main(){ uv = vec2((gl_VertexIndex << 1) & 2, gl_VertexIndex & 2); gl_Position = vec4(uv * 2.0 - 1.0, 0.0, 1.0); }\n";
-        static const char *fs =
-            "#version 450\nlayout(location=0) in vec2 uv; layout(location=0) out vec4 o;\n"
-            "layout(set=0, binding=0) uniform sampler2D img; layout(push_constant) uniform P { float e, aa; vec2 px; } p;\n"
-            "float L(vec3 c){ return dot(c, vec3(0.299, 0.587, 0.114)); }\n"
-            "vec3 T(vec2 d){ return textureLod(img, uv + d * p.px, 0.0).rgb; }\n"
-            "vec3 fxaa(){\n"
-            "  vec3 cm = T(vec2(0)); float m = L(cm), n = L(T(vec2(0,-1))), s = L(T(vec2(0,1))), w = L(T(vec2(-1,0))), e = L(T(vec2(1,0)));\n"
-            "  float lo = min(m, min(min(n, s), min(w, e))), hi = max(m, max(max(n, s), max(w, e))), r = hi - lo;\n"
-            "  if (r < max(0.0312, hi * 0.125)) return cm;\n"
-            "  float nw = L(T(vec2(-1,-1))), ne = L(T(vec2(1,-1))), sw = L(T(vec2(-1,1))), se = L(T(vec2(1,1)));\n"
-            "  float sub = clamp(abs((2.0*(n+s+w+e) + nw+ne+sw+se) / 12.0 - m) / r, 0.0, 1.0); sub = sub * sub * (3.0 - 2.0 * sub);\n"
-            "  bool hor = abs(n + s - 2.0*m) * 2.0 + abs(ne + se - 2.0*e) + abs(nw + sw - 2.0*w) >=\n"
-            "             abs(w + e - 2.0*m) * 2.0 + abs(ne + nw - 2.0*n) + abs(se + sw - 2.0*s);\n"
-            "  float a = hor ? n : w, b = hor ? s : e; bool neg = abs(a - m) >= abs(b - m);\n"
-            "  float side = neg ? a : b, grad = abs(side - m), le = (m + side) * 0.5;\n"
-            "  vec2 stp = hor ? vec2(0, neg ? -1 : 1) : vec2(neg ? -1 : 1, 0), along = hor ? vec2(1, 0) : vec2(0, 1);\n"
-            "  vec2 c0 = stp * 0.5; float d1 = 0.0, d2 = 0.0, e1 = 0.0, e2 = 0.0; bool f1 = false, f2 = false;\n"
-            "  for (int i = 1; i <= 8; i++) {\n"
-            "    float q = i < 6 ? float(i) : float(i) * 1.5 - 3.0;\n"
-            "    if (!f1) { e1 = L(T(c0 - along * q)) - le; f1 = abs(e1) >= grad * 0.25; d1 = q; }\n"
-            "    if (!f2) { e2 = L(T(c0 + along * q)) - le; f2 = abs(e2) >= grad * 0.25; d2 = q; }\n"
-            "    if (f1 && f2) break;\n"
-            "  }\n"
-            "  float dn = min(d1, d2), en = d1 < d2 ? e1 : e2;\n"
-            "  float off = ((m - le < 0.0) != (en < 0.0)) ? 0.5 - dn / (d1 + d2) : 0.0;\n"
-            "  return T(stp * max(off, sub * sub * 0.75));\n"
-            "}\n"
-            "void main(){ vec3 c = p.aa > 0.5 ? fxaa() : texture(img, uv).rgb; o = vec4(pow(max(c, vec3(0.0)), vec3(p.e)), 1.0); }\n";
-        size_t nv = 0, nf = 0;
-        uint32_t *sv = vkshader_compile(vs, 0, "bright.vert", &nv), *sf = vkshader_compile(fs, 1, "bright.frag", &nf);
-        if (!sv || !sf) { free(sv), free(sf), failed = 1; LOG("[vk] brightness / FXAA: no shader compiler, the plain image\n"); return 0; }
-        VkShaderModule mv, mf;
-        VkShaderModuleCreateInfo mi = {.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, .codeSize = nv * 4, .pCode = sv};
-        VKC(vkCreateShaderModule(V->dev, &mi, NULL, &mv));
-        mi.codeSize = nf * 4, mi.pCode = sf;
-        VKC(vkCreateShaderModule(V->dev, &mi, NULL, &mf));
-        free(sv), free(sf);
-        if (!lay) {
-            VkDescriptorSetLayoutBinding bd = {0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, NULL};
-            VkDescriptorSetLayoutCreateInfo dci = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO, .bindingCount = 1, .pBindings = &bd};
-            VKC(vkCreateDescriptorSetLayout(V->dev, &dci, NULL, &dsl));
-            VkPushConstantRange pc = {VK_SHADER_STAGE_FRAGMENT_BIT, 0, 16};
-            VkPipelineLayoutCreateInfo lci = {.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO, .setLayoutCount = 1, .pSetLayouts = &dsl,
-                                              .pushConstantRangeCount = 1, .pPushConstantRanges = &pc};
-            VKC(vkCreatePipelineLayout(V->dev, &lci, NULL, &lay));
-            VkDescriptorPoolSize ps = {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, FRAMES};
-            VkDescriptorPoolCreateInfo pci = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO, .maxSets = FRAMES, .poolSizeCount = 1, .pPoolSizes = &ps};
-            VkDescriptorPool pool;
-            VKC(vkCreateDescriptorPool(V->dev, &pci, NULL, &pool));
-            VkDescriptorSetLayout ls[FRAMES];
-            for (int i = 0; i < FRAMES; i++) ls[i] = dsl;
-            VkDescriptorSetAllocateInfo ai = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO, .descriptorPool = pool, .descriptorSetCount = FRAMES, .pSetLayouts = ls};
-            VKC(vkAllocateDescriptorSets(V->dev, &ai, sets));
-            VkSamplerCreateInfo si = {.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO, .magFilter = VK_FILTER_LINEAR, .minFilter = VK_FILTER_LINEAR,
-                                      .addressModeU = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE, .addressModeV = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
-                                      .addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE, .maxLod = 0.25f};
-            VKC(vkCreateSampler(V->dev, &si, NULL, &smp));
-        }
-        VkPipelineShaderStageCreateInfo st[2] = {
-            {.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage = VK_SHADER_STAGE_VERTEX_BIT, .module = mv, .pName = "main"},
-            {.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage = VK_SHADER_STAGE_FRAGMENT_BIT, .module = mf, .pName = "main"}};
-        VkPipelineVertexInputStateCreateInfo vi = {.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
-        VkPipelineInputAssemblyStateCreateInfo ia = {.sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO, .topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST};
-        VkPipelineViewportStateCreateInfo vp = {.sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO, .viewportCount = 1, .scissorCount = 1};
-        VkPipelineRasterizationStateCreateInfo rs = {.sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO, .lineWidth = 1};
-        VkPipelineMultisampleStateCreateInfo ms = {.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO, .rasterizationSamples = VK_SAMPLE_COUNT_1_BIT};
-        VkPipelineColorBlendAttachmentState ba = {.colorWriteMask = 0xF};
-        VkPipelineColorBlendStateCreateInfo cbs = {.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO, .attachmentCount = 1, .pAttachments = &ba};
-        VkDynamicState dyn[2] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
-        VkPipelineDynamicStateCreateInfo ds = {.sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO, .dynamicStateCount = 2, .pDynamicStates = dyn};
-        VkFormat f = tg->format;
-        VkPipelineRenderingCreateInfo rci = {.sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO, .colorAttachmentCount = 1, .pColorAttachmentFormats = &f};
-        VkGraphicsPipelineCreateInfo ci = {.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO, .pNext = &rci, .stageCount = 2, .pStages = st,
-                                           .pVertexInputState = &vi, .pInputAssemblyState = &ia, .pViewportState = &vp, .pRasterizationState = &rs,
-                                           .pMultisampleState = &ms, .pColorBlendState = &cbs, .pDynamicState = &ds, .layout = lay};
-        VkResult r = vkCreateGraphicsPipelines(V->dev, VK_NULL_HANDLE, 1, &ci, NULL, &pipe);
-        vkDestroyShaderModule(V->dev, mv, NULL), vkDestroyShaderModule(V->dev, mf, NULL);
-        if (r != VK_SUCCESS) { failed = 1; LOG("[vk] brightness pass: vkCreateGraphicsPipelines %d\n", (int)r); return 0; }
+        pipe = post_pipe(k_post_fs, "post.frag", tg->format);   // (an old one for another format is leaked: format changes are rare)
+        if (!pipe) { g_post_failed = 1; return 0; }
         made_for = tg->format;
     }
+    if (up == 2 && !easu && !easu_failed && !(easu = post_pipe(k_easu_fs, "easu.frag", POST_EASU_FMT))) easu_failed = 1;
+    if (up == 2 && (easu_failed || !easu_target((uint32_t)ow, (uint32_t)oh))) up = 1;   // (no EASU: bicubic instead)
     VkImageView view = VK_NULL_HANDLE;                         // (the game's few window images: views kept, never freed)
     for (int i = 0; i < 16 && !view; i++) if (views[i].img == b->img && views[i].f == b->fmt) view = views[i].v;
     if (!view) {
@@ -3179,28 +3302,14 @@ static int bright_pass(VkCommandBuffer cb, const TexBk *b, const GfxTarget *tg, 
         VKC(vkCreateImageView(V->dev, &vi, NULL, &view));
         views[next].img = b->img, views[next].f = b->fmt, views[next].v = view, next = (next + 1) % 16;
     }
-    VkDescriptorImageInfo ii = {smp, view, VK_IMAGE_LAYOUT_GENERAL};
-    VkWriteDescriptorSet w = {.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = sets[cur], .descriptorCount = 1,
-                              .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .pImageInfo = &ii};
-    vkUpdateDescriptorSets(V->dev, 1, &w, 0, NULL);
-    image_barrier(tg->image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
-    VkRenderingAttachmentInfo ca = {.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO, .imageView = tg->view,
-                                    .imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, .loadOp = VK_ATTACHMENT_LOAD_OP_LOAD,
-                                    .storeOp = VK_ATTACHMENT_STORE_OP_STORE};
-    VkRenderingInfo ri = {.sType = VK_STRUCTURE_TYPE_RENDERING_INFO, .renderArea = {{0, 0}, {tg->width, tg->height}}, .layerCount = 1,
-                          .colorAttachmentCount = 1, .pColorAttachments = &ca};
-    vkCmdBeginRendering(cb, &ri);
-    vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, pipe);
-    vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, lay, 0, 1, &sets[cur], 0, NULL);
-    VkViewport vw = {(float)ox, (float)oy, (float)ow, (float)oh, 0, 1};
-    VkRect2D sc = {{ox, oy}, {(uint32_t)ow, (uint32_t)oh}};
-    vkCmdSetViewport(cb, 0, 1, &vw);
-    vkCmdSetScissor(cb, 0, 1, &sc);
-    float pc[4] = {exp2f(-0.8f * (g_bright - 50) / 50.0f), (float)g_fxaa, 1.0f / b->w, 1.0f / b->h};
-    vkCmdPushConstants(cb, lay, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof pc, pc);
-    vkCmdDraw(cb, 3, 1, 0, 0);
-    vkCmdEndRendering(cb);
-    image_barrier(tg->image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+    // e, aa, px (the read image's texel), mode (0 plain, 1 bicubic, 2 RCAS), sharpness (RCAS: 2^-0.2 stops, AMD's default
+    // 0.2), output size (EASU)
+    float pc[8] = {exp2f(-0.8f * (g_bright - 50) / 50.0f), (float)g_fxaa, 1.0f / b->w, 1.0f / b->h, (float)up, exp2f(-0.2f), (float)ow, (float)oh};
+    if (up == 2) {
+        post_draw(cb, easu, 1, view, g_easu->img, g_easu_view, (uint32_t)ow, (uint32_t)oh, 0, 0, ow, oh, pc, 1);
+        view = g_easu_view, pc[2] = 1.0f / ow, pc[3] = 1.0f / oh;
+    }
+    post_draw(cb, pipe, 0, view, tg->image, tg->view, tg->width, tg->height, ox, oy, ow, oh, pc, 0);
     return 1;
 }
 
@@ -3314,7 +3423,8 @@ void render_present(NvnTexture *tex) {
             image_barrier(tg.image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
             VkImageBlit bl = {{VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {{0, 0, 0}, {(int32_t)b->w, (int32_t)b->h, 1}},
                               {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {{ox, oy, 0}, {ox + ow, oy + oh, 1}}};
-            if ((g_bright == 50 && !g_fxaa) || b->samples != 1 || !tg.view || !bright_pass(cb, b, &tg, ox, oy, ow, oh))
+            int up = ow > (int32_t)b->w || oh > (int32_t)b->h ? g_up : 0;   // (upscaling only when the image is made larger)
+            if ((g_bright == 50 && !g_fxaa && !up) || b->samples != 1 || !tg.view || !bright_pass(cb, b, &tg, ox, oy, ow, oh, up))
                 vkCmdBlitImage(cb, b->img, VK_IMAGE_LAYOUT_GENERAL, tg.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &bl, VK_FILTER_LINEAR);
         }
         ui_frame_times(g_walk_ms, g_gpu_ms);

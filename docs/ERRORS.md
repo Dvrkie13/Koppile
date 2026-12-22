@@ -63,9 +63,17 @@ to reproduce - status. Newest at the bottom of each section. Logs and shots stay
   stage list / loading card - `tf.ps1 -Ini uw.ini -Route mission` - open, cosmetic (menus only; play is right).
 - **Ultrawide is softer across** (the game's 16:9 image is stretched over the wider window: 1.31x at 21:9) - open, a
   `shortcut:` in vk.c `render_wide_aspect` (non-uniform render scale would fix it).
+- **Rare crash loading Mission 1** (`[crash] read of guest address 00000a0c`, guest main thread, lr 08908a0c, just
+  after the title movie's decoder stops) - once in about 121 Mission-route test runs (`aud1`, 2026-12-22; smoothing
+  off, no setting changed); not repeated in the 4 runs after - open.
 
 ## Fixed
 
+- **The launcher's Settings page did nothing on the new engine for Render scale, Anti-aliasing, VSync, Frame rate
+  and Shadows Off** - it wrote the classic build's keys (`resolution`, `anti_aliasing`, `forced_vsync`, `fps_mode`,
+  `shadows=0`), which the engine never reads - fixed 2026-12-22: with the new engine the page shows the engine's own
+  rows and keys (`fullscreen` with Fullscreen, `frame_mode`, `render_scale`, `upscale`, `aa`, `tex_filter`, `shadows`
+  1 / 2, `vsync`, `show_fps` 0 / 1 / 2); Legacy keeps the classic rows.
 - **Crash switching to Borderless (or any window mode / F11)** (`[crash] exception c0000005`, in amdvlk64.dll on the
   window thread; F1 > Display > Window mode, or F11 a few times) - the true-frames present waiter was inside
   `vkWaitForPresent2KHR` on the swapchain being retired by `vkCreateSwapchainKHR(oldSwapchain)` (it must be externally

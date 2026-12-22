@@ -235,7 +235,9 @@ void saves_import(const std::wstring& folder) {
 
 static const char* KEYS[][2] = {                        // what the page may change: key and the ini section it's kept in
   {"fullscreen", "Display"}, {"language", "Display"}, {"fps_mode", "Performance"}, {"forced_vsync", "Performance"}, {"show_fps", "Display"},
-  {"resolution", "Graphics"}, {"anti_aliasing", "Graphics"}, {"shadows", "Graphics"}, {"control_scheme", "Input"}, {"vibration", "Input"}};
+  {"resolution", "Graphics"}, {"anti_aliasing", "Graphics"}, {"shadows", "Graphics"}, {"control_scheme", "Input"}, {"vibration", "Input"},
+  // the new engine's own (its F1 menu's keys and sections)
+  {"frame_mode", "Motion smoothing"}, {"render_scale", "Graphics"}, {"upscale", "Graphics"}, {"aa", "Graphics"}, {"tex_filter", "Graphics"}, {"vsync", "Display"}};
 static fs::path ini_path() { return g_game / L"Koppile.ini"; }
 static bool key_line(const std::string& l, const std::string& k) { return l.compare(0, k.size(), k) == 0 && l.size() > k.size() && l[k.size()] == '='; }
 static std::vector<std::string> ini_lines() {

@@ -36,6 +36,7 @@ void rt_log(const char *fmt, ...);
 void ach_casual(const char *why);
 int ini_get(const char *key, char *out, size_t n);
 int ini_set(const char *section, const char *key, const char *value);
+void render_screenshot(void);
 int ini_set_note(const char *section, const char *key, const char *value, const char *note);
 void input_setting(const char *key, const char *value);
 void gameopts_setting(const char *key, const char *value);   // gameopts.c: Cheats / Silly / depth of field
@@ -178,6 +179,9 @@ static const Row GRAPHICS_ROWS[] = {
         "the 3D and HUD drawn this many times larger, then fitted to the window; window = the window's height / 720"),
     // (SMAA / MSAA not offered: no such pass yet, and the game's own render targets aren't multisampled)
     Sel("Anti-aliasing", "Graphics", "aa", "off", "Off|FXAA", "off|fxaa", "off, or fxaa: edges smoothed in the finished image"),
+    Sel("Upscaling", "Graphics", "upscale", "bilinear", "Bilinear|Bicubic|FSR 1", "bilinear|bicubic|fsr1",
+        "how the game's image is enlarged to the window when it is drawn smaller (render scale below the window): bilinear "
+        "(as before), bicubic (sharper), fsr1 (AMD FidelityFX Super Resolution 1: edge-aware, then sharpened)"),
     Sel("Texture filtering", "Graphics", "tex_filter", "default",
              "Default|Anisotropic 2x|Anisotropic 4x|Anisotropic 8x|Anisotropic 16x", "default|af2|af4|af8|af16"),
     Head("Quality"),
@@ -297,7 +301,7 @@ static void put(const Row &r, const char *v) {
     if (!strcmp(r.section, "Cheats") && strcmp(v, r.def)) ach_casual("cheats");   // unlocks stop counting as Ranked
     if (!strcmp(k, "fullscreen") || !strcmp(k, "window_size") || !strcmp(k, "monitor")) gfx_display_changed(-1);
     else if (!strcmp(k, "vsync")) gfx_vsync_changed();
-    else if (!strcmp(k, "aspect") || !strcmp(k, "brightness") || !strcmp(k, "aa") || !strcmp(k, "render_scale") ||
+    else if (!strcmp(k, "aspect") || !strcmp(k, "brightness") || !strcmp(k, "aa") || !strcmp(k, "upscale") || !strcmp(k, "render_scale") ||
              !strcmp(k, "shadows") || !strcmp(k, "big_heads")) render_display_changed();
     else input_setting(k, v), gameopts_setting(k, v);
     rt_log("[menu] %s=%s\n", k, v);
@@ -1808,7 +1812,30 @@ static void barrier(VkCommandBuffer cb, VkImage img, VkImageLayout from, VkImage
                          0, NULL, 1, &b);
 }
 
+// KOPPILE_TEST_SET="<s>:<key>=<value>;..." (tests): at <s> seconds after the first present, the setting changed as a
+// click in the F1 menu changes it (put, on this thread)
+static void test_set(void) {
+    static const char *next = getenv("KOPPILE_TEST_SET");
+    static Uint64 t0 = SDL_GetTicksNS();
+    while (next && *next && (SDL_GetTicksNS() - t0) / 1e9 >= atof(next)) {
+        const char *c = strchr(next, ':'), *end = strchr(next, ';');
+        size_t len = end ? (size_t)(end - next) : strlen(next);
+        char kv[128] = "";
+        if (c && c < next + len && (size_t)(next + len - c - 1) < sizeof kv) memcpy(kv, c + 1, (size_t)(next + len - c - 1));
+        next = end ? end + 1 : "";
+        char *eq = strchr(kv, '=');
+        if (!strcmp(kv, "shot")) { rt_log("[test] screenshot\n"); render_screenshot(); continue; }   // (F3's)
+        if (!eq) continue;
+        *eq = 0;
+        const Row *row = NULL;
+        for (int i = 0; i < NT && !row; i++)
+            for (int j = 0; j < TABS[i].n && !row; j++) if (TABS[i].rows[j].key && !strcmp(TABS[i].rows[j].key, kv)) row = &TABS[i].rows[j];
+        if (row) put(*row, eq + 1);
+        else rt_log("[test] no menu row for %s\n", kv);
+    }
+}
 extern "C" VkImageLayout ui_draw(VkCommandBuffer cb, const GfxTarget *t) {
+    test_set();
     bool open = g_open;
     float at = g_anim_at ? (SDL_GetTicksNS() - g_anim_at) / 1e9f : 1e9f;
     bool menu = open || at < SHUT_ALL_S;                       // (closed, but still playing its close)

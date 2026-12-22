@@ -90,6 +90,25 @@ SOFTWARE.
 - Source: ReTri by Peiikai (MIT), used with Peiikai's permission.
 - Nothing copied yet. This entry is here so later copies are added under it.
 
+### AMD FidelityFX Super Resolution 1 (FSR 1)
+
+- Source: AMD FidelityFX FSR 1 (`ffx_fsr1.h`), MIT.
+- Copyright (c) 2021 Advanced Micro Devices, Inc. All rights reserved.
+- Following its algorithm, written here in GLSL: `engine/runtime/nvn/vk.c` `k_easu_fs` (EASU: the 12-texel edge
+  direction and length analysis, the stretched Lanczos-2 approximation and the 4-texel deringing clamp) and the
+  `rcas()` function of `k_post_fs` (RCAS with its default 0.2-stop sharpness; the noise removal is left out). The
+  Upscaling setting's FSR 1 option uses them.
+- License (MIT): Permission is hereby granted, free of charge, to any person obtaining a copy of this software and
+  associated documentation files (the "Software"), to deal in the Software without restriction, including without
+  limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the
+  Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
+  The above copyright notice and this permission notice shall be included in all copies or substantial portions of
+  the Software. THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT
+  LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL
+  THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF
+  CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+  THE SOFTWARE.
+
 ### Dear ImGui
 
 - Source: Dear ImGui 1.91.9 by Omar Cornut (MIT), copied from LAS Recomp's `third_party/imgui` (which carries LAS's

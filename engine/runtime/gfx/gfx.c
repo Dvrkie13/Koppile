@@ -282,9 +282,12 @@ static void make_swapchain(void) {
         .clipped = VK_TRUE, .oldSwapchain = old, .flags = g.pw ? SC_PID2_PW2 : 0,
     };
     VkSwapchainKHR sc;
-    VKC(vkCreateSwapchainKHR(g.vk.dev, &ci, NULL, &sc));
-    for (uint32_t i = 0; i < g.sc_n; i++) vkDestroyImageView(g.vk.dev, g.sc_view[i], NULL);
+    // the waiter out of the old swapchain first: oldSwapchain must be externally synchronized (a present wait inside
+    // it while it was retired crashed AMD's driver on every few window-mode switches)
     AcquireSRWLockExclusive(&g_sc_lock);
+    VkResult cr = vkCreateSwapchainKHR(g.vk.dev, &ci, NULL, &sc);
+    if (cr != VK_SUCCESS) { ReleaseSRWLockExclusive(&g_sc_lock); FATAL("[gfx] vkCreateSwapchainKHR failed: %d\n", (int)cr); }
+    for (uint32_t i = 0; i < g.sc_n; i++) vkDestroyImageView(g.vk.dev, g.sc_view[i], NULL);
     g.sc = sc;
     if (old) vkDestroySwapchainKHR(g.vk.dev, old, NULL);
     ReleaseSRWLockExclusive(&g_sc_lock);

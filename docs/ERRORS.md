@@ -65,6 +65,12 @@ to reproduce - status. Newest at the bottom of each section. Logs and shots stay
   `shortcut:` in vk.c `render_wide_aspect` (non-uniform render scale would fix it).
 
 ## Fixed
+
+- **Crash switching to Borderless (or any window mode / F11)** (`[crash] exception c0000005`, in amdvlk64.dll on the
+  window thread; F1 > Display > Window mode, or F11 a few times) - the true-frames present waiter was inside
+  `vkWaitForPresent2KHR` on the swapchain being retired by `vkCreateSwapchainKHR(oldSwapchain)` (it must be externally
+  synchronized) - fixed 2026-12-22: the swapchain lock is held across the create too. Repro (local, scratch
+  `f11.ps1`): crashed after 4 F11 presses; fixed: 3 x 30 presses, 45 real switches each, no crash.
 - **Texture-pool slots rewritten while a replay read the pool** (bursts of ~20 consecutive slots at the load from the
   title into Mission 1, every run; an in-between could show the next frame's texture) - a temporary detector in
   objects.c, i60m1 mission route - fixed (twenty-first run): a replay holds the pool lock shared, a registration waits

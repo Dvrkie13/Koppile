@@ -3,6 +3,16 @@
 The plan is `docs/settings/KOPPILE_OWN_ENGINE_PLAN.md`; how the engine is built is `docs/ENGINE_ARCH.md`. Newest
 entries at the bottom of each milestone. Numbers are from the player's 1.1.3 exefs (main build ID d467f5ad…).
 
+**Release check (2026-12-22):** the windowed device lost is the cassette's: the planned wait between plays still lost
+1 of 24 (the hang inside a play with none other in flight; reverted), the cassette off 0 of 24. **The cassette is off by
+default for the release** (`KOPPILE_INTERP_CASSETTE=1` turns it on), so 180 with smoothing is back to ~111 and steps down
+to 90 (60 / 120 / 144 unaffected). On this build: 20 of 20 sandboxed boots (`boots.ps1 -Tag rel`, sandbox `boots_rel`); validation layer
+(`VK_KHRONOS_VALIDATION_LOG_FILENAME`, the layer's own file: stdout loses a short report when a run is killed): title 0,
+Mission 1 0, Story only the known depth-only warning (10 times). Scripted Mission / Story runs need the window focused
+(unfocused, the game ignores the script's presses even with `KOPPILE_NO_FOCUS_PAUSE=1`). README: the launcher's own-engine renderer, the Releases link. `main` merged
+(`-s ours`: its Launcher v2 is superseded by 14b8f48) and pushed to GitHub (private).
+**Next run: start with** what in the recorded cassette hangs the GPU (the breadcrumbs: the hang starts at a play
+that opens its command buffer), then turn the cassette back on for 180.
 **Twenty-fourth run (2026-12-17):** Start state: tree clean (only the owner's untracked prompt / tool files), exe =
 HEAD's engine code. The prompt's A description (111 a second, no command reuse) predated the cassette, so A went to the
 pacer's decisions. **A: 180 with smoothing now holds in exclusive / borderless** (8 of 8 runs since the load rule at

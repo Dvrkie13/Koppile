@@ -2856,7 +2856,8 @@ void render_show(int slot) {
 }
 static int cassette_on(void) {
     static int on = -1;
-    if (on < 0) { const char *e = getenv("KOPPILE_INTERP_CASSETTE"); on = !e || atoi(e); }
+    // off unless KOPPILE_INTERP_CASSETTE=1: a play hangs the GPU ~1 in 8 windowed title runs (ERRORS.md); 0 in 24 off
+    if (on < 0) { const char *e = getenv("KOPPILE_INTERP_CASSETTE"); on = e && atoi(e); }
     return on && g_cas.cmd && render_tape_ok();
 }
 // the replay for the frame's first in-between, recorded into the cassette (0: it failed; nothing of it is used)

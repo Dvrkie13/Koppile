@@ -40,6 +40,11 @@ to reproduce - status. Newest at the bottom of each section. Logs and shots stay
   is the copy's barrier against the previous play's reads enough across command buffers? the timestamp query or
   anything else written inside it; textures freed since it was recorded). A cheap test: make each play wait for the
   previous play's submission (`submission_done(g_cas.subno)` in `cassette_play`) and see if the rate goes to 0.
+  **Release (2026-12-22): the cassette is off by default** (`KOPPILE_INTERP_CASSETTE=1` turns it on). The wait above was
+  tried: 1 of 24 (`rel_*`), the hang inside the first play of a command buffer with no other play in flight, so the
+  overlap isn't it; reverted. Cassette off: **0 of 24** (`relnc_*`). The cost: 180 with smoothing goes back to the
+  pre-cassette ~111 a second and steps down to 90; 60 / 120 / 144 are as before the cassette. Open: what inside the
+  recorded cassette hangs the GPU.
 - **Windowed, ~11% of images reach the screen a refresh early / late in pairs** (180 Hz screen, smoothing on;
   hand-off-to-screen 12-24 ms) - `KOPPILE_TRUE_TRACE` + `build/tmp/tf/tran.py` on any windowed smoothing run - open, the
   desktop compositor's (exclusive fullscreen: 2.6 ms, gaps exact).

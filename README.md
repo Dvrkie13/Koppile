@@ -1,3 +1,5 @@
+![Koppile: Pikmin 3 Deluxe, running natively on PC. Unofficial fan port, built from your own copy of the game](docs/banner/banner.png)
+
 # Koppile
 
 **Koppile is an unofficial static PC recompilation of Pikmin 3 Deluxe (Nintendo Switch).** The game's 32-bit ARM code is translated to C once, compiled for Windows, and run against our own reimplementation of the Switch system services. The name is Koppai (the home planet in Pikmin 3) + compile.

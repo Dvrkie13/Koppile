@@ -3,6 +3,19 @@
 The plan is `docs/settings/KOPPILE_OWN_ENGINE_PLAN.md`; how the engine is built is `docs/ENGINE_ARCH.md`. Newest
 entries at the bottom of each milestone. Numbers are from the player's 1.1.3 exefs (main build ID d467f5ad…).
 
+**Settings pass (2026-12-22, evening):** **the Borderless crash fixed** (switching window mode or F11: the
+true-frames waiter was inside `vkWaitForPresent2KHR` on the swapchain `vkCreateSwapchainKHR` was retiring; the lock
+now covers the create; 4 presses crashed it, 3 x 30 after don't). **Upscaling** (Graphics: Bilinear / Bicubic /
+FSR 1, live) when the game's image is drawn larger: bicubic Catmull-Rom, FSR 1 EASU + RCAS from AMD's algorithm (MIT,
+THIRD_PARTY.md); anisotropic filtering was already there (Texture filtering, 2x-16x, at the next start: log line
+checked). **Settings audit** with the new `KOPPILE_TEST_SET` hook (a change as an F1 click makes it): Mission 1, 184
+live changes over every live row, twice, no crash / device lost, clock 1.000, 98 screenshots (sizes follow the window
+and mode; brightness, timer, squad count, enemy size, render-scale detail, upscaling visibly change). Start-time rows
+each started once: smoothing on, legacy 120, AF 16x, texture packs, monitor 2, German (title "Drücke L+R"), Xbox
+prompts and the controller scheme start without errors (prompts not seen: the title has none of the picture-font
+glyphs). **The launcher's Settings page** wrote the classic build's keys, which the new engine ignores; it now shows
+the engine's own rows (shot and ini checked in its test mode). README: smoothing is off by default on the new engine.
+20 of 20 boots (`boots_rel2`). Open: a rare guest crash loading Mission 1 (1 in ~121 runs, ERRORS.md).
 **Release check (2026-12-22):** the windowed device lost is the cassette's: the planned wait between plays still lost
 1 of 24 (the hang inside a play with none other in flight; reverted), the cassette off 0 of 24. **The cassette is off by
 default for the release** (`KOPPILE_INTERP_CASSETTE=1` turns it on), so 180 with smoothing is back to ~111 and steps down

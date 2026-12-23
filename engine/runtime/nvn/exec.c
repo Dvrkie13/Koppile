@@ -366,7 +366,9 @@ void pace_note_present(void) {
         LOG("[pace] a load: %d in-betweens at most, the next 2 windows not judged\n", g_mid_cap);
     } else if (was_fresh) strike = 0, settle -= settle > 0;
     else if (settle > 0) settle--, strike = 0, LOG("[pace] settling after a load: not judged\n");
-    else if (g_ratio && win_short * 10 > win_all) strike = 0, LOG("[pace] the window's count changed (%d of %d frames under %d): not judged\n", win_short, win_all, g_win_made);
+    // (only while the cap is mostly met: a third or more of the frames under it is the budget failing to sustain it, judged;
+    // without the cassette 145-256 of ~298 frames fell short at 180 and 5 stayed tried at 3-3.8x for minutes)
+    else if (g_ratio && win_short * 10 > win_all && win_short * 3 < win_all) strike = 0, LOG("[pace] the window's count changed (%d of %d frames under %d): not judged\n", win_short, win_all, g_win_made);
     else if (uneven && late_n >= 3 && waited < late_ms * 0.5)
         strike = 0, LOG("[pace] the game's own frames hitched (%d late, %.0f ms over; it waited %.0f ms for the render thread): not judged\n", late_n, late_ms, waited);
     else if (uneven && scr > 0 && scr <= 2.0 && !strike++) LOG("[pace] uneven once (screen %.2fx): judged if the next window is too\n", scr);

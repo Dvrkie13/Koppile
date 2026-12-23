@@ -69,6 +69,11 @@ to reproduce - status. Newest at the bottom of each section. Logs and shots stay
 
 ## Fixed
 
+- **Smoothing at 180 with the cassette off stayed at 5 in-betweens while uneven (p99 3-3.8x for minutes)** - Mission 1
+  at 180, `frame_mode=interp` - the pacer skipped judging any window whose in-between count changed in over 10% of its
+  frames, and without the cassette 145-256 of ~298 frames fell short every window - fixed 2026-12-22: judged when a
+  third or more fall short. Mission 1 at 180, 3 runs: backs off to 2 (90 a second, p99 1.40-1.47x) and retries 5
+  after 20, then 40 s; 60 Hz unchanged (57 a second).
 - **The launcher's Settings page did nothing on the new engine for Render scale, Anti-aliasing, VSync, Frame rate
   and Shadows Off** - it wrote the classic build's keys (`resolution`, `anti_aliasing`, `forced_vsync`, `fps_mode`,
   `shadows=0`), which the engine never reads - fixed 2026-12-22: with the new engine the page shows the engine's own

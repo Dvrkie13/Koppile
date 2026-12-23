@@ -15,7 +15,9 @@ each started once: smoothing on, legacy 120, AF 16x, texture packs, monitor 2, G
 prompts and the controller scheme start without errors (prompts not seen: the title has none of the picture-font
 glyphs). **The launcher's Settings page** wrote the classic build's keys, which the new engine ignores; it now shows
 the engine's own rows (shot and ini checked in its test mode). README: smoothing is off by default on the new engine.
-20 of 20 boots (`boots_rel2`). Open: a rare guest crash loading Mission 1 (1 in ~121 runs, ERRORS.md).
+20 of 20 boots (`boots_rel2`). FSR 1 at 180 with smoothing measured against bilinear: no cost of its own, but it
+showed the pacer (bilinear did the same) holding 5 in-betweens at 3-3.8x with the cassette off: fixed (ERRORS.md, `Fixed`).
+Open: a rare guest crash loading Mission 1 (1 in ~121 runs, ERRORS.md).
 **Release check (2026-12-22):** the windowed device lost is the cassette's: the planned wait between plays still lost
 1 of 24 (the hang inside a play with none other in flight; reverted), the cassette off 0 of 24. **The cassette is off by
 default for the release** (`KOPPILE_INTERP_CASSETTE=1` turns it on), so 180 with smoothing is back to ~111 and steps down

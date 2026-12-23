@@ -24,7 +24,7 @@ python tools\build_launcher.py
 
 Needs the Visual Studio C++ tools and Microsoft's WebView2 SDK (the NuGet package `Microsoft.Web.WebView2`, unpacked into `build\deps\webview2`, or `--webview2 <folder>`). The result is `build\launcher\KoppileLauncher.exe`. Running it needs the WebView2 Runtime, which comes with Windows 11 and Edge.
 
-Run from the repo like this, the Build button also needs Python 3, llvm-mingw, nstool and the runtime's libraries (`tools/README.md`, `recompiler/README.md`). Players get all of that in one file instead:
+Run from the repo like this, the Build button also needs Python 3, llvm-mingw, nstool and the engine kit (`python engine/build.py --gamecode --kit build/engine_kit`, see `engine/README.md`). Players get all of that in one file instead:
 
 ## The package (players)
 
@@ -32,7 +32,7 @@ Run from the repo like this, the Build button also needs Python 3, llvm-mingw, n
 python tools\make_package.py --nstool <nstool.exe>
 ```
 
-Makes `build\package\KoppileSetup.exe` (about 70 MB). It installs without admin rights, adds a Start menu and a desktop shortcut and an uninstaller, and starts the launcher. Inside: the launcher, the recompiler, the runtime already built, a trimmed llvm-mingw (only what compiling and linking the game needs), the small Python that llvm-mingw carries, nstool, all licenses, and Koppile's own source (`source\koppile-source.zip`, as the AGPL and GPL ask). Never game data, keys or OpenH264: the script stops if it finds any. A player brings the game, update 1.1.3 and `prod.keys`; the only download is Cisco's OpenH264 DLL, made by the Build step itself.
+Makes `build\package\KoppileSetup.exe` (about 70 MB). It installs without admin rights, adds a Start menu and a desktop shortcut and an uninstaller, and starts the launcher. Inside: the launcher, the engine's kit (its recompiler, and its runtime already built), a trimmed llvm-mingw (only what compiling and linking the game needs), the small Python that llvm-mingw carries, nstool, all licenses, and Koppile's own source (`source\koppile-source.zip`, as the AGPL asks). Never game data or keys: the script stops if it finds any. A player brings the game, update 1.1.3 and `prod.keys`; nothing is downloaded.
 
 - **Picking files:** three dialogs, always in this order: base game, update file, `prod.keys`. The player gives all three; nothing is looked for on the PC.
 - **Updating:** run the newer setup over the old one. `build\` (game, saves, mods, settings) is never touched by the setup.
@@ -71,6 +71,6 @@ The Settings tab (or F1 in the launcher) changes the same `Koppile.ini` as the i
 
 `KOPPILE_LAUNCHER_TEST=<folder>` keeps the window off screen and reads that folder: `pick.txt` (answers for the pickers, one per line), `ask.txt` (`yes` or `no` for questions), `cmd.txt` (`js <code>`, `shot <name>`, `quit`). It writes `out.txt`, `clipboard.txt` and screenshots of the page. `KOPPILE_GAME_ARGS` goes to the game in this mode. Messages are logged instead of shown.
 
-## Playing on the new engine
+## Playing
 
-Build also makes `koppile_engine.exe` in the game folder (`tools/pipeline.py`'s last stage: `engine/tools/gamebuild.py` with the engine kit; in a checkout, make the kit once with `python engine/build.py --gamecode --kit build/engine_kit`). Settings > Engine (shown once it exists) picks New (the default once it is built) or Legacy (classic, the SwitchRECOMP build, kept one release); the choice is kept in `engine.txt` in the work folder, which only ever says `classic` when Legacy was picked. The engine starts with `--game <game folder>`, so it uses that folder's `Koppile.ini`, game files and save. `KOPPILE_ENGINE=<koppile_engine.exe>` overrides the choice for tests. If the game closes by itself, the message points to `koppile_engine.log`.
+Build makes `koppile_engine.exe` in the game folder (`tools/pipeline.py`'s last stage: `engine/tools/gamebuild.py` with the engine kit), and removes what builds before 0.1.0 left there (the old engine's `Koppile.exe`, `Koppile_code.dll` and `Koppile_build\`). Play starts it with `--game <game folder>`, so it uses that folder's `Koppile.ini`, game files and save. `KOPPILE_ENGINE=<koppile_engine.exe>` plays another exe, for tests. If the game closes by itself, the message points to `koppile_engine.log`.

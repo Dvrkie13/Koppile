@@ -3,7 +3,7 @@
 //
 //   KoppileLauncher.exe [--root <repo>] [--work <folder>]
 //
-// root: the folder with launcher/, tools/ and recompiler/ (default: looked for upwards from the exe).
+// root: the folder with launcher/ and tools/ (default: looked for upwards from the exe).
 // work: where the dump, the build and the game folder go (default <root>\build).
 // KOPPILE_LAUNCHER_TEST=<folder>: scripted test mode, see launcher/README.md.
 #include "app.h"

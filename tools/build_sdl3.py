@@ -1,8 +1,7 @@
-"""Build SDL3 (zlib license) as a static library for the Koppile runtime.
+"""Build SDL3 (zlib license) as a static library for Koppile's engine.
 
 Clones libsdl-org/SDL at a pinned release into the git-ignored build/deps/SDL and builds libSDL3.a with the
-same llvm-mingw clang as the runtime, into build/deps/sdl3-mingw. The runtime build (switchrecomp.py
---build-runtime) picks it up from there, or from SWR_SDL3_DIR / SWR_SDL3_LIB.
+same llvm-mingw clang as the engine, into build/deps/sdl3-mingw, where engine/CMakeLists.txt finds it.
 
 Usage: python tools/build_sdl3.py --cc <path to x86_64-w64-mingw32-clang.exe> [--tag release-3.4.20]
 """

@@ -76,7 +76,7 @@ CMakeUserPresets.json
 __pycache__/
 *.pyc
 
-# Cisco's OpenH264 DLL (tools/fetch_openh264.py downloads it; never committed)
+# Cisco's OpenH264 DLL (builds before 0.1.0 downloaded it; never committed)
 openh264*.dll
 openh264*.dll.bz2
 

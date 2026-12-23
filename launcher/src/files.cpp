@@ -234,10 +234,8 @@ void saves_import(const std::wstring& folder) {
 // ---------------------------------------------------------------- settings: the same Koppile.ini as the in-game menu
 
 static const char* KEYS[][2] = {                        // what the page may change: key and the ini section it's kept in
-  {"fullscreen", "Display"}, {"language", "Display"}, {"fps_mode", "Performance"}, {"forced_vsync", "Performance"}, {"show_fps", "Display"},
-  {"resolution", "Graphics"}, {"anti_aliasing", "Graphics"}, {"shadows", "Graphics"}, {"control_scheme", "Input"}, {"vibration", "Input"},
-  // the new engine's own (its F1 menu's keys and sections)
-  {"frame_mode", "Motion smoothing"}, {"render_scale", "Graphics"}, {"upscale", "Graphics"}, {"aa", "Graphics"}, {"tex_filter", "Graphics"}, {"vsync", "Display"}};
+  {"fullscreen", "Display"}, {"language", "Display"}, {"show_fps", "Display"}, {"shadows", "Graphics"}, {"control_scheme", "Input"},
+  {"vibration", "Input"}, {"frame_mode", "Motion smoothing"}, {"render_scale", "Graphics"}, {"upscale", "Graphics"}, {"aa", "Graphics"}, {"tex_filter", "Graphics"}, {"vsync", "Display"}};
 static fs::path ini_path() { return g_game / L"Koppile.ini"; }
 static bool key_line(const std::string& l, const std::string& k) { return l.compare(0, k.size(), k) == 0 && l.size() > k.size() && l[k.size()] == '='; }
 static std::vector<std::string> ini_lines() {
@@ -249,17 +247,11 @@ void settings_send() {
     auto v = ini_lines(); std::string o;
     for (auto& k : KEYS) for (auto& l : v) if (key_line(l, k[0])) { o += std::string(o.empty() ? "" : ",") + js(k[0]) + ":" + js(l.substr(strlen(k[0]) + 1)); break; }
     std::error_code e;
-    if (fs::exists(g_game / L"koppile_engine.exe", e)) o += std::string(o.empty() ? "" : ",") + "\"engine\":" + js(engine_choice());
     post(std::string("{\"t\":\"settings\",\"built\":") + (fs::exists(ini_path(), e) ? "true" : "false") + ",\"values\":{" + o + "}}");
   });
 }
-// The engine choice is the launcher's own, in engine.txt next to launcher.txt: not in Koppile.ini, which the classic exe rewrites.
-// M7: the new engine is the default once it is built; "classic" (Legacy) only when picked.
-std::string engine_choice() { std::error_code e; return read_text(g_work / L"engine.txt").rfind("classic", 0) != 0 && fs::exists(g_game / L"koppile_engine.exe", e) ? "new" : "classic"; }
-
 void settings_set(const std::string& key, const std::string& value) {
   work([=] {
-    if (key == "engine") { if (value == "new" || value == "classic") write_text(g_work / L"engine.txt", value); settings_send(); return; }
     if (game_running()) { tell("The game is running: change settings there with F1."); settings_send(); return; }
     const char* sec = nullptr; for (auto& k : KEYS) if (key == k[0]) sec = k[1];
     if (!sec || value.size() > 40 || value.find_first_of("\r\n") != std::string::npos) return;

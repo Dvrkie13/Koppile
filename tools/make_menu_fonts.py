@@ -1,4 +1,4 @@
-"""Koppile: makes runtime/menu_fonts_koppile.h (the settings menu's two fonts as C arrays) from the open-licensed
+"""Koppile: makes engine/runtime/ui/menu_fonts_koppile.h (the settings menu's two fonts as C arrays) from the open-licensed
 (SIL OFL 1.1) Fredoka and Nunito variable fonts. Needs fontTools.
 
   python tools/make_menu_fonts.py <folder with Fredoka.ttf and Nunito.ttf>
@@ -12,7 +12,7 @@ from fontTools.varLib import instancer
 from fontTools import subset
 
 src = sys.argv[1]
-out = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'recompiler', 'switchrecomp', 'runtime', 'menu_fonts_koppile.h')
+out = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'engine', 'runtime', 'ui', 'menu_fonts_koppile.h')
 TEXT = set(range(0x20, 0x7F)) | set(range(0xA0, 0x180)) | {0x2013, 0x2014, 0x2018, 0x2019, 0x201C, 0x201D, 0x2026, 0x2022, 0xD7}
 parts = ['/* Made by tools/make_menu_fonts.py: Fredoka (c) The Fredoka Project Authors and Nunito (c) The Nunito Project Authors,\n'
          '   SIL Open Font License 1.1 (art/fonts/). One weight each, Latin only, renamed. Do not edit. */\n']

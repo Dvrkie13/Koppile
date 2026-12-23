@@ -1,5 +1,5 @@
-# Koppile engine: our own recompiler output + runtime (MIT). Built with clang (llvm-mingw on Windows), separate from
-# the SwitchRECOMP build at the repo root. engine/build.py configures and builds it into build/engine/.
+# Koppile engine: our own recompiler output + runtime (MIT). Built with clang (llvm-mingw on Windows).
+# engine/build.py configures and builds it into build/engine/.
 cmake_minimum_required(VERSION 3.20)
 project(koppile_engine C CXX)   # C++ only for Dear ImGui and the menu (runtime/ui/)
 

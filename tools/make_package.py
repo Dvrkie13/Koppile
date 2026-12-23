@@ -3,10 +3,11 @@
   python tools/make_package.py [--llvm <llvm-mingw folder>] [--nstool <nstool.exe>] [--out <folder>] [--no-setup]
 
 Makes build/package/Koppile/ (the folder) and build/package/KoppileSetup.exe (one file that installs it). It holds the
-launcher, the recompiler, the runtime already built, a trimmed llvm-mingw, the small Python that comes with it, nstool,
-all licenses and Koppile's own source. Never game data, keys or OpenH264 (Cisco's DLL is fetched on the player's PC).
+launcher, the engine's kit (its runtime already built; the game is recompiled and linked on the player's PC), a
+trimmed llvm-mingw, the small Python that comes with it, nstool, all licenses and Koppile's own source. Never game
+data or keys.
 
-Needs the same things as building the launcher and the runtime, plus a committed work tree (the source in the package is
+Needs the same things as building the launcher and the engine, plus a committed work tree (the source in the package is
 the commit's).
 """
 import argparse, ctypes, glob, hashlib, json, os, re, shutil, struct, subprocess, sys
@@ -16,18 +17,16 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, 'tools'))
 import build_launcher, pipeline
 
-REC = 'recompiler/switchrecomp'
-OUR = ['launcher/launcher.html', 'tools/pipeline.py', 'tools/verify_dump.py', 'tools/fetch_openh264.py', 'tools/bunzip2.py', 'README.md', 'LICENSE',
-       REC + '/LICENSE.txt', REC + '/NOTICE.txt', REC + '/README.txt', REC + '/runtime/cpu.h', REC + '/runtime/cpu_helpers.c', REC + '/runtime/a32.h']
-OUR_GLOBS = ['launcher/fonts/*.woff2', 'patches/*.txt', 'recompiler/entries_*.txt', REC + '/*.py', 'art/fonts/*.txt', 'engine/tools/*.py', 'engine/runtime/game_addresses/*.h']
+OUR = ['launcher/launcher.html', 'tools/pipeline.py', 'tools/verify_dump.py', 'README.md', 'LICENSE']
+OUR_GLOBS = ['launcher/fonts/*.woff2', 'patches/*.txt', 'art/fonts/*.txt', 'engine/tools/*.py', 'engine/runtime/game_addresses/*.h']
 BIN = ['x86_64-w64-mingw32-clang.exe', 'clang.exe', 'clang-[0-9]*.exe', 'libLLVM-*.dll', 'libclang-cpp.dll', 'libc++.dll', 'libunwind.dll',
        'libwinpthread-1.dll', 'ld.lld.exe', 'mingw32-common.cfg', 'x86_64-*.cfg']
 # what linking the game's DLL can ask for
 LIBS = ['crt*.o', 'dllcrt*.o', 'libmingw32.a', 'libmingwex.a', 'libmsvcrt.a', 'libmsvcrt-os.a', 'libucrt*.a', 'libmoldname.a', 'libkernel32.a',
         'libuser32.a', 'libadvapi32.a', 'libshell32.a', 'libunwind*.a', 'libwinpthread*.a', 'libpthread*.a', 'libm.a', 'libgcc*.a', 'libapi-ms-win-crt-*.a']
 PYSKIP = re.compile(r'(^|/)(test|tests|idlelib|tkinter|turtledemo|ensurepip|lib2to3|pydoc_data|__pycache__|site-packages|config-[^/]*|unittest|sqlite3|curses|dbm|venv)(/|$)')
-# nothing from a game, no keys, no OpenH264
-BANNED = re.compile(r'\.(nsp|nsz|xci|xcz|nca|nso|nro|npdm|tik|cnmt|nacp|keys|sav|szs|bfres|bntx|sarc|bfstm|bars|msbt|ppm)$|(^|/)(main|rtld|sdk|subsdk\d)$|(^|/)(romfs|exefs|save)(/|$)|openh264', re.I)
+# nothing from a game, no keys
+BANNED = re.compile(r'\.(nsp|nsz|xci|xcz|nca|nso|nro|npdm|tik|cnmt|nacp|keys|sav|szs|bfres|bntx|sarc|bfstm|bars|msbt|ppm)$|(^|/)(main|rtld|sdk|subsdk\d)$|(^|/)(romfs|exefs|save)(/|$)', re.I)
 
 
 class Pack:
@@ -98,14 +97,9 @@ def main():
     for r in OUR + [os.path.relpath(x, ROOT).replace('\\', '/') for g in OUR_GLOBS for x in glob.glob(os.path.join(ROOT, *g.split('/')))]:
         if r not in tracked: sys.exit('not in git: ' + r)
         p.add(os.path.join(ROOT, r), r)
-    # the runtime, built by the pipeline (it only builds what changed)
-    class Wk: tmp = os.path.join(ROOT, 'build', 'tmp')
-    os.makedirs(Wk.tmp, exist_ok=True)
-    rt = pipeline.do_runtime(Wk, cc, pipeline.Bar(), pipeline.runtime_id())
-    p.add(rt, REC + '/bin/runtime_win64_win32.exe')
     lo = os.path.join(ROOT, 'build', 'package', 'launcher'); build_launcher.build(lo, None)
     p.add(os.path.join(lo, 'KoppileLauncher.exe'), 'KoppileLauncher.exe')
-    # the new engine's kit (engine/build.py only builds what changed); the game code is made on the player's PC
+    # the engine's kit (engine/build.py only builds what changed); the game code is made on the player's PC
     kit = os.path.join(ROOT, 'build', 'engine_kit')
     subprocess.run([sys.executable, os.path.join(ROOT, 'engine', 'build.py'), '--gamecode', '--kit', kit], check=True)   # (its own default compiler: another one reconfigures and rebuilds it all)
     p.tree(kit, 'engine_kit')
@@ -128,13 +122,9 @@ def main():
     for x in ('python.exe', 'libpython%s.dll' % pl[6:], 'libpython3.dll', 'libffi-8.dll'): p.add(os.path.join(py, 'bin', x), 'toolchain/python/bin/' + x)
     p.tree(os.path.join(py, 'lib', pl), 'toolchain/python/lib/' + pl, lambda r: not PYSKIP.search(r) and not r.endswith(('.a', '.pyc')))
     p.add(a.nstool, 'toolchain/nstool.exe')
-    # licenses and the source (AGPL-3.0 and GPL-3.0 ask for it)
+    # licenses and the source (the AGPL-3.0 asks for it)
     p.add(os.path.join(llvm, 'LICENSE.TXT'), 'licenses/llvm-mingw.txt'); p.add(os.path.join(py, 'LICENSE.txt'), 'licenses/python.txt')
-    for n in ('LICENSE', 'LICENSE.apache', 'NOTICE'): p.add(os.path.join(ROOT, REC, 'runtime', 'snxvk', n), 'licenses/scarletnx-vulkan-' + n + '.txt')
-    for d, n in (('opus', 'LICENSE'), ('oh264', 'LICENSE'), ('vp9', 'LICENSE-libvpx.txt'), ('spvc', 'LICENSE-SPIRV-Cross.txt'), ('bcn', 'LICENSE_texture2ddecoder.txt')):
-        p.add(os.path.join(ROOT, REC, 'runtime', d, n), 'licenses/%s-%s.txt' % (d, os.path.splitext(n)[0]))
     for n in ('Fredoka-OFL.txt', 'Nunito-OFL.txt'): p.add(os.path.join(ROOT, 'art', 'fonts', n), 'licenses/' + n)
-    for n in ('LICENSE.txt', 'NOTICE.txt'): p.add(os.path.join(ROOT, REC, n), 'licenses/switchrecomp-' + n)
     p.add(os.path.join(ROOT, 'engine', 'third_party', 'imgui', 'LICENSE.txt'), 'licenses/imgui-LICENSE.txt')
     for n in ('OFL-DotGothic16.txt', 'OFL-Silkscreen.txt'): p.add(os.path.join(ROOT, 'engine', 'runtime', 'ui', 'fonts', n), 'licenses/' + n)
     ra = os.path.join(ROOT, 'engine', 'third_party', 'recomp_achievements')     # in the engine kit (librl_achievements.a)
@@ -142,22 +132,17 @@ def main():
                      ('sdk/third_party/cjson/LICENSE', 'cjson-LICENSE.txt')):
         p.add(os.path.join(ra, *src.split('/')), 'licenses/' + dst)
     p.add(os.path.join(ROOT, 'LICENSE'), 'licenses/koppile-LICENSE.txt')
-    deps = os.path.join(ROOT, REC, 'runtime', 'snxvk', 'deps')
-    for d in sorted(os.listdir(deps)):
-        for x in glob.glob(os.path.join(deps, d, 'LICENSE*')):
-            if os.path.isfile(x): p.add(x, 'licenses/%s-%s.txt' % (d, os.path.splitext(os.path.basename(x))[0]))
     sdl = os.path.join(ROOT, 'build', 'deps', 'SDL', 'LICENSE.txt')
     if os.path.isfile(sdl): p.add(sdl, 'licenses/SDL3.txt')
     p.text('licenses/nstool.txt', NSTOOL)
     os.makedirs(os.path.join(out, 'source'), exist_ok=True)
     subprocess.run(['git', '-C', ROOT, 'archive', '--format=zip', '-o', os.path.join(out, 'source', 'koppile-source.zip'), 'HEAD'], check=True)
-    p.text('package.json', json.dumps({'commit': git('rev-parse', 'HEAD'), 'runtime': pipeline.verify_dump.sha256_file(rt)}, indent=2) + '\n')
+    p.text('package.json', json.dumps({'commit': git('rev-parse', 'HEAD')}, indent=2) + '\n')
     # last look: nothing that doesn't belong
     import zipfile
     names = [os.path.relpath(os.path.join(d, n), out).replace('\\', '/') for d, _, f in os.walk(out) for n in f]
     with zipfile.ZipFile(os.path.join(out, 'source', 'koppile-source.zip')) as z: names += ['source.zip/' + n for n in z.namelist()]
-    # our own oh264 loader and headers are source code, not Cisco's decoder
-    wrong = [n for n in names if BANNED.search(n) and not re.search(r'fetch_openh264\.py$|oh264_koppile\.c$', n) and not n.startswith('toolchain/llvm-mingw/include/')]
+    wrong = [n for n in names if BANNED.search(n) and not n.startswith('toolchain/llvm-mingw/include/')]
     if wrong: sys.exit('These must not be in the package: ' + ', '.join(wrong[:10]))
     print('%s: %d files, %.0f MB' % (out, len(names), sum(os.path.getsize(os.path.join(d, n)) for d, _, f in os.walk(out) for n in f) / 1e6))
     if not a.no_setup: make_setup(out, os.path.join(os.path.abspath(a.out), 'KoppileSetup.exe'))

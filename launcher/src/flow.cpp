@@ -131,11 +131,11 @@ static HANDLE g_gproc;
 
 bool game_running() {
   { std::lock_guard<std::mutex> l(g_m); if (g_gproc) return true; }
-  bool yes = false;                                              // started some other way: look at the processes (either engine)
+  bool yes = false;                                              // started some other way: look at the processes
   HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0); if (snap == INVALID_HANDLE_VALUE) return false;
   PROCESSENTRY32W p{sizeof p};
   for (BOOL ok = Process32FirstW(snap, &p); ok && !yes; ok = Process32NextW(snap, &p)) {
-    if (_wcsicmp(p.szExeFile, L"Koppile.exe") && _wcsicmp(p.szExeFile, L"koppile_engine.exe")) continue;
+    if (_wcsicmp(p.szExeFile, L"koppile_engine.exe")) continue;
     fs::path exe = g_game / p.szExeFile;
     HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, p.th32ProcessID); if (!h) { yes = true; break; }
     wchar_t b[2048]; DWORD n = 2048; std::error_code e; if (QueryFullProcessImageNameW(h, 0, b, &n)) yes = fs::equivalent(b, exe, e);
@@ -152,24 +152,18 @@ static BOOL CALLBACK find_cb(HWND h, LPARAM p) {
 
 void flow_play() {
   if (game_running()) { post_text("game", "running"); tell("The game is already running."); return; }
-  fs::path exe = g_game / L"Koppile.exe"; std::wstring cmd = L"\"" + exe.wstring() + L"\""; wchar_t extra[512];
-  // The new engine (Settings > Engine, or KOPPILE_ENGINE=<koppile_engine.exe> for testing) plays with this game
-  // folder's ini, game files and save.
-  wchar_t eng[1024]; std::error_code e; fs::path ex = g_game / L"koppile_engine.exe";
-  bool engine = GetEnvironmentVariableW(L"KOPPILE_ENGINE", eng, 1024) && fs::exists(eng);
-  if (engine) ex = eng;
-  else if (engine_choice() == "new") {
-    if (!fs::exists(ex, e)) { post("{\"t\":\"game\",\"v\":\"ended\",\"error\":\"The new engine isn't built yet. Build again, or pick the classic engine in Settings.\"}"); return; }
-    engine = true;
-  }
-  if (engine) exe = ex, cmd = L"\"" + exe.wstring() + L"\" --game \"" + g_game.wstring() + L"\"";
+  // koppile_engine.exe (or KOPPILE_ENGINE=<exe> for testing) plays with this game folder's ini, game files and save
+  wchar_t eng[1024], extra[512]; std::error_code e; fs::path exe = g_game / L"koppile_engine.exe";
+  if (GetEnvironmentVariableW(L"KOPPILE_ENGINE", eng, 1024) && fs::exists(eng)) exe = eng;
+  if (!fs::exists(exe, e)) { post("{\"t\":\"game\",\"v\":\"ended\",\"error\":\"The game isn't built yet. Press Build.\"}"); return; }
+  std::wstring cmd = L"\"" + exe.wstring() + L"\" --game \"" + g_game.wstring() + L"\"";
   if (!g_test.empty() && GetEnvironmentVariableW(L"KOPPILE_GAME_ARGS", extra, 512)) cmd += std::wstring(L" ") + extra;
   STARTUPINFOW si{sizeof si}; PROCESS_INFORMATION pi{};
   if (!CreateProcessW(exe.c_str(), cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, g_game.c_str(), &si, &pi)) {
     post("{\"t\":\"game\",\"v\":\"ended\",\"error\":\"The game could not be started.\"}"); return; }
   CloseHandle(pi.hThread); { std::lock_guard<std::mutex> l(g_m); g_gproc = pi.hProcess; }
   HANDLE p = pi.hProcess; DWORD pid = pi.dwProcessId;
-  std::thread([p, pid, engine] {
+  std::thread([p, pid] {
     ULONGLONG t0 = GetTickCount64(); bool seen = false;
     while (WaitForSingleObject(p, seen ? INFINITE : 250) == WAIT_TIMEOUT) {
       Find f{pid, false}; EnumWindows(find_cb, (LPARAM)&f);
@@ -178,7 +172,7 @@ void flow_play() {
     DWORD code = 0; GetExitCodeProcess(p, &code); ULONGLONG ms = GetTickCount64() - t0;
     { std::lock_guard<std::mutex> l(g_m); CloseHandle(p); g_gproc = nullptr; }
     std::string err;
-    if (code >= 0xC0000000u || (ms < 15000 && code)) err = std::string("The game closed by itself. ") + (engine ? "koppile_engine.log" : "Koppile.log") + " in the game folder says more.";
+    if (code >= 0xC0000000u || (ms < 15000 && code)) err = "The game closed by itself. koppile_engine.log in the game folder says more.";
     post("{\"t\":\"game\",\"v\":\"ended\",\"error\":" + js(err) + "}");
     if (g_test.empty()) PostMessageW(g_hwnd, WM_APP_MIN, 0, 0);
     saves_send(); settings_send();

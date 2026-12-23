@@ -5,10 +5,10 @@
   python tools/pipeline.py build  (same arguments) [--work <folder>]
 
 The work folder (default build/, git-ignored) gets dump/ (the verified game files), recomp/ (the game folder with
-Koppile.exe) and tmp/. Nothing is written anywhere else, except the runtime's own libraries (git-ignored, no game data).
+koppile_engine.exe) and tmp/. Nothing is written anywhere else.
 
-It downloads one thing, Cisco's OpenH264 DLL, through tools/fetch_openh264.py. Nothing comes from Nintendo. Keys are
-only passed to nstool as a file path: they're never read here, printed, logged or copied.
+It downloads nothing, and nothing comes from Nintendo. Keys are only passed to nstool as a file path: they're never
+read here, printed, logged or copied.
 
 Lines for the launcher start with '@':
   @state <none|dump|stale|ready>     @stage <text>     @progress <0-100>     @error <text>     @note <text>     @done
@@ -18,19 +18,15 @@ Everything else is the log. Exit code 0 = fine, 1 = failed (an @error line says 
 import argparse, errno, glob, hashlib, json, os, re, shutil, subprocess, sys, threading, time, traceback
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-RECOMP = os.path.join(ROOT, 'recompiler', 'switchrecomp')
-RT = os.path.join(RECOMP, 'runtime')
-ICON = os.path.join(ROOT, 'art', 'icon.ico')
 sys.path.insert(0, os.path.join(ROOT, 'tools'))
 import verify_dump
 
 NAME = 'Koppile'
 GiB = 1 << 30
 # How the bar is shared out, from how long each stage takes on a hard drive.
-STAGES = [('verify', 'Verifying the dump', 0, 2), ('exefs', 'Extracting main NSO', 2, 4),
-          ('romfs', 'Extracting the game data', 4, 45), ('recomp', 'Recompiling ARM32 → C', 45, 58),
-          ('code', 'Compiling the game code', 58, 80), ('runtime', 'Compiling C++ runtime', 80, 86),
-          ('link', 'Linking & packing assets', 86, 88), ('engine', 'Building the new engine', 88, 100)]
+STAGES = [('verify', 'Verifying the dump', 0, 2), ('romfs', 'Extracting the game data', 2, 55),
+          ('exefs', 'Extracting main NSO', 55, 56), ('link', 'Packing assets', 56, 58),
+          ('engine', 'Recompiling and compiling the game', 58, 100)]
 
 
 class Fail(Exception):
@@ -66,52 +62,20 @@ def find(pattern):
     return glob.glob(os.path.join(ROOT, *pattern.split('/')))
 
 
-def code_sources():          # what decides the recompiled game code
-    return ([p for p in find('recompiler/switchrecomp/*.py') if os.path.basename(p) not in ('tools_sym.py', 'brt.py')]
-            + find('recompiler/entries_*.txt') + [os.path.join(RT, n) for n in ('cpu.h', 'cpu_helpers.c', 'a32.h', 'recomp.h')
-                                                  if os.path.isfile(os.path.join(RT, n))])
-
-
-def vulkan_sources():
-    r = [os.path.join(RT, 'snxvk', 'build_lib_win.py')]
-    for d, _, names in os.walk(os.path.join(RT, 'snxvk', 'src')): r += [os.path.join(d, n) for n in names]
-    return r
-
-
-def runtime_sources():
-    r = [p for e in ('c', 'h', 'cpp', 'inc') for p in glob.glob(os.path.join(RT, '*.' + e))]
-    for d in ('bcn', 'spvc'):
-        for a, _, names in os.walk(os.path.join(RT, d)): r += [os.path.join(a, n) for n in names if n.endswith(('.c', '.h', '.cpp'))]
-    return r + vulkan_sources() + [os.path.join(RECOMP, 'switchrecomp.py'), ICON]
-
-
-# A packaged Koppile (tools/make_package.py) brings the runtime already built, so nothing but the game is compiled.
+# A packaged Koppile (tools/make_package.py) brings the engine's runtime already built (the kit), so only the game is compiled.
 PACKAGE = os.path.join(ROOT, 'package.json')
-PREBUILT = os.path.join(RECOMP, 'bin', 'runtime_win64_win32.exe')
 
 
 def packaged(): return os.path.isfile(PACKAGE)
 
 
-# The new engine (engine/): its runtime comes as a kit, the game code is made here by engine/tools/gamebuild.py.
+# The engine (engine/): its runtime comes as a kit, the game code is made here by engine/tools/gamebuild.py.
 KIT = os.path.join(ROOT, 'engine_kit') if packaged() else os.path.join(ROOT, 'build', 'engine_kit')
 
 
 def engine_id():
     kit = [os.path.join(KIT, 'kit.json')] + glob.glob(os.path.join(KIT, 'obj', '*'))
     return digest(find('engine/tools/*.py') + kit)
-
-
-def pgo():
-    """(flags, id) of the profile-guided build (tools/pgo.py), empty without its data."""
-    d = os.path.join(ROOT, 'build', 'pgo', 'koppile.profdata')
-    if not os.path.isfile(d): return '', ''
-    return ('-fprofile-use=%s -Wno-profile-instr-unprofiled -Wno-profile-instr-out-of-date -Wno-backend-plugin' % d.replace('\\', '/') if ' ' not in d else ''), verify_dump.sha256_file(d)
-
-
-def runtime_id():
-    if packaged(): return 'package ' + verify_dump.sha256_file(PREBUILT)
-    return digest(runtime_sources(), pgo()[1])
 
 
 def read_json(p):
@@ -132,7 +96,7 @@ class Work:
         self.dump = os.path.join(self.dir, 'dump'); self.game = os.path.join(self.dir, 'recomp')
         self.tmp = os.path.join(self.dir, 'tmp'); self.stamp = os.path.join(self.game, 'build.json')
         self.romstamp = os.path.join(self.dump, 'romfs.json'); self.data = os.path.join(self.game, NAME + '_data')
-        self.exe = os.path.join(self.game, NAME + '.exe'); self.dll = os.path.join(self.game, NAME + '_code.dll')
+        self.exe = os.path.join(self.game, 'koppile_engine.exe')
 
 
 def tree_size(d):
@@ -164,11 +128,11 @@ def romfs_ok(w):
 def state(w):
     """none: nothing yet; dump: verified, not built; stale: built by another version of Koppile; ready: up to date."""
     s = read_json(w.stamp)
-    have = os.path.isfile(w.exe) and os.path.isfile(w.dll) and os.path.isfile(os.path.join(w.data, 'exefs', 'main'))
-    if have and s.get('done') and s.get('dll_size') == os.path.getsize(w.dll) and os.path.isdir(os.path.join(w.data, 'romfs')) \
+    have = os.path.isfile(w.exe) and os.path.isfile(os.path.join(w.data, 'exefs', 'main'))
+    if have and s.get('done') and s.get('exe_size') == os.path.getsize(w.exe) and os.path.isdir(os.path.join(w.data, 'romfs')) \
             and romfs_ok(w):
-        fresh = s.get('code') == digest(code_sources()) and s.get('runtime') == runtime_id()
-        return 'ready' if fresh else 'stale'
+        return 'ready' if s.get('engine') == engine_id() else 'stale'
+    if have and s.get('done') and 'engine' not in s: return 'stale'                        # built before 0.1.0 (the old engine)
     v = read_json(os.path.join(w.dump, 'verified.json'))
     if v.get('main_build_id') == verify_dump.MAIN_BUILD_ID and exefs_ok(os.path.join(w.dump, 'exefs')): return 'dump'
     return 'none'
@@ -315,131 +279,49 @@ def link_romfs(w):
         need_space(w.dir, 8, 'Copying the game data'); shutil.copytree(src, dst)
 
 
-def do_code(w, cc, bar, code_id):
-    sys.path.insert(0, RECOMP)
-    build = os.path.join(w.game, NAME + '_build')
-    bar.stage('recomp')
-    need_space(w.dir, 4, 'Compiling the game')
-    marks = [('Analyzing', 0.05), ('functions', 0.3), ('Translating', 0.4), ('C code:', 1.0)]
-    files0 = time.time() - 2
-    def line(l):
-        for k, f in marks:
-            if k in l: bar.part(f)
-    def poll():
-        n = sum(1 for p in glob.glob(os.path.join(build, 'code_*.c')) if os.path.getmtime(p) >= files0)
-        if n: bar.part(0.4 + 0.6 * min(1, n / 210))
-    code, lines = run([sys.executable, os.path.join(RECOMP, 'switchrecomp.py'), w.data, '-o', NAME, '--outdir', w.game, '--no-build'],
-                      w, on_line=line, poll=poll)
-    if code: raise Fail('Recompiling failed: ' + why(lines, 'see the log'))
-    bar.stage('code')
-    def cline(l):
-        m = re.search(r'compiled (\d+)/(\d+)', l)
-        if m: bar.part(int(m.group(1)) / max(1, int(m.group(2))) * 0.97)
-    code, lines = run([sys.executable, os.path.abspath(__file__), '_cc', build, cc, w.dll], w, on_line=cline)
-    if code: raise Fail('Compiling the game code failed: ' + why(lines, 'see the log'))
-
-
-def cc_step(build, cc, dll):
-    """(internal) compile the generated C and link the game module."""
-    sys.path.insert(0, RECOMP)
-    import switchrecomp as sr
-    files = [os.path.join(build, 'module.c')] + sorted(glob.glob(os.path.join(build, 'code_*.c')))
-    # leave a little of the PC free; big files need about 1 GB each while they compile
-    jobs = max(1, min(8, (os.cpu_count() or 4) - 1))
-    out('compiling %d files with %s, %d at a time' % (len(files), os.path.basename(cc), jobs))
-    objs = sr.compile_all(files, cc, '2', build, True, jobs, out, ['-ffp-contract=off'])
-    sr.link_module(objs, cc, dll + '.new', True, out)
-    os.replace(dll + '.new', dll)
-    out('linked %s (%.1f MB)' % (os.path.basename(dll), os.path.getsize(dll) / 1e6))
-
-
-def do_runtime(w, cc, bar, rid):
-    if packaged():
-        if not os.path.isfile(PREBUILT) or verify_dump.sha256_file(PREBUILT) != read_json(PACKAGE).get('runtime'):
-            raise Fail("Koppile's own files are damaged. Run KoppileSetup.exe again.")
-        out("the runtime came with Koppile"); return PREBUILT
-    bar.stage('runtime')
-    made = os.path.join(RECOMP, 'bin', 'runtime_win64_win32.exe'); stamp = made + '.json'
-    cid = digest([], os.path.basename(os.path.dirname(os.path.dirname(cc))))
-    if os.path.isfile(made) and read_json(stamp) == {'runtime': rid, 'cc': cid, 'size': os.path.getsize(made)}:
-        out('the runtime is up to date'); return made
-    sdl = os.path.join(ROOT, 'build', 'deps', 'sdl3-mingw', 'libSDL3.a')
-    if not os.path.isfile(sdl) and not os.environ.get('SWR_SDL3_LIB'):
-        raise Fail('SDL3 is not built yet, so controllers would not work. Run tools/build_sdl3.py once (it is in tools/README.md).')
-    # the game window's and Koppile.exe's icon, linked in as a resource object
-    rc = os.path.join(RECOMP, 'bin', 'icon.rc'); res = rc[:-3] + '.o'
-    os.makedirs(os.path.dirname(rc), exist_ok=True)
-    with open(rc, 'w') as f: f.write('1 ICON "%s"\n' % ICON.replace('\\', '/'))
-    code, lines = run([os.path.join(os.path.dirname(cc), 'x86_64-w64-mingw32-windres.exe'), rc, '-O', 'coff', '-o', res], w)
-    if code: raise Fail('Compiling the icon failed: ' + why(lines, 'see the log'))
-    # shortcut: rides on the extra link flags switchrecomp.py takes (split on spaces), so no icon in a folder with spaces
-    os.environ['KOPPILE_PGO_FLAGS'] = pgo()[0] + ('' if ' ' in res else ' ' + res)
-    lib = os.path.join(RT, 'snxvk', 'libsnxvk.a'); libstamp = os.path.join(RT, 'snxvk', 'obj_win', 'lib.json'); vid = digest(vulkan_sources(), pgo()[1])
-    if not os.path.isfile(lib) or read_json(libstamp).get('src') != vid:
-        if not os.path.isdir(os.path.join(RT, 'snxvk', 'deps')):
-            raise Fail("The Vulkan renderer's libraries are missing. Follow the Vulkan part of recompiler/README.md once.")
-        out('building the Vulkan renderer')
-        code, lines = run([sys.executable, os.path.join(RT, 'snxvk', 'build_lib_win.py'), '--cc', cc], w)
-        if code: raise Fail('Building the Vulkan renderer failed: ' + why(lines, 'see the log'))
-        write_json(libstamp, {'src': vid})
-    bar.part(0.5)
-    code, lines = run([sys.executable, os.path.join(RECOMP, 'switchrecomp.py'), '--build-runtime', '--target', 'win64',
-                       '--backend', 'win32', '--cc', cc], w)
-    if code: raise Fail('Compiling the runtime failed: ' + why(lines, 'see the log'))
-    write_json(stamp, {'runtime': rid, 'cc': cid, 'size': os.path.getsize(made)})
-    return made
-
-
-# Vulkan from the start: the OpenGL renderer crashes in AMD's driver with this game (recompiler/README.md)
-INI = """; Koppile settings. The game rewrites this file with every option explained the first time it starts.
+INI = """; Koppile settings. F1 in the game changes them, and so does the launcher's Settings page.
 [Display]
 language=1
-[Graphics]
-renderer=vulkan_native
 """
 
 
-def do_pack(a, w, runtime, bar):
+def do_pack(a, w, bar):
     bar.stage('link')
-    shutil.copyfile(runtime, w.exe + '.new'); os.replace(w.exe + '.new', w.exe); bar.part(0.3)
     os.makedirs(os.path.join(w.game, 'patches'), exist_ok=True)
     for p in find('patches/*.txt'): shutil.copyfile(p, os.path.join(w.game, 'patches', os.path.basename(p)))
     for d in (os.path.join(w.data, 'save', 'user'), os.path.join(w.game, 'mods')): os.makedirs(d, exist_ok=True)
-    bar.part(0.5)
-    # Cisco's own OpenH264 DLL: optional, so no internet connection only means no movies
-    code, lines = run([sys.executable, os.path.join(ROOT, 'tools', 'fetch_openh264.py'), '--dest', w.game], w)
-    if code: out('@note The movie decoder (Cisco OpenH264) could not be downloaded. Movies stay black until the next build.')
-    bar.part(0.95)
+    # what the old engine (before 0.1.0) left in the game folder: its exe, game code and generated C (the largest)
+    for n in (NAME + '.exe', NAME + '_code.dll', NAME + '.hints', 'openh264-2.4.1-win64.dll'):
+        if os.path.isfile(os.path.join(w.game, n)): os.remove(os.path.join(w.game, n))
+    shutil.rmtree(os.path.join(w.game, NAME + '_build'), ignore_errors=True)
+    bar.part(1)
 
 
 def do_engine(w, cc, bar):
-    """koppile_engine.exe next to Koppile.exe. Optional while the classic one is the default: a failure is a note."""
+    """koppile_engine.exe: the game recompiled and linked with the engine's kit."""
     bar.stage('engine')
     if not os.path.isfile(os.path.join(KIT, 'kit.json')):
-        out('@note ' + ("The new engine's files are missing, so only the classic one was built. Run KoppileSetup.exe again." if packaged()
-                        else 'No engine kit: run engine/build.py --gamecode --kit build/engine_kit to build the new engine too.'))
-        return
-    exe, stamp, eid = os.path.join(w.game, 'koppile_engine.exe'), os.path.join(w.game, 'engine.json'), engine_id()
+        raise Fail("The engine's files are missing. " + ('Run KoppileSetup.exe again.' if packaged()
+                   else 'Run python engine/build.py --gamecode --kit build/engine_kit once.'))
+    exe, stamp, eid = w.exe, os.path.join(w.game, 'engine.json'), engine_id()
     if os.path.isfile(exe) and read_json(stamp) == {'engine': eid, 'size': os.path.getsize(exe)}:
-        out('the new engine is up to date'); return
-    if locked(exe): raise Fail('The game is running. Close it and build again.')
-    need_space(w.dir, 2, 'Building the new engine')
+        out('the game is up to date'); return eid
+    need_space(w.dir, 2, 'Compiling the game')
     def line(l):
         m = re.search(r'compiled (\d+)/(\d+)', l)
         if m: bar.part(0.3 + 0.7 * int(m.group(1)) / max(1, int(m.group(2))))
     code, lines = run([sys.executable, os.path.join(ROOT, 'engine', 'tools', 'gamebuild.py'), '--kit', KIT, '--exefs', os.path.join(w.data, 'exefs'),
                        '--out', exe, '--work', os.path.join(w.game, 'engine_build'), '--cc', cc], w, on_line=line)
-    if code: out('@note The new engine could not be built (' + why(lines, 'see the log') + '). The classic one is ready.'); return
+    if code: raise Fail('Compiling the game failed: ' + why(lines, 'see the log'))
     write_json(stamp, {'engine': eid, 'size': os.path.getsize(exe)})
+    return eid
 
 
 def do_build(a, w):
     bar = Bar()
     os.makedirs(w.tmp, exist_ok=True); os.makedirs(os.path.join(w.data, 'exefs'), exist_ok=True)
-    for p in (w.exe, w.dll):
-        if locked(p): raise Fail('The game is running. Close it and build again.')
+    if locked(w.exe): raise Fail('The game is running. Close it and build again.')
     cc = find_cc()
-    code_id, rid = digest(code_sources()), runtime_id()
     old = read_json(w.stamp)
     bar.stage('verify')
     if not exefs_ok(os.path.join(w.dump, 'exefs')) or not read_json(os.path.join(w.dump, 'verified.json')): do_verify(a, w)
@@ -455,22 +337,15 @@ def do_build(a, w):
     ini = os.path.join(w.game, NAME + '.ini')
     if not os.path.isfile(ini):
         with open(ini, 'w', encoding='utf-8') as f: f.write(INI)
-    ccid = os.path.basename(os.path.dirname(os.path.dirname(cc)))
-    if old.get('code') == code_id and old.get('cc') == ccid and os.path.isfile(w.dll) and old.get('dll_size') == os.path.getsize(w.dll):
-        out('the game code is up to date')
-    else:
-        do_code(w, cc, bar, code_id)
-    runtime = do_runtime(w, cc, bar, rid)
-    do_pack(a, w, runtime, bar)
-    do_engine(w, cc, bar)
-    write_json(w.stamp, {'done': True, 'code': code_id, 'runtime': rid, 'cc': ccid, 'dll_size': os.path.getsize(w.dll),
+    do_pack(a, w, bar)
+    eid = do_engine(w, cc, bar)
+    write_json(w.stamp, {'done': True, 'engine': eid, 'exe_size': os.path.getsize(w.exe),
                          'update': verify_dump.DISPLAY_VERSION, 'main_build_id': verify_dump.MAIN_BUILD_ID,
                          'built': time.strftime('%Y-%m-%d %H:%M:%S')})
     bar.part(1); out('@progress 100'); out('@stage Build complete')
 
 
 def main():
-    if len(sys.argv) == 5 and sys.argv[1] == '_cc': cc_step(*sys.argv[2:]); return 0
     try: sys.stdout.reconfigure(encoding='utf-8')
     except AttributeError: pass
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])

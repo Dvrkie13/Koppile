@@ -26,9 +26,8 @@
 #include "imgui_internal.h"   // SetFocusID, the nav cursor's state
 #include "backends/imgui_impl_sdl3.h"
 #include "backends/imgui_impl_vulkan.h"
-// shortcut: the old build's font header (Fredoka 600 + Nunito 800, SIL OFL 1.1, made by tools/make_menu_fonts.py),
-// used where it is; move it into engine/ when the old tree goes
-#include "../../../recompiler/switchrecomp/runtime/menu_fonts_koppile.h"
+// Fredoka 600 + Nunito 800 (SIL OFL 1.1), made by tools/make_menu_fonts.py
+#include "menu_fonts_koppile.h"
 
 extern "C" {
 int las_imgui_dyn_vertex = 0;   // LAS Recomp's backend patches stay off: upstream ImGui behaviour

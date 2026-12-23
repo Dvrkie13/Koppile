@@ -1,7 +1,6 @@
 # engine/
 
-Koppile's own recompiler and runtime for Pikmin 3 Deluxe 1.1.3 (32-bit ARM), built the LAS Recomp way. It will replace
-SwitchRECOMP; until then the old build stays the playable one. How it fits together: `docs/ENGINE_ARCH.md`.
+Koppile's recompiler and runtime for Pikmin 3 Deluxe 1.1.3 (32-bit ARM), built the LAS Recomp way. How it fits together: `docs/ENGINE_ARCH.md`.
 Progress: `docs/ENGINE_PROGRESS.md`. License (MIT): `docs/ENGINE_LICENSE.md`.
 
 - `tools/`: `nso.py` (reads the game's modules), `a32.py` and `neon.py` (the lifter), later `gen.py` and `patches.py`.
@@ -11,8 +10,11 @@ Progress: `docs/ENGINE_PROGRESS.md`. License (MIT): `docs/ENGINE_LICENSE.md`.
 
 ## Building
 
-    python engine/build.py            # build/engine/koppile_engine.exe (llvm-mingw clang + Ninja)
-    python engine/build.py --gamecode # also the generated game code in build/engine/gen/ (M1)
+    python engine/build.py --gamecode # build/engine/koppile_engine.exe with the game code (llvm-mingw clang + Ninja)
+    python engine/build.py            # the engine alone, no game code (a 9 MB exe that can't play)
+
+It needs SDL3 built once with `python tools/build_sdl3.py --cc <x86_64-w64-mingw32-clang.exe>`, and the verified
+exefs in `build/dump/exefs` (`tools/verify_dump.py`).
 
 ## Differential test
 

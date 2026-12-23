@@ -1,7 +1,7 @@
 # Third-party code in Koppile
 
-Code copied into this repository from other projects, with its license. Libraries the old SwitchRECOMP build uses
-are listed in the README's Credits.
+Code copied into this repository from other projects, with its license. Other libraries and tools are listed in the
+README's Credits.
 
 ## Koppile's own engine (`engine/`)
 

@@ -72,7 +72,7 @@ static void check_open(const fs::path& p) {               // in use? then say so
 
 static void install() {
   fs::create_directories(g_dir); std::error_code e;
-  check_open(g_dir / L"KoppileLauncher.exe"); check_open(g_dir / L"build" / L"recomp" / L"Koppile.exe");
+  check_open(g_dir / L"KoppileLauncher.exe"); check_open(g_dir / L"build" / L"recomp" / L"koppile_engine.exe");
   HANDLE h = CreateFileW(self().c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
   Foot f; if (h == INVALID_HANDLE_VALUE || !foot(f, h)) throw bad("This setup file is incomplete. Get it again.");
   struct Close { HANDLE h; ~Close() { CloseHandle(h); } } cl{h};
@@ -216,7 +216,7 @@ static void drop(const fs::path& p) {                     // a file or folder; a
   else { if (a & FILE_ATTRIBUTE_READONLY) SetFileAttributesW(p.c_str(), a & ~FILE_ATTRIBUTE_READONLY); DeleteFileW(p.c_str()); }
 }
 static void uninstall(bool all) {
-  check_open(g_dir / L"KoppileLauncher.exe"); check_open(g_dir / L"build" / L"recomp" / L"Koppile.exe");
+  check_open(g_dir / L"KoppileLauncher.exe"); check_open(g_dir / L"build" / L"recomp" / L"koppile_engine.exe");
   std::vector<std::string> list; { std::ifstream in(g_dir / L"install.txt"); std::string l; while (std::getline(in, l)) { while (!l.empty() && l.back() == '\r') l.pop_back(); if (safe(l)) list.push_back(l); } }
   std::set<fs::path> dirs;
   for (auto& l : list) { fs::path p = g_dir / fs::path(wide(l)).make_preferred(); drop(p); for (fs::path d = p.parent_path(); d != g_dir && d.wstring().size() > g_dir.wstring().size(); d = d.parent_path()) dirs.insert(d); }
@@ -226,8 +226,9 @@ static void uninstall(bool all) {
   if (all) {
     for (auto n : {L"launcher.txt", L"build.log", L"verify.log"}) drop(b / n);
     drop(d / L"romfs"); drop(d / L"exefs");               // romfs is a link into dump
-    drop(b / L"dump"); drop(r / L"Koppile_build");
-    for (auto n : {L"Koppile.exe", L"Koppile_code.dll", L"build.json", L"Koppile.hints", L"Koppile.log", L"openh264-2.4.1-win64.dll"}) drop(r / n);
+    drop(b / L"dump"); drop(r / L"Koppile_build"); drop(r / L"engine_build");
+    for (auto n : {L"koppile_engine.exe", L"engine.json", L"koppile_engine.log", L"Koppile.exe", L"Koppile_code.dll", L"build.json", L"Koppile.hints",
+                   L"Koppile.log", L"openh264-2.4.1-win64.dll"}) drop(r / n);   // (the last five: from builds before 0.1.0's own engine only)
     drop(r / L"patches");
     for (auto p : {d / L"save" / L"user", d / L"save" / L"backups", d / L"save", r / L"mods", d, r, b}) RemoveDirectoryW(p.c_str());   // only if empty
   }

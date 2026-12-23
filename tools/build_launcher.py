@@ -6,7 +6,7 @@ Needs Microsoft's WebView2 SDK (the NuGet package Microsoft.Web.WebView2, unpack
 build/deps/webview2). The exe holds no game code or data. It finds launcher/launcher.html and tools/ by looking upwards
 from where it is.
 """
-import argparse, glob, os, shutil, subprocess, sys
+import argparse, glob, os, re, shutil, subprocess, sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -31,13 +31,26 @@ def vs_env():
     return dict(l.split('=', 1) for l in r.stdout.splitlines() if '=' in l)
 
 
-def icon(out):
+def version():
+    v = [re.search(r'#define %s "(\d+\.\d+\.\d+)"' % n, open(os.path.join(ROOT, *p.split('/')), encoding='utf-8').read()).group(1)
+         for n, p in (('KOPPILE_VERSION', 'launcher/src/app.h'), ('KOPPILE_ENGINE_VERSION', 'engine/runtime/rt.h'))]
+    if v[0] != v[1]: sys.exit('The launcher says version %s and the engine %s: make them the same.' % tuple(v))
+    return v[0]
+
+
+def resources(out, name, what):
+    """launcher.rc: the icon and what Windows shows under Properties > Details (a program without them looks suspicious to antivirus tools)."""
+    v = version(); n = v.replace('.', ',') + ',0'
+    info = {'CompanyName': 'Dvrkie13', 'FileDescription': what, 'FileVersion': v, 'InternalName': name, 'OriginalFilename': name + '.exe',
+            'ProductName': 'Koppile', 'ProductVersion': v, 'LegalCopyright': 'AGPL-3.0. Unofficial, not affiliated with Nintendo.'}
     shutil.copy(os.path.join(ROOT, 'art', 'icon.ico'), os.path.join(out, 'icon.ico'))      # our own icon, 16 to 256 px (tools/make_icon.py)
-    with open(os.path.join(out, 'launcher.rc'), 'w') as f: f.write('1 ICON "icon.ico"\n')
+    with open(os.path.join(out, 'launcher.rc'), 'w') as f:
+        f.write('1 ICON "icon.ico"\n1 VERSIONINFO FILEVERSION %s PRODUCTVERSION %s FILEOS 0x40004 FILETYPE 1\nBEGIN\nBLOCK "StringFileInfo"\nBEGIN\nBLOCK "040904B0"\nBEGIN\n%s'
+                'END\nEND\nBLOCK "VarFileInfo"\nBEGIN\nVALUE "Translation", 0x409, 1200\nEND\nEND\n' % (n, n, ''.join('VALUE "%s", "%s"\n' % i for i in info.items())))
 
 
 def build(out, webview2):
-    out = os.path.abspath(out); os.makedirs(out, exist_ok=True); wv = sdk(webview2); icon(out)
+    out = os.path.abspath(out); os.makedirs(out, exist_ok=True); wv = sdk(webview2); resources(out, 'KoppileLauncher', 'Koppile launcher')
     env = vs_env(); tmp = os.path.join(out, 'tmp'); os.makedirs(tmp, exist_ok=True); env['TMP'] = env['TEMP'] = tmp
     src = [os.path.join(ROOT, 'launcher', 'src', n) for n in ('main.cpp', 'flow.cpp', 'files.cpp')]
     def run(cmd):

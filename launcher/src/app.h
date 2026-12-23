@@ -15,7 +15,7 @@
 #include <vector>
 namespace fs = std::filesystem;
 
-#define KOPPILE_VERSION "0.1.0-dev"
+#define KOPPILE_VERSION "0.1.2"
 enum { WM_APP_JSON = WM_APP + 1, WM_APP_CALL, WM_APP_TELL, WM_APP_MIN };
 
 extern fs::path g_root, g_work, g_game, g_test;

@@ -70,7 +70,7 @@ def make_setup(folder, setup):
     pkg = bytearray(head) + struct.pack('<I', len(blocks))
     for raw, c in zip(blocks, compress(blocks)): pkg += struct.pack('<II', len(raw), len(c)) + c
     env = build_launcher.vs_env(); out = os.path.join(ROOT, 'build', 'package', 'obj'); os.makedirs(out, exist_ok=True); env['TMP'] = env['TEMP'] = out
-    build_launcher.icon(out)
+    build_launcher.resources(out, 'KoppileSetup', 'Koppile setup')
     for cmd in ('rc /nologo launcher.rc', 'cl /nologo /std:c++20 /O2 /MT /EHsc /W3 /utf-8 /DUNICODE /D_UNICODE /D_WIN32_WINNT=0x0A00 "%s" launcher.res /Fe:stub.exe /link /SUBSYSTEM:WINDOWS /MANIFEST:EMBED '
                 'user32.lib ole32.lib shell32.lib advapi32.lib comctl32.lib cabinet.lib bcrypt.lib uuid.lib' % os.path.join(ROOT, 'launcher', 'setup', 'setup.cpp')):
         r = subprocess.run(cmd, cwd=out, env=env, capture_output=True, text=True, errors='replace', shell=True)

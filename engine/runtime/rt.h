@@ -34,7 +34,7 @@ uint32_t dispatch_host_fn(GuestFn fn);        // a guest address that runs fn wh
 GuestFn dispatch_override(uint32_t addr, GuestFn fn);   // replace what an indirect call to addr runs; returns the old
 
 // ---- Recomp Achievements (achievements.c; docs/achievements/HOOKS.md)
-#define KOPPILE_ENGINE_VERSION "0.1.0"
+#define KOPPILE_ENGINE_VERSION "0.1.2"
 void ach_start(void);                         // main.c, once
 void ach_tick(uint32_t main_base);            // the game's frame loop (hooks.c)
 void ach_romfs_file(const char *path);        // fs.c: the game opened a RomFS file

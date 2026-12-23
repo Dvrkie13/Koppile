@@ -34,7 +34,17 @@ The launcher does this for you, with XCI dumps too.
 
 Download `KoppileSetup.exe` from [Releases](https://github.com/Dvrkie13/Koppile/releases). To make the setup yourself instead: `python tools\make_package.py`, see [launcher/README.md](launcher/README.md).
 
-Features: 30 FPS as on the console, 60, 120, 144 FPS or your display's own rate by motion smoothing, your screen's own resolution, mouse aim instead of motion controls, controllers, and two-player co-op on one PC. Windows only for now.
+Features:
+
+- 30 FPS as on the console, or 60, 120, 144 FPS or your display's own rate by motion smoothing
+- Windowed, borderless or fullscreen (F11 switches), on any monitor, at your screen's own resolution
+- Render scale, FXAA anti-aliasing, anisotropic texture filtering up to 16x
+- Upscaling: bilinear, bicubic or AMD FSR 1
+- Mouse aim instead of motion controls, any SDL3 controller, and two-player co-op on one PC
+- Settings in the launcher and in the game (F1), a performance overlay (F7) and video recording (F9)
+- Texture packs and mods
+
+Windows only for now.
 
 ## Building (developers)
 
@@ -50,6 +60,7 @@ SDL3 is fetched from libsdl-org at a pinned release on the first configure. To b
 
 | Folder | What goes there |
 | --- | --- |
+| `engine/` | Koppile's own engine: runtime, Vulkan renderer, F1 menu, build script |
 | `recompiler/` | SwitchRECOMP config: function lists, jump tables |
 | `runtime/` | Switch services: memory, threads, filesystem, input, audio, time |
 | `gfx/` | NVN to OpenGL/Vulkan translation |
@@ -67,7 +78,10 @@ All art in this repository is original. No Pikmin characters, game logos or ripp
 
 - **SwitchRecomp by MZ Labs** ([SwitchRECOMP-Dev/SwitchRECOMP](https://github.com/SwitchRECOMP-Dev/SwitchRECOMP), AGPL-3.0 with the additional terms in `recompiler/switchrecomp/NOTICE.txt`): the static recompiler and runtime Koppile builds on, vendored in `recompiler/switchrecomp/`. Koppile adds 32-bit ARM support to it. As its license requires, the game shows the SwitchRECOMP startup screen.
 - **ScarletNX's Vulkan renderer**, as vendored by SwitchRecomp in `recompiler/switchrecomp/runtime/snxvk` (GPL-3.0-or-later; parts ported from Eden and yuzu keep those projects' copyright lines). Koppile uses it because SwitchRecomp's OpenGL renderer crashes in AMD's OpenGL driver with this game. **A runtime built with it is a GPL-3.0 work:** whoever receives that runtime must also be offered its source. Its build dependencies (volk, VulkanMemoryAllocator, Vulkan-Headers, under MIT/Apache-2.0) are downloaded into a git-ignored folder, and are not in this repository.
-- **[LAS Recomp](https://github.com/peiikai/LASRecomp) and [ReTri](https://github.com/peiikai/ReTri) by Peiikai** (MIT): the model for Koppile's own engine in `engine/` (in progress, not used by the playable build yet). `engine/tools/nso.py` started from LAS Recomp's NSO loader, and the RomFS layout and the NVN format / Tegra texture layout code are copied from it, all keeping its copyright line; the engine's audio renderer and controller input follow its design. ReTri is used with Peiikai's permission. Details in [THIRD_PARTY.md](THIRD_PARTY.md).
+- **[LAS Recomp](https://github.com/peiikai/LASRecomp) and [ReTri](https://github.com/peiikai/ReTri) by Peiikai** (MIT): the model for Koppile's own engine in `engine/`, which the launcher plays on by default. `engine/tools/nso.py` started from LAS Recomp's NSO loader, and the RomFS layout and the NVN format / Tegra texture layout code are copied from it, all keeping its copyright line; the engine's audio renderer and controller input follow its design. ReTri is used with Peiikai's permission. Details in [THIRD_PARTY.md](THIRD_PARTY.md).
+- **AMD FidelityFX Super Resolution 1** (MIT, Copyright (c) 2021 Advanced Micro Devices, Inc.): the FSR 1 upscaling option is written from AMD's published EASU and RCAS method. License text in [THIRD_PARTY.md](THIRD_PARTY.md).
+- **[Dear ImGui](https://github.com/ocornut/imgui)** by Omar Cornut (MIT): the in-game F1 menu, in `engine/third_party/imgui/`.
+- **DotGothic16** (Fontworks) and **Silkscreen** (Jason Kottke) (SIL Open Font License 1.1, licenses in `engine/runtime/ui/fonts/`): the F7 overlay's lettering.
 - **[Ryujinx](https://github.com/Ryujinx/Ryujinx)** (MIT, Ryujinx Team and Contributors): LAS Recomp's audio renderer, which the engine's follows, is modelled on Ryujinx's.
 - **Fredoka** and **Nunito** (SIL Open Font License 1.1, licenses in `art/fonts/`): the settings menu's and the launcher's lettering.
 - **Microsoft WebView2** shows the launcher's page. Its SDK is needed to build the launcher and is not in this repository.
@@ -80,4 +94,12 @@ All art in this repository is original. No Pikmin characters, game logos or ripp
 
 ## License
 
-Koppile's own code is licensed under the **GNU Affero General Public License v3.0** (see [LICENSE](LICENSE)), because it builds on SwitchRECOMP, which is AGPL-3.0. The license covers only our own code; it does not cover, and this repository does not contain, any of Nintendo's game data. Third-party code keeps its own license.
+Koppile's own code is licensed under the **GNU Affero General Public License v3.0** (see [LICENSE](LICENSE)), because it builds on SwitchRECOMP, which is AGPL-3.0. The license covers only our own code; it does not cover, and this repository does not contain, any of Nintendo's game data. Third-party code keeps its own license; see [THIRD_PARTY.md](THIRD_PARTY.md) for each one's source, copyright and license text.
+
+## Legal
+
+- **Not affiliated with Nintendo.** Koppile is an unofficial fan project. It is not affiliated with, endorsed, sponsored or approved by Nintendo Co., Ltd. or any of its subsidiaries. Pikmin, Nintendo Switch and related names and marks are trademarks of Nintendo. They are used here only to say which game Koppile works with.
+- **No game data.** This repository and the releases contain no game code, assets, audio, keys, firmware or dumps from Nintendo. Koppile only works with a copy of the game you dumped yourself from a console you own, together with your console's own keys. Your keys stay on your PC, and Koppile never downloads anything from Nintendo.
+- **No piracy.** Don't use Koppile with games you don't own, and don't ask for or share game files, keys or the `build/` folder Koppile makes from your dump (it contains game code). Issues or pull requests that link to or contain them will be closed and removed.
+- **No warranty.** Koppile is provided "as is", without any warranty, as the GNU AGPL v3.0 sections 15 and 16 say. Back up your saves before using it with them.
+- **Rights holders.** If you believe something in this repository infringes your rights, open an issue on GitHub and it will be looked at and removed if needed.

@@ -69,6 +69,11 @@ to reproduce - status. Newest at the bottom of each section. Logs and shots stay
 
 ## Fixed
 
+- **The picture was soft on any screen above 720p** - the default render scale was 1x: the game drew at 1280x720 and
+  was stretched to the window (2x at 2560x1440). The old engine drew at the screen's resolution, so with it removed
+  this showed - fixed 2026-12-22: Upscaling has Off, the default: the game is drawn at least at the window's size
+  whatever the render scale (`rs_now` in vk.c). Title at 2560x1440: drawn at 2x, visibly sharper; 10 of 10 boots,
+  validation 0 messages. Bilinear / Bicubic / FSR 1 still enlarge a lower render scale when picked.
 - **Smoothing at 180 with the cassette off stayed at 5 in-betweens while uneven (p99 3-3.8x for minutes)** - Mission 1
   at 180, `frame_mode=interp` - the pacer skipped judging any window whose in-between count changed in over 10% of its
   frames, and without the cassette 145-256 of ~298 frames fell short every window - fixed 2026-12-22: judged when a

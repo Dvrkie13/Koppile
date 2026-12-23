@@ -1010,12 +1010,12 @@ static void state_defaults(void) {
 // (rscale_table). shortcut: constant texel offsets (textureOffset) stay in the larger image's texels, so a blur or PCF
 // tap reaches 1/sc as far; scaling the offsets needs integer scales; upgrade if a scaled blur looks too sharp.
 static float g_rs = 1, g_shadow_sc = 1;
-static int g_rs_window;
+static int g_rs_window, g_up_off = 1;   // g_up_off: [Graphics] upscale=off (the default): never drawn below the window's size
 static uint32_t g_win_h = 720, g_win_w = 1280;
 static float rs_now(void) {
-    if (!g_rs_window) return g_rs;
     float s = (float)g_win_h / 720.0f;
-    return s < 1 ? 1 : s > 4 ? 4 : s;
+    s = s < 1 ? 1 : s > 4 ? 4 : s;
+    return g_rs_window || (g_up_off && g_rs < s) ? s : g_rs;
 }
 static float want_scale(const NvnTexture *t) {
     if ((t->target != 1 && t->target != 4) || t->samples > 1) return 1;
@@ -3071,8 +3071,11 @@ static void display_settings(void) {
     g_shadow_sc = ini_get("shadows", v, sizeof v) && (atoi(v) >= 2 || !_stricmp(v, "high")) ? 2 : 1;   // ("high": older inis)
     if (was != g_fxaa) LOG("[vk] anti-aliasing: %s\n", g_fxaa ? "FXAA" : "off");
     int up_was = g_up;
-    g_up = !ini_get("upscale", v, sizeof v) ? 0 : !_stricmp(v, "bicubic") ? 1 : !_stricmp(v, "fsr1") ? 2 : 0;
-    if (up_was != g_up) LOG("[vk] upscaling: %s\n", g_up == 2 ? "FSR 1" : g_up ? "bicubic" : "bilinear");
+    int off_was = g_up_off;
+    g_up_off = !ini_get("upscale", v, sizeof v) || !_stricmp(v, "off");
+    g_up = g_up_off ? 0 : !_stricmp(v, "bicubic") ? 1 : !_stricmp(v, "fsr1") ? 2 : 0;
+    if (up_was != g_up || off_was != g_up_off)
+        LOG("[vk] upscaling: %s\n", g_up_off ? "off (drawn at the window's size or larger)" : g_up == 2 ? "FSR 1" : g_up ? "bicubic" : "bilinear");
 }
 
 // Upscaling (g_up, [Graphics] upscale) when the game's image is smaller than where it goes: 1 bicubic (Catmull-Rom,

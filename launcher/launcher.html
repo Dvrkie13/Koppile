@@ -567,7 +567,7 @@ body{margin:0;overflow:hidden}
     ['fullscreen','Window mode',[['0','Windowed'],['1','Borderless'],['2','Fullscreen']]],
     ['frame_mode','Motion smoothing',[['off','Off (30 FPS)'],['interp','On (your display\'s rate)'],['legacy60','Legacy (60 / 120)']]],
     ['render_scale','Render scale',[['1','1x'],['1.5','1.5x'],['2','2x'],['3','3x'],['4','4x'],['window','Window']]],
-    ['upscale','Upscaling',[['bilinear','Bilinear'],['bicubic','Bicubic'],['fsr1','FSR 1']]],
+    ['upscale','Upscaling',[['off','Off'],['bilinear','Bilinear'],['bicubic','Bicubic'],['fsr1','FSR 1']]],
     ['aa','Anti-aliasing',[['off','Off'],['fxaa','FXAA']]],
     ['tex_filter','Texture filtering',[['default','Default'],['af2','Anisotropic 2x'],['af4','Anisotropic 4x'],['af8','Anisotropic 8x'],['af16','Anisotropic 16x']]],
     ['shadows','Shadow quality',[['1','Default'],['2','High']]],
@@ -576,7 +576,7 @@ body{margin:0;overflow:hidden}
     ['language','Game language',[['1','English (US)'],['12','English (UK)'],['0','Japanese'],['2','French'],['13','French (Canada)'],['3','German'],['4','Italian'],['5','Spanish'],['14','Spanish (Latin America)'],['8','Dutch'],['7','Korean'],['6','Chinese'],['11','Taiwanese']]],
     ['control_scheme','Control scheme',[['controller','Controller'],['keyboard','Keyboard + mouse']]],
     ['vibration','Vibration',null]];
-  const DEFAULTS={fullscreen:'0',frame_mode:'off',render_scale:'1',upscale:'bilinear',aa:'off',tex_filter:'default',shadows:'1',vsync:'1',show_fps:'0',control_scheme:'keyboard',vibration:'1'};
+  const DEFAULTS={fullscreen:'0',frame_mode:'off',render_scale:'1',upscale:'off',aa:'off',tex_filter:'default',shadows:'1',vsync:'1',show_fps:'0',control_scheme:'keyboard',vibration:'1'};
   const setList=$('kp-sets');
   on.settings=m=>{
     if(!m.built){setList.innerHTML='<p class="kp-empty">Build the game first. Its settings show up here.</p>';return;}

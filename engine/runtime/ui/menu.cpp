@@ -178,9 +178,10 @@ static const Row GRAPHICS_ROWS[] = {
         "the 3D and HUD drawn this many times larger, then fitted to the window; window = the window's height / 720"),
     // (SMAA / MSAA not offered: no such pass yet, and the game's own render targets aren't multisampled)
     Sel("Anti-aliasing", "Graphics", "aa", "off", "Off|FXAA", "off|fxaa", "off, or fxaa: edges smoothed in the finished image"),
-    Sel("Upscaling", "Graphics", "upscale", "bilinear", "Bilinear|Bicubic|FSR 1", "bilinear|bicubic|fsr1",
-        "how the game's image is enlarged to the window when it is drawn smaller (render scale below the window): bilinear "
-        "(as before), bicubic (sharper), fsr1 (AMD FidelityFX Super Resolution 1: edge-aware, then sharpened)"),
+    Sel("Upscaling", "Graphics", "upscale", "off", "Off|Bilinear|Bicubic|FSR 1", "off|bilinear|bicubic|fsr1",
+        "off = never enlarged: the game is drawn at least at the window's size, whatever the render scale; the others "
+        "enlarge it when the render scale is below the window: bilinear, bicubic (sharper), fsr1 (AMD FidelityFX Super "
+        "Resolution 1: edge-aware, then sharpened)"),
     Sel("Texture filtering", "Graphics", "tex_filter", "default",
              "Default|Anisotropic 2x|Anisotropic 4x|Anisotropic 8x|Anisotropic 16x", "default|af2|af4|af8|af16"),
     Head("Quality"),

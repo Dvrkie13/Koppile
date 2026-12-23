@@ -39,7 +39,7 @@ Features:
 - 30 FPS as on the console, or 60, 120, 144 FPS or your display's own rate by motion smoothing
 - Windowed, borderless or fullscreen (F11 switches), on any monitor, at your screen's own resolution
 - Render scale, FXAA anti-aliasing, anisotropic texture filtering up to 16x
-- Upscaling: bilinear, bicubic or AMD FSR 1
+- Drawn at your screen's own resolution by default; or a lower render scale, enlarged by bilinear, bicubic or AMD FSR 1 upscaling
 - Mouse aim instead of motion controls, any SDL3 controller, and two-player co-op on one PC
 - Settings in the launcher and in the game (F1), a performance overlay (F7) and video recording (F9)
 - Texture packs and mods
